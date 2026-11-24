@@ -6,6 +6,8 @@
 // question for the server's SHA-256, asked by the page for same-size pairs only; this file only says which pairs to ask
 // about. It knows nothing of the page, so it is checked in Node (test/collections.mjs runs it too).
 
+import { keptBy, keptSays } from './keptby.js';
+
 // The endings a document may be kept under in turn (the one book as EPUB and PDF, a page saved as HTML and as
 // Markdown): two files with one stem under two of these are alike; under any other ending (a C file and its header,
 // say) the ending is part of the stem.
@@ -48,7 +50,10 @@ export function alikeSets(items, said = {}) {
   const parent = new Map(), find = (x) => { while (parent.get(x) !== x) { parent.set(x, parent.get(parent.get(x))); x = parent.get(x); } return x; };
   const union = (a, b) => { a = find(a); b = find(b); if (a !== b) parent.set(b, a); };
   const byPath = new Map();
-  for (const it of items) { if (!it || !it.path || byPath.has(it.path)) continue; byPath.set(it.path, it); parent.set(it.path, it.path); }
+  for (const it of items) {
+    if (!it || !it.path || byPath.has(it.path) || keptBy(it.path)) continue;   // never a file another program keeps (js/keptby.js)
+    byPath.set(it.path, it); parent.set(it.path, it.path);
+  }
   const apart = new Set();
   for (const pair of said.apart || []) if (Array.isArray(pair) && pair.length >= 2) for (let i = 0; i < pair.length; i++) for (let j = i + 1; j < pair.length; j++) apart.add(pair[i] + '\n' + pair[j]).add(pair[j] + '\n' + pair[i]);
   const may = (a, b) => !apart.has(a + '\n' + b);
@@ -96,20 +101,69 @@ export function alikeSets(items, said = {}) {
 //   remove   it is taken away, nothing put in its place: this one, or another version just replaced, is at that name;
 //   skip     left as it is, with `why`.
 // The ones at their own paths come first, so a move never lands on a version that is itself to be replaced.
+// A file another program keeps (js/keptby.js) is never replaced, moved onto or taken away, whatever `cannot` says, and
+// is never the one put in the others' place (the plan is then every other skipped).
 export function replacePlan(src, others, taken = new Set(), cannot = () => '') {
   const e = ending(src), at = new Set([src]), plan = [];
   const renamed = (p) => { const o = ending(p), bare = o ? p.slice(0, -(o.length + 1)) : p; return e ? `${bare}.${e}` : bare; };
   const todo = [...new Set(others)].filter((p) => p && p !== src).map((from) => ({ from, to: ending(from) === e ? from : renamed(from) }));
   todo.sort((a, b) => (a.to === a.from ? 0 : 1) - (b.to === b.from ? 0 : 1));
   for (const { from, to } of todo) {
-    const why = cannot(from);
+    const why = keptSays(src) ? `the one chosen is ${keptSays(src)}` : keptSays(from) || cannot(from);
     if (why) { plan.push({ from, to: from, act: 'skip', why }); continue; }
     if (to === from) { at.add(to); plan.push({ from, to, act: 'replace' }); continue; }
     if (at.has(to)) { plan.push({ from, to, act: 'remove' }); continue; }
     if (taken.has(to)) { plan.push({ from, to: from, act: 'skip', why: `a file named “${to.split('/').pop()}” is there already` }); continue; }
-    if (cannot(to)) { plan.push({ from, to: from, act: 'skip', why: cannot(to) }); continue; }
+    if (keptSays(to) || cannot(to)) { plan.push({ from, to: from, act: 'skip', why: keptSays(to) || cannot(to) }); continue; }
     at.add(to);
     plan.push({ from, to, act: 'move' });
   }
   return plan;
+}
+
+// ---- one kept copy for each set of the same bytes (step 8b) ----
+// The path whose kept copy opens `path` on a device, or '': its own record (`has`), unless that is shed (kept only for
+// the paths that hold it); else, if its unit (a file, or a book for its pages: `unitOf`) is held by another (`held`:
+// unit -> { as }), the same place under that one, if it has a record there. Never asks a lock: a hold stands.
+export function heldPath(path, { has, held, shed, unitOf = (p) => p }) {
+  if (has(path) && !shed.has(unitOf(path))) return path;
+  const u = unitOf(path), h = held.get(u);
+  if (!h) return '';
+  const q = h.as + path.slice(u.length);
+  return has(q) ? q : '';
+}
+// What "free second copies" on this device would do: of each set (paths with the same bytes, the hub's: `sets`) with
+// two or more paths kept here as copies of their own (`kept(p)`) that may be held (`can(p)`), the one copy that stays
+// and the others it would stand for. `rank(a, b)` orders the kept ones, the one to stay first (pinned, auto-downloaded,
+// with notes, the newest: the caller's to say). → [{ keep, free: [...] }], in the order of the sets.
+export function secondsPlan(sets, { kept = () => false, can = () => true, rank = () => 0 } = {}) {
+  const out = [];
+  for (const set of sets || []) {
+    const here = [...new Set(set)].filter((p) => kept(p) && can(p));
+    if (here.length < 2) continue;
+    here.sort(rank);
+    out.push({ keep: here[0], free: here.slice(1) });
+  }
+  return out;
+}
+// Items folded by their set (Kinds, the search: step 8b): items whose `setOf(item)` is one number are one, shown as
+// the one `pick(members)` chooses (the first, if it does not), with `same` listing every member, it first. An item in
+// no set (null) is left as it is, and so is a set of one. Only what it is given is folded: what is locked or filtered
+// out is the caller's to leave out first. The order is the order each set was first met in.
+export function foldSame(items, setOf, pick = (m) => m[0]) {
+  const at = new Map(), out = [];
+  for (const it of items || []) {
+    const n = setOf(it);
+    if (n == null) { out.push({ one: it }); continue; }
+    if (at.has(n)) { at.get(n).push(it); continue; }
+    const members = [it];
+    at.set(n, members);
+    out.push({ members });
+  }
+  return out.map((x) => {
+    if (x.one) return x.one;
+    if (x.members.length === 1) return x.members[0];
+    const shown = pick(x.members) || x.members[0];
+    return { ...shown, same: [shown, ...x.members.filter((m) => m !== shown)] };
+  });
 }

@@ -12,7 +12,9 @@
 //            published (ms) }, b: { <id>: block }, vers: { <id>: version } }
 //   block  { id, parent ('' for the top), pos (a place among its siblings), kind ('h' heading, 'p' text, 'li' bullet,
 //            'q' quote, 'e' something brought in, 'pic' pictures), text, emb (what was brought in, for 'e'), pics (for
-//            'pic': [{ path, alt, w, h }], one a picture, more a gallery; each a file of the workspace), gone (taken out) }
+//            'pic': [{ path, alt, w, h }], one a picture, more a gallery; each a file of the workspace), gone (taken out),
+//            drop (taken out while nothing is written there: an empty block for as long as it is empty, a prompt
+//            for as long as nothing is written under it; see `live`) }
 //   version { id, at (ms), name, why ('saved' | 'published' | 'before restoring'), title, blocks: [{ id, parent, pos,
 //            kind, text, emb, pics }] }: a piece as it was, never changed once made.
 // Every field of a piece and of a block other than its id is a register, [value, stamp]: the stamp is the reader's own
@@ -55,15 +57,39 @@ const Weave = (() => {
     if (!y) return x;
     if (!x) return y;
     if (y[1] !== x[1]) return y[1] > x[1] ? y : x;
+    // A reader from before application prompts (23 November 2026) reads one as a plain note and keeps the stamp: its
+    // copy is the same thing with less in it, so the whole one stays, whichever comes first, and both sides agree.
+    // The same of a reader from before a prompt's `stale` (23 November 2026): the one that says more stays.
+    const whole = (v) => (isObj(v) && v.kind === 'application' ? (v.stale ? 2 : 1) : 0);
+    if (whole(x[0]) !== whole(y[0])) return whole(y[0]) > whole(x[0]) ? y : x;
     return JSON.stringify(y[0]) > JSON.stringify(x[0]) ? y : x;
   };
   const val = (r, d) => (Array.isArray(r) ? r[0] : d);
 
   // What may be in a register, cleaned: anything else is left out, as if it had never been written.
   const cleanTags = (v) => (Array.isArray(v) ? [...new Set(v.filter((t) => typeof t === 'string').map((t) => t.trim().slice(0, MOST.tag)).filter(Boolean))].slice(0, MOST.tags) : []);
+  function applicationLink(value, id) {
+    if (typeof value !== 'string' || value.length > 2000) return '';
+    try {
+      const url = new URL(value);
+      const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+      if (url.username || url.password || (url.protocol !== 'https:' && !(local && url.protocol === 'http:'))) return '';
+      if (url.searchParams.get('application') !== id) return '';
+      url.search = new URLSearchParams({ application: id }).toString();
+      url.hash = '';
+      return url.href;
+    } catch { return ''; }
+  }
   function cleanEmb(e) {
     if (!isObj(e)) return null;
-    const out = { kind: e.kind === 'clip' ? 'clip' : 'note' };
+    const out = { kind: e.kind === 'application' ? 'application' : e.kind === 'clip' ? 'clip' : 'note' };
+    if (out.kind === 'application') {
+      if (typeof e.applicationId !== 'string' || !e.applicationId.trim() || e.applicationId.length > 200 || typeof e.field !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{0,79}$/.test(e.field)) return null;
+      out.applicationId = e.applicationId; out.field = e.field;
+      const link = applicationLink(e.applicationUrl, e.applicationId);
+      if (link) out.applicationUrl = link;
+      if (okPath(e.roundupPath) && !e.roundupPath.includes('\\') && !/^[A-Za-z]:/.test(e.roundupPath)) out.roundupPath = e.roundupPath;
+    }
     for (const k of ['id', 'path', 'doc', 'docTitle', 'where', 'quote', 'text', 'type', 'colour', 'ts']) if (typeof e[k] === 'string' && e[k]) out[k] = e[k].slice(0, k === 'text' || k === 'quote' ? MOST.emb : 1000);
     if (out.id && !okId(out.id) && !/^[A-Za-z0-9_.:-]{1,80}$/.test(out.id)) delete out.id;
     if (out.colour && !/^#[0-9a-fA-F]{3,8}$|^[a-z]{3,20}$/.test(out.colour)) delete out.colour;
@@ -71,7 +97,134 @@ const Weave = (() => {
     const replies = (Array.isArray(e.replies) ? e.replies : []).filter((r) => isObj(r) && typeof r.text === 'string' && r.text.trim()).slice(0, 50)
       .map((r) => ({ text: r.text.slice(0, MOST.emb), ...(typeof r.ts === 'string' ? { ts: r.ts.slice(0, 40) } : {}) }));
     if (replies.length) out.replies = replies;
+    // A prompt no longer what the application asks (refreshPrompts): 'earlier', a part of requirements that are shorter
+    // now, kept for the answer under it; 'changed', its words changed after it was answered. Last, so a reader from
+    // before it reads the same thing with less in it.
+    if (out.kind === 'application' && (e.stale === 'earlier' || e.stale === 'changed')) out.stale = e.stale;
     return out;
+  }
+  // An explicit clipboard handoff, never a request to another app. Only supported prompt fields survive.
+  function applicationPrompts(text) {
+    if (typeof text !== 'string' || text.length > 100000) return [];
+    text = text.replace(/\r\n?/g, '\n').trimStart();   // a clipboard may hand the line's end back as CR LF (Windows), or put a space in front
+    if (!text.startsWith('NOTEBOOK-PROMPTS/1\n')) return [];
+    try {
+      const payload = JSON.parse(text.slice('NOTEBOOK-PROMPTS/1\n'.length));
+      if (!Array.isArray(payload.prompts) || payload.prompts.length > 20) return [];
+      if (payload.prompts.some((e) => !e || typeof e.label !== 'string' || typeof e.text !== 'string' || e.text.length > MOST.emb || e.label.length > 1000)) return [];
+      return payload.prompts.map((e) => cleanEmb({ kind: 'application', applicationId: payload.applicationId, applicationUrl: payload.applicationUrl, docTitle: payload.title, roundupPath: payload.roundupPath, field: e.field, where: e.label, text: e.text || e.label })).filter(Boolean);
+    } catch { return []; }
+  }
+  // Whether a text is meant as an application's prompts at all, readable or not: one that is and gives none is said so,
+  // never pasted as its JSON.
+  const promptsMeant = (text) => typeof text === 'string' && /^\s*NOTEBOOK-PROMPTS\/\d+\r?\n/.test(text.slice(0, 200));
+  // Prompts pasted again (23 November 2026): one this piece has already (the same application and field, not taken
+  // out) is brought up to date where it is, the answer under it untouched; `fresh` are those it has not, `changed` the
+  // blocks written again. So an application's prompts copied twice are in the piece once.
+  //
+  // Requirements that got shorter (23 November 2026, asked: "Fix the old parts lingering"). Long requirements come as
+  // "details", "details-2", … "details-N". A paste that holds "details" holds all of that application's requirements
+  // as they are now, so a part of it in this piece ("details-K") that the paste does not hold is of an earlier version:
+  //   - nothing written under it: it is taken out (`out`), with whatever empty blocks are under it. Never by `gone`
+  //     but by `drop`, which holds only while nothing is written under the prompt (`live`): an answer typed there on
+  //     another device at the same time, in whichever block under it or in a new one, brings the prompt back over it,
+  //     whichever copy is merged first, and nothing written is lost;
+  //   - something written under it: nothing is taken out. The prompt stays, marked `stale: 'earlier'` (`kept`).
+  // A part the paste does hold whose words changed, with an answer under it, is marked `stale: 'changed'` (`marked`)
+  // until it is dismissed (`unmark`), never silently given other words over the answer: this for any field, whatever
+  // else the paste holds. A paste without "details" (other fields alone were copied) takes nothing out and marks
+  // nothing as earlier. A part taken out so and pasted again later (the requirements grew back) is the same block
+  // brought back where it was (`back`), with an empty paragraph under it, never a second one beside it. What is
+  // "under" a prompt: what follows it at its level, and anything deeper, up to the next prompt or heading (so words
+  // of the person's own after the last part, with no heading between, count as written under it: it errs to keeping).
+  // `hidden` are the blocks no longer shown, `drawn` those whose look changed; the page draws itself again from the
+  // piece after a paste.
+  const isPrompt = (b) => b.kind === 'e' && b.emb?.kind === 'application';
+  const written = (b) => b.kind === 'e' || (b.pics || []).length > 0 || !!b.text.trim();
+  const keyOf = (e) => e.applicationId + '\n' + e.field;
+  // What is under the prompt at `i` of a tree.
+  const runUnder = (all, i) => {
+    const run = [];
+    for (let j = i + 1; j < all.length; j++) {
+      if (all[j].depth < all[i].depth || (all[j].depth === all[i].depth && (isPrompt(all[j]) || all[j].kind === 'h'))) break;
+      run.push(all[j]);
+    }
+    return run;
+  };
+  function refreshPrompts(piece, embs, st) {
+    const out = { fresh: [], changed: [], same: 0, out: [], kept: [], marked: [], hidden: [], drawn: [], back: [] };
+    embs = (embs || []).filter((e) => e?.kind === 'application');
+    const links = (emb, was) => { const next = { ...emb }; for (const k of ['applicationUrl', 'roundupPath']) if (!next[k] && was[k]) next[k] = was[k]; return next; };
+    // First, parts taken out as unanswered that the paste holds again: back where they were.
+    const shown = new Set(live(piece).map((b) => b.id)), away = new Map(), returned = new Set();
+    for (const b of Object.values(piece.b).sort((x, y) => (x.id < y.id ? -1 : 1))) {
+      const e = val(b.emb, null);
+      if (!val(b.gone, false) && val(b.drop, false) && !shown.has(b.id) && val(b.kind, 'p') === 'e' && e?.kind === 'application' && !away.has(keyOf(e))) away.set(keyOf(e), b);
+    }
+    const here = new Set([...shown].map((id) => piece.b[id]).filter((b) => val(b.kind, 'p') === 'e' && val(b.emb, null)?.kind === 'application').map((b) => keyOf(val(b.emb, null))));
+    for (const emb of embs) {
+      const key = keyOf(emb), b = away.get(key);
+      if (!b || here.has(key) || returned.has(key)) continue;
+      const next = links(emb, val(b.emb, null)); delete next.stale;
+      b.emb = reg(cleanEmb(next), st); b.drop = reg(false, st);
+      const full = treeOf(Object.values(piece.b).filter((x) => !val(x.gone, false)).map(snap)), at = full.findIndex((x) => x.id === b.id);
+      const run = runUnder(full, at).filter((x) => val(piece.b[x.id].drop, false));
+      for (const x of run) piece.b[x.id].drop = reg(false, st);
+      out.back.push(b.id, ...run.map((x) => x.id));
+      if (!run.some((x) => x.kind === 'p' && x.depth === full[at].depth)) out.back.push(add(piece, { parent: val(b.parent, ''), after: b.id, kind: 'p' }, st));
+      returned.add(key);
+    }
+    const all = tree(piece), have = new Map(), under = (i) => runUnder(all, i);
+    all.forEach((b, i) => { if (isPrompt(b)) have.set(keyOf(b.emb), i); });
+    const pasted = new Set(), whole = new Set();
+    for (const emb of embs) {
+      const key = keyOf(emb), i = have.get(key);
+      pasted.add(key);
+      if (emb.field === 'details') whole.add(emb.applicationId);
+      if (returned.has(key)) continue;
+      if (i == null) { if (!out.fresh.some((e) => keyOf(e) === key)) out.fresh.push(emb); continue; }
+      // Copied again on a device that knows no way back (the Notebook opened from a file, or with its roundup not on
+      // that device), a prompt comes without its link or its roundup: those the piece has are kept, never taken away.
+      const b = piece.b[all[i].id], was = val(b.emb, null), next = links(emb, was);
+      if (under(i).some(written) && (was.text !== next.text || was.stale === 'changed')) next.stale = 'changed';
+      if (JSON.stringify(was) === JSON.stringify(cleanEmb(next))) { out.same++; continue; }
+      b.emb = reg(cleanEmb(next), st); out.changed.push(b.id); out.drawn.push(b.id);
+      if (next.stale && was.stale !== 'changed') out.marked.push(b.id);
+    }
+    all.forEach((snapped, i) => {
+      const e = snapped.emb;
+      if (!isPrompt(snapped) || !whole.has(e.applicationId) || !/^details-\d+$/.test(e.field) || pasted.has(keyOf(e))) return;
+      const b = piece.b[snapped.id], run = under(i);
+      if (e.stale !== 'earlier') b.emb = reg(cleanEmb({ ...e, stale: 'earlier' }), st);
+      if (run.some(written)) { out.kept.push(b.id); if (e.stale !== 'earlier') out.drawn.push(b.id); return; }
+      b.drop = reg(true, st);
+      for (const x of run) piece.b[x.id].drop = reg(true, st);
+      out.hidden.push(b.id, ...run.map((x) => x.id));
+      out.out.push(b.id);
+    });
+    return out;
+  }
+  // Blocks that left the page (the page's commit: deleted by hand, or a step gone forward to again). They are taken
+  // out with `gone`, but for a part of earlier requirements that goes with everything under it and nothing written
+  // there: that is the paste's removal done again (undone, then redone), so it is by `drop` as the paste's was, and
+  // an answer typed under it on another device meanwhile still stands with its prompt.
+  function leave(p, ids, st) {
+    const going = new Set(ids), all = tree(p), soft = new Set();
+    all.forEach((b, i) => {
+      if (!going.has(b.id) || !isPrompt(b) || b.emb.stale !== 'earlier') return;
+      const run = runUnder(all, i);
+      if (run.some((x) => written(x) || !going.has(x.id))) return;
+      soft.add(b.id); for (const x of run) soft.add(x.id);
+    });
+    for (const id of going) if (p.b[id]) set(p, id, soft.has(id) ? 'drop' : 'gone', true, st);
+  }
+  // A prompt's mark taken off by hand ("the requirements changed since this was answered", dismissed).
+  function unmark(piece, id, st) {
+    const b = piece?.b?.[id], e = val(b?.emb, null);
+    if (!e?.stale) return false;
+    const next = { ...e }; delete next.stale;
+    b.emb = reg(cleanEmb(next), st);
+    return true;
   }
   // Pictures (a block of kind 'pic'): each a file of the workspace by its path (never a path that climbs out or starts
   // at the root), with what it shows in words and its size in pixels when known, so its room is kept before it loads.
@@ -95,6 +248,7 @@ const Weave = (() => {
     emb: (v) => cleanEmb(v),
     pics: cleanPics,
     gone: (v) => v === true,
+    drop: (v) => v === true || okId(v),   // an id, as first written on 23 November 2026, means the same as true
   };
   const cleanReg = (r, clean) => (Array.isArray(r) && r.length === 2 && typeof r[1] === 'string' && STAMP.test(r[1]) ? [clean(r[0]), r[1]] : null);
   function cleanSnap(b) {
@@ -166,7 +320,22 @@ const Weave = (() => {
   const title = (p) => field(p, 'title', '') || 'Untitled';
   const stateOf = (p) => field(p, 'state', 'draft');
   const snap = (b) => ({ id: b.id, parent: val(b.parent, ''), pos: val(b.pos, 'i'), kind: val(b.kind, 'p'), text: val(b.text, ''), ...(val(b.emb, null) ? { emb: val(b.emb, null) } : {}), ...(val(b.pics, []).length ? { pics: val(b.pics, []) } : {}) });
-  const live = (p) => Object.values(p?.b || {}).filter((b) => !val(b.gone, false)).map(snap);
+  // What is shown of a piece. Not what was taken out (`gone`), and not what was taken out while nothing is written
+  // there (`drop`, refreshPrompts): an empty block for as long as it is empty, a prompt for as long as nothing is
+  // written under it, where "under" is read from the blocks as they now stand (runUnder), those taken out so among
+  // them. Read from the registers each time, never written back, so an answer typed under a part on another device,
+  // in any block or a new one, stands with its prompt whichever copy comes first. Only a prompt or an empty block is
+  // ever out of sight this way.
+  function live(p) {
+    const all = Object.values(p?.b || {}).filter((b) => !val(b.gone, false)).map(snap);
+    if (!all.some((s) => val(p.b[s.id].drop, false))) return all;
+    const t = treeOf(all), hide = new Set();
+    t.forEach((s, i) => {
+      if (!val(p.b[s.id].drop, false)) return;
+      if (isPrompt(s) ? !runUnder(t, i).some(written) : !written(s)) hide.add(s.id);
+    });
+    return all.filter((s) => !hide.has(s.id));
+  }
   const order = (x, y) => (x.pos < y.pos ? -1 : x.pos > y.pos ? 1 : x.id < y.id ? -1 : x.id > y.id ? 1 : 0);
   // The blocks as a tree, in the order they read: [{ ...block, depth, under (the parent it is drawn under) }]. A block
   // whose parent was taken out (on another device, while this one put something under it) stands at the top, as does
@@ -195,12 +364,24 @@ const Weave = (() => {
     return state.pieces[id];
   }
   const setField = (p, k, v, st) => { if (FIELD[k]) p.f[k] = reg(FIELD[k](v), st); };
-  const set = (p, id, k, v, st) => { const b = p.b[id]; if (b && BLOCK[k] && JSON.stringify(val(b[k], k === 'gone' ? false : undefined)) !== JSON.stringify(BLOCK[k](v))) b[k] = reg(BLOCK[k](v), st); };
+  const set = (p, id, k, v, st) => { const b = p.b[id]; if (b && BLOCK[k] && JSON.stringify(val(b[k], k === 'gone' || k === 'drop' ? false : undefined)) !== JSON.stringify(BLOCK[k](v))) b[k] = reg(BLOCK[k](v), st); };
   // The place after `after` (a sibling's id; null for first) under `parent`.
   function placeAfter(p, parent, after, skip = '') {
     const sibs = kidsOf(p, parent).filter((b) => b.id !== skip);
     const at = after ? sibs.findIndex((b) => b.id === after) : -1;
-    return between(at >= 0 ? sibs[at].pos : null, sibs[at + 1]?.pos || null);
+    return room(p, parent, at >= 0 ? sibs[at].pos : null, sibs[at + 1]?.pos || null);
+  }
+  // A place between two of a parent's (as `between`), and before anything there that was taken out while unanswered
+  // (`drop`): what is put after a block the person sees is then never under a prompt they do not see, where it would
+  // count as that prompt's answer and bring it back.
+  function room(p, parent, lo, hi) {
+    let top = hi || null;
+    for (const b of Object.values(p.b)) {
+      if (!val(b.drop, false) || val(b.gone, false) || val(b.parent, '') !== parent) continue;
+      const at = val(b.pos, 'i');
+      if ((!lo || at > lo) && (top == null || at < top)) top = at;
+    }
+    return between(lo || null, top);
   }
   function add(p, { parent = '', after = null, kind = 'p', text = '', emb = null, pics = null } = {}, st, id = newId('b')) {
     const pos = placeAfter(p, parent, after);
@@ -242,6 +423,7 @@ const Weave = (() => {
       if (b.emb) set(p, b.id, 'emb', b.emb, st);
       if (b.pics) set(p, b.id, 'pics', b.pics, st);
       set(p, b.id, 'gone', false, st);
+      set(p, b.id, 'drop', false, st);
     }
     for (const b of live(p)) if (!held.has(b.id)) set(p, b.id, 'gone', true, st);
     setField(p, 'title', v.title, st);
@@ -310,11 +492,11 @@ const Weave = (() => {
     if (!e) return '';
     const parts = [];
     if (e.quote) parts.push('“' + e.quote.trim() + '”');
-    if (e.text) parts.push(e.text.trim());
+    if (e.text) parts.push(e.kind === 'application' ? '*' + e.text.trim().replace(/\*/g, '\\*') + '*' : e.text.trim());
     for (const r of e.replies || []) parts.push('↳ ' + r.text.trim());
     const name = [e.docTitle || (e.path || e.doc || '').split('/').pop(), e.where].filter(Boolean).join(' · ') || (e.kind === 'clip' ? 'a clip' : 'a note');
     const link = e.kind === 'note' && e.id ? `ann:${e.id}` : e.path ? fromWritings(e.path) : e.doc ? fromWritings(e.doc) : '';
-    parts.push('— ' + (link ? `[${name.replace(/[[\]]/g, '')}](${link})` : name));
+    parts.push('— ' + (link ? `[${name.replace(/[[\]]/g, '')}](${link})` : name) + (e.stale === 'earlier' ? ' · from an earlier version of the requirements' : ''));
     return parts.map((x) => quoteLines(x, pad)).join('\n' + pad + '>\n');
   }
   // The blocks as markdown: a heading's level from the headings it is under (the piece's title is the one "#"), a bullet
@@ -420,12 +602,12 @@ const Weave = (() => {
     return out;
   }
 
-  return { KINDS, MOST, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId };
+  return { KINDS, MOST, applicationPrompts, promptsMeant, refreshPrompts, unmark, leave, room, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId };
 })();
 /* weave:end */
 
 export default Weave;
-export const { KINDS, MOST, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId } = Weave;
+export const { KINDS, MOST, applicationPrompts, promptsMeant, refreshPrompts, unmark, leave, room, between, merge, clean, parse, latest, field, title, stateOf, live, tree, treeOf, kidsOf, newPiece, setField, set, add, move, remove, keep, restore, refreshNotes, repath, picPaths, toMarkdown, versionMd, blocksMd, slugFor, words, diff, wordDiff, newId } = Weave;
 
 // `node hub/js/weave.js --into <page>`: the part between the marks, written into the page between the same marks.
 if (typeof process !== 'undefined' && process.argv?.[1]?.endsWith('weave.js') && process.argv[2] === '--into') {

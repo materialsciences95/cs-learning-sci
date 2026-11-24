@@ -115,6 +115,35 @@ static string basename_of(const string &p) { size_t i = p.rfind('/'); return i =
 static string dirname_of(const string &p) { size_t i = p.rfind('/'); return i == string::npos ? "" : p.substr(0, i); }
 static string ext_of(const string &name) { size_t i = name.rfind('.'); return i == string::npos || i == 0 ? "" : name.substr(i); }
 static string lower(string s) { for (char &c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); return s; }
+// A folder another program keeps in the workspace (server-cpp/API.md, "A folder another program keeps: Apps/JobAppApp/";
+// 23 November 2026, decided: the job app stays its own program, and what it shares is kept in the hub). Its files are
+// served, listed by GET /api/files, hashed and counted like any other, but they are not the user's documents: never in
+// the list of documents or the search, never a member of a set of the same bytes, and never what an upload is merged
+// into. The same rule as hub/js/keptby.js (PROGRAMS): change both together. Case is passed over, as a disk may.
+static const char *const KEPT_FOLDERS[] = {"apps/jobappapp"};
+static bool kept_by_another(const string &rel) {   // asked of every entry a listing walks: nothing is copied
+  for (const char *f : KEPT_FOLDERS) {
+    const size_t n = std::strlen(f);
+    if (rel.size() < n || (rel.size() > n && rel[n] != '/')) continue;
+    size_t i = 0;
+    while (i < n && std::tolower(static_cast<unsigned char>(rel[i])) == f[i]) i++;
+    if (i == n) return true;
+  }
+  return false;
+}
+// A folder that is such a folder, or holds one ("Apps" holds "Apps/JobAppApp"): not removed as a folder of the user's
+// (DELETE /api/folder), or the other program's files would go with it, uncounted by the reader's dialog.
+static bool holds_kept(const string &rel) {
+  if (kept_by_another(rel)) return true;
+  for (const char *f : KEPT_FOLDERS) {
+    const size_t n = rel.size();
+    if (std::strlen(f) <= n || f[n] != '/') continue;
+    size_t i = 0;
+    while (i < n && std::tolower(static_cast<unsigned char>(rel[i])) == f[i]) i++;
+    if (i == n) return true;
+  }
+  return false;
+}
 static string trim(const string &s) {
   size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
   return a == string::npos ? "" : s.substr(a, b - a + 1);
@@ -953,7 +982,7 @@ static void walk(const string &dir, const string &rel, Listing &ls);
 // Whether an entry is in the list (a folder: whether it is walked). A link put
 // in the workspace by hand that leads out of it is not.
 static bool listed(bool is_dir, const string &name, const string &r, const string &abs, const Listing &ls) {
-  if (name[0] == '.' || matches(r, ls.ignore) || link_out(abs)) return false;
+  if (name[0] == '.' || matches(r, ls.ignore) || link_out(abs) || kept_by_another(r)) return false;   // another program's folder: not documents
   if (is_dir) return name != "node_modules" && name != "notes" && abs != WWW;
   return readable(name) || is_media(name) || lower(ext_of(name)) == ".epub" || is_link_file(name);
 }
@@ -1499,7 +1528,7 @@ static cJSON *clean_tag_record(const cJSON *r) {
   return o;
 }
 // Records added to hub.json's "tagLog", each once, the oldest dropped past 1000. True if any was new.
-static bool add_tag_records(cJSON *settings, const cJSON *records) {
+static bool add_tag_records(cJSON *settings, const cJSON *records, std::vector<std::pair<string, string>> *renamed = nullptr) {
   if (!cJSON_IsArray(records)) return false;
   cJSON *log = cJSON_GetObjectItemCaseSensitive(settings, "tagLog");
   if (!cJSON_IsArray(log)) { cJSON_DeleteItemFromObjectCaseSensitive(settings, "tagLog"); log = cJSON_AddArrayToObject(settings, "tagLog"); }
@@ -1514,6 +1543,7 @@ static bool add_tag_records(cJSON *settings, const cJSON *records) {
     const cJSON *x;
     cJSON_ArrayForEach(x, log) if (cJSON_Compare(x, clean, true)) { had = true; break; }
     if (had) { cJSON_Delete(clean); continue; }
+    if (renamed && str_of(clean, "op") == "rename") renamed->push_back({str_of(clean, "from"), str_of(clean, "to")});   // new ones only: a record sent again moves nothing
     cJSON_AddItemToArray(log, clean);
     added = true;
   }
@@ -2560,22 +2590,32 @@ static string file_sha256(const string &abs, unsigned long long size, long long 
   return hex;
 }
 
-// The names of the settings' copies (see /api/config/copy): ".hub.moveover.YYYYMMDDTHHMMSS-xxxx.json", nothing else.
-static bool copy_name_ok(const string &n) {
-  static const string head = ".hub.moveover.";
-  if (n.size() != head.size() + 15 + 5 + 5 || n.compare(0, head.size(), head) != 0 || n.compare(n.size() - 5, 5, ".json") != 0) return false;
-  const string mid = n.substr(head.size(), 20);   // YYYYMMDDTHHMMSS-xxxx
-  for (size_t i = 0; i < mid.size(); i++) {
-    const unsigned char c = static_cast<unsigned char>(mid[i]);
-    if (i == 8 ? c != 'T' : i == 15 ? c != '-' : i > 15 ? !std::isxdigit(c) || std::isupper(c) : !std::isdigit(c)) return false;
+// The names of the settings' copies (see /api/config/copy): ".hub.moveover.YYYYMMDDTHHMMSS-xxxx.json" (at most three, the
+// oldest let go) or ".hub.kept.YYYYMMDDTHHMMSS-xxxx.json" (kept until let go by hand: MIGRATION-READINESS.md, G4), nothing
+// else. copy_head is how long the name's beginning is, 0 for a name that is neither.
+static size_t copy_head(const string &n) {
+  for (const char *h : {".hub.moveover.", ".hub.kept."}) {
+    const string head = h;
+    if (n.size() != head.size() + 15 + 5 + 5 || n.compare(0, head.size(), head) != 0 || n.compare(n.size() - 5, 5, ".json") != 0) continue;
+    const string mid = n.substr(head.size(), 20);   // YYYYMMDDTHHMMSS-xxxx
+    bool ok = true;
+    for (size_t i = 0; i < mid.size() && ok; i++) {
+      const unsigned char c = static_cast<unsigned char>(mid[i]);
+      if (i == 8 ? c != 'T' : i == 15 ? c != '-' : i > 15 ? !std::isxdigit(c) || std::isupper(c) : !std::isdigit(c)) ok = false;
+    }
+    if (ok) return head.size();
   }
-  return true;
+  return 0;
 }
+static bool copy_name_ok(const string &n) { return copy_head(n) != 0; }
+static bool copy_kept(const string &n) { return copy_head(n) == 10; }
 // When a copy was made, as an ISO time (its name says it).
 static string copy_time(const string &n) {
-  const string m = n.substr(14, 15);
+  const string m = n.substr(copy_head(n), 15);
   return m.substr(0, 4) + "-" + m.substr(4, 2) + "-" + m.substr(6, 2) + "T" + m.substr(9, 2) + ":" + m.substr(11, 2) + ":" + m.substr(13, 2) + "Z";
 }
+// The files beside a copy: its tags and the details as they were (".tags.json", ".meta.jsonl" in place of ".json").
+static string copy_beside(const string &n, const char *ending) { return n.substr(0, n.size() - 5) + ending; }
 
 // ---- locks the server keeps (ORGANIZATION.md, step 5; decided 21 November 2026: "lock stops both the device and reader")
 // Until then a lock was the reader's alone: it hid a locked folder until its password was typed, and any paired device
@@ -2733,6 +2773,39 @@ static std::vector<size_t> closed_for(const LockSet &set, const string &device) 
   std::vector<size_t> out;
   for (size_t i = 0; i < set.rules.size(); i++) if (!granted(device, set.rules[i].key)) out.push_back(i);
   return out;
+}
+static bool tag_closed(const LockSet &set, const std::vector<size_t> &closed, const string &key);
+// A lock on a tag follows the tag when it is renamed (22 November 2026; REVIEW.md 177: a locked tag renamed, or put
+// under a parent, was left with its lock under the old name, and what it held was served to every device). For each
+// rename just recorded: the locks on that tag and on the tags under it are kept under their new names, with their salt
+// and hash as they are. Only locks this device has open (a rename under a closed one was refused: tag_closed), and
+// the device's own grant goes with the lock, so that what it sends next under the new name is still taken; every other
+// device unlocks it again. A lock already kept under the new name stays, and the one that came is let go.
+static void move_tag_locks(cJSON *settings, const std::vector<std::pair<string, string>> &renamed, const string &device) {
+  cJSON *locks = cJSON_GetObjectItemCaseSensitive(settings, "tagLocks");
+  if (!cJSON_IsObject(locks) || renamed.empty()) return;
+  std::shared_ptr<const LockSet> set = locks_now();
+  const std::vector<size_t> closed = closed_for(*set, device);
+  for (const auto &[from, to] : renamed) {
+    const string lf = lower(from);
+    Strings keys;
+    const cJSON *l;
+    cJSON_ArrayForEach(l, locks) {
+      const string k = l->string ? l->string : "", lk = lower(k);
+      if ((lk == lf || starts_with(lk, lf + ":")) && !tag_closed(*set, closed, lk)) keys.push_back(k);
+    }
+    for (const string &k : keys) {
+      const string now = to + k.substr(from.size());
+      if (now.empty() || now.size() > TAG_NAME_MOST || lower(now) == lower(k)) continue;
+      bool there = false;
+      cJSON_ArrayForEach(l, locks) if (l->string && lower(l->string) == lower(now)) there = true;
+      cJSON *item = cJSON_DetachItemFromObjectCaseSensitive(locks, k.c_str());
+      if (there) cJSON_Delete(item); else cJSON_AddItemToObject(locks, now.c_str(), item);
+      std::lock_guard<std::mutex> g(grants_lock);
+      auto mine = grants.find(device);
+      if (mine != grants.end()) if (auto had = mine->second.find("#" + lower(k)); had != mine->second.end()) { mine->second["#" + lower(now)] = had->second; mine->second.erase(had); }
+    }
+  }
 }
 // The tags a markdown file's front matter gives, lower case (see read_front); none for anything else.
 static Strings front_tags_of(const string &rel) {
@@ -2974,7 +3047,7 @@ static string same_in(const string &base, const string &hex, unsigned long long 
   string line, found;
   IndexLine l;
   while (std::getline(in, line)) {
-    if (line.compare(0, 64, hex) != 0 || !index_line(line, l) || l.size != size || l.rel == besides) continue;
+    if (line.compare(0, 64, hex) != 0 || !index_line(line, l) || l.size != size || l.rel == besides || kept_by_another(l.rel)) continue;   // never another program's file
     if (index_holds(base, l, false)) found = l.rel;   // the last line that holds: the one indexed latest (never in a served folder)
   }
   return found;
@@ -3037,6 +3110,26 @@ static string indexed_hex(const string &base, const string &rel, unsigned long l
   while (std::getline(in, line)) if (dir_line(line, l) && l.rel == rel && l.size == size && l.mtime == mtime) hex = l.hex;
   return hex;
 }
+// A by-hash line let go by a compaction (below) because its file was not there, while its folder was away (taken out and
+// put back, a folder served where it is stopped and served again), would not be written again when the folder came
+// back: the pass trusts the folder's by-dir lines, which still say the file is known. So the folders of the lines let go
+// are written to `.hub-index/recheck` (a by-dir bucket's name a line), and the pass, at such a folder, puts back the
+// by-hash line of each file its by-dir lines know (pass_recheck). At most RECHECK_MOST bytes; past that, or past
+// RECHECK_ONCE folders at once, `.hub-index/recheck-all` says every folder is to be looked at once (REVIEW.md 174).
+static const size_t RECHECK_ONCE = 256;
+static const long long RECHECK_MOST = 64 << 10;
+static void recheck_later(const string &base, const std::unordered_set<string> &dirs, bool overflow) {   // index_lock held
+  if (dirs.empty() && !overflow) return;
+  const string file = base + "/.hub-index/recheck";
+  struct stat st;
+  if (!overflow && (::stat(file.c_str(), &st) != 0 || st.st_size + static_cast<long long>(dirs.size()) * 17 <= RECHECK_MOST)) {
+    if (FILE *f = std::fopen(file.c_str(), "ab")) {
+      for (const string &d : dirs) std::fprintf(f, "%s\n", d.c_str());
+      if (std::fclose(f) == 0) return;
+    }
+  }
+  if (FILE *f = std::fopen((base + "/.hub-index/recheck-all").c_str(), "wb")) std::fclose(f);
+}
 static uint64_t hash_compacted[256];   // each by-hash bucket's size after it was last written again (0: not since start-up)
 static uint64_t from_compacted = 0;     // by-path.jsonl's size after it was last written again
 static string compacted_root;           // the workspace those are of: another one opened starts them again (under index_lock)
@@ -3068,12 +3161,20 @@ static void index_file(const string &base, const string &rel, const string &hex,
     // only once it has grown to twice what it was the last time, so a bucket of many copies of one file (a folder of
     // 15,000 pictures of one byte) is not written again at every line added. Held meanwhile: a number for each path.
     std::unordered_map<uint64_t, size_t> last;   // FNV of the path -> the number of its latest line that holds
+    std::unordered_set<string> dropped;           // the by-dir buckets of the lines let go (at most RECHECK_ONCE)
+    bool overflow = false;
     {
       std::ifstream in(bucket);
       string line;
       IndexLine l;
-      for (size_t n = 0; std::getline(in, line); n++) if (index_line(line, l) && (index_holds(base, l) || index_away(base, l))) last[fnv64(l.rel)] = n;
+      for (size_t n = 0; std::getline(in, line); n++) {
+        if (!index_line(line, l)) continue;
+        if (index_holds(base, l) || index_away(base, l)) last[fnv64(l.rel)] = n;
+        else if (dropped.size() < RECHECK_ONCE) dropped.insert(basename_of(dir_bucket(base, l.rel)));
+        else overflow = true;
+      }
     }
+    recheck_later(base, dropped, overflow);
     IndexLine l;
     const long long now = rewrite_lines(bucket, [&](const string &line, size_t n) { if (!index_line(line, l)) return false; auto it = last.find(fnv64(l.rel)); return it != last.end() && it->second == n; });
     hash_compacted[slot] = now < 0 ? static_cast<uint64_t>(st.st_size) : static_cast<uint64_t>(now);
@@ -3112,8 +3213,8 @@ static void index_file(const string &base, const string &rel, const string &hex,
 // bucket once for what is indexed already and hashing only the files that are not (or that changed), one at a time, in
 // 32 KB pieces, giving way before each piece while a request is being answered, its body sent included (and for 300 ms
 // after the last; never more than PASS_YIELD_MS at a time, so a stream of requests slows it but cannot stop it). The file
-// is closed while it waits (on Windows an open file cannot be renamed or removed), and opened again where it was, if it
-// is still as it was. It begins again from the top after a restart: what was done is found in the buckets and passed
+// is opened so that others may rename or remove it meanwhile (sys::open_read: FILE_SHARE_DELETE on Windows), closed while
+// it waits, and opened again where it was, if it is still as it was. It begins again from the top after a restart: what was done is found in the buckets and passed
 // over. A folder served where it is is read (hashed), never written: its lines are kept here.
 // What it holds at once, whatever the folder: the keys of what the folder's bucket says is indexed (8 bytes a file, up
 // to KNOWN_MOST), at most PASS_CHUNK names to hash and PASS_DIRS subfolders' names (a wider folder is gone through again
@@ -3219,6 +3320,56 @@ struct PassFiles {
   void clear() { text.clear(); at.clear(); }
 };
 static const size_t PASS_CHUNK = 2048, PASS_DIRS = 1024, KNOWN_MOST = 1u << 20;
+// The folders this pass is to put by-hash lines back for (recheck_later): read at its start, the FNV of each name.
+struct Recheck { std::vector<uint64_t> dirs, done; size_t lines = 0; bool all = false; };
+static Recheck recheck;   // the pass's thread alone
+static void recheck_begin(const string &base) {
+  recheck = Recheck();
+  recheck.all = is_file(index_dir(base) + "/recheck-all");
+  std::lock_guard<std::mutex> g(index_lock);
+  std::ifstream in(index_dir(base) + "/recheck");
+  string line;
+  while (std::getline(in, line) && recheck.lines * 17 < static_cast<size_t>(RECHECK_MOST) * 2) { recheck.lines++; recheck.dirs.push_back(fnv64(line)); }
+  std::sort(recheck.dirs.begin(), recheck.dirs.end());
+}
+// The lines read at the start whose folder was looked at are let go; those added meanwhile, and the folders still away,
+// stay. `recheck-all` goes only after a pass over everything.
+static void recheck_end(const string &base, bool whole) {
+  std::sort(recheck.done.begin(), recheck.done.end());
+  if (recheck.lines) {
+    std::lock_guard<std::mutex> g(index_lock);
+    rewrite_lines(index_dir(base) + "/recheck", [&](const string &line, size_t n) { return n >= recheck.lines || !std::binary_search(recheck.done.begin(), recheck.done.end(), fnv64(line)); });
+  }
+  if (recheck.all && whole) ::unlink((index_dir(base) + "/recheck-all").c_str());
+  recheck = Recheck();
+}
+// Puts back the by-hash line of each file of this folder that its by-dir lines know as it is now, where a compaction let
+// it go. False when the pass is to stop.
+static bool pass_recheck(const string &base, const string &bucket, const string &rel) {
+  std::ifstream in(bucket);   // read a line at a time; a rewrite meanwhile is a file put in its place
+  string line;
+  IndexLine l;
+  while (std::getline(in, line)) {
+    if (!dir_line(line, l) || dirname_of(l.rel) != rel || !index_holds(base, l)) continue;
+    if (!pass_quiet() && !pass_wait(base)) return false;
+    std::lock_guard<std::mutex> g(index_lock);
+    const string hb = bucket_file(base, l.hex);
+    std::ifstream hin(hb);
+    string hl;
+    IndexLine h;
+    bool there = false;
+    while (!there && std::getline(hin, hl)) there = hl.compare(0, 64, l.hex) == 0 && index_line(hl, h) && h.rel == l.rel && h.size == l.size && h.mtime == l.mtime;
+    hin.close();
+    if (there) continue;
+    make_dirs(dirname_of(hb));
+    if (FILE *f = std::fopen(hb.c_str(), "ab")) {
+      std::fprintf(f, "%s\t%llu\t%lld\t%s\n", l.hex.c_str(), l.size, l.mtime, l.rel.c_str());
+      std::fclose(f);
+      index_gen++;
+    }
+  }
+  return true;
+}
 // The pass over one folder and what is under it. False when it was told to stop (the rest waits for the next pass).
 // `real`: the folder's own path with its links followed, so that a link inside the workspace back to a folder above it
 // (data/all -> .) is not gone down again and again.
@@ -3253,6 +3404,10 @@ static bool pass_dir(const string &base, const string &dir, const string &rel, c
       }
     }
     std::sort(known.begin(), known.end());
+    const uint64_t me = fnv64(basename_of(bucket));
+    const bool listed = std::binary_search(recheck.dirs.begin(), recheck.dirs.end(), me);
+    if (!known.empty() && (recheck.all || listed) && !pass_recheck(base, bucket, rel)) return false;
+    if (listed) recheck.done.push_back(me);   // a folder that is here was looked at; one still away stays listed
     std::vector<uint64_t> tried;   // keys hashed (or tried) in this pass, sorted as they are added in batches
     PassFiles todo;
     for (int round = 0;; round++) {
@@ -3304,6 +3459,7 @@ static bool pass_dir(const string &base, const string &dir, const string &rel, c
       }
       std::sort(tried.begin() + static_cast<std::ptrdiff_t>(was), tried.end());
       std::inplace_merge(tried.begin(), tried.begin() + static_cast<std::ptrdiff_t>(was), tried.end());
+      if (more && tried.size() >= KNOWN_MOST) { pass_now.left++; break; }   // 8 bytes a file tried, at most KNOWN_MOST: the rest at a later pass
       if (!more) break;
     }
     // The bucket written again with only the lines that still hold, once it has gathered more than a quarter over what
@@ -3314,7 +3470,8 @@ static bool pass_dir(const string &base, const string &dir, const string &rel, c
       std::lock_guard<std::mutex> g(index_lock);
       IndexLine l;
       std::unordered_set<uint64_t> seen_lines;   // FNV of each line kept: a line indexed twice is kept once
-      rewrite_lines(bucket, [&](const string &line, size_t) { return dir_line(line, l) && index_holds(base, l) && seen_lines.insert(fnv64(line)).second; });
+      // At most KNOWN_MOST lines remembered (about 32 bytes each); past that a line twice is kept twice, which costs only room.
+      rewrite_lines(bucket, [&](const string &line, size_t) { return dir_line(line, l) && index_holds(base, l) && (seen_lines.size() >= KNOWN_MOST || seen_lines.insert(fnv64(line)).second); });
     }
   }
   // Then the subfolders, PASS_DIRS at a time (a wider folder is gone through again for the rest).
@@ -3339,6 +3496,7 @@ static bool pass_dir(const string &base, const string &dir, const string &rel, c
       if (!pass_dir(base, dir + "/" + folders[i], rel.empty() ? folders[i] : rel + "/" + folders[i], reals[i])) return false;
     }
     std::sort(dirs_done.begin(), dirs_done.end());
+    if (more && dirs_done.size() >= KNOWN_MOST) { pass_now.left++; break; }   // 8 bytes a subfolder done, at most KNOWN_MOST
     if (!more) break;
   }
   return true;
@@ -3353,8 +3511,8 @@ static void compact_from(const string &base) {
   if (::stat(paths.c_str(), &st) != 0 || st.st_size <= (4 << 20)) return;
   std::lock_guard<std::mutex> g(index_lock);
   compacted_for(base);
-  const uint64_t size = static_cast<uint64_t>(st.st_size);
-  if (size <= 2 * from_compacted && !(size >= (15u << 20) && size > from_compacted + (1u << 20))) return;   // near the cap: once it has grown 1 MB
+  const uint64_t grown = static_cast<uint64_t>(st.st_size);
+  if (grown <= 2 * from_compacted && !(grown >= (15u << 20) && grown > from_compacted + (1u << 20))) return;   // near the cap: once it has grown 1 MB
   const long long now = rewrite_lines(paths, [&](const string &line, size_t) {
     Json j(cJSON_Parse(line.c_str()));
     if (!j.p) return false;
@@ -3403,7 +3561,11 @@ static void index_loop() {
       bool whole = false;
       string real = base;
       sys::real_path(base, real);
-      try { whole = pass_dir(base, base, "", real); } catch (...) {}   // out of memory on a huge folder must not end the server
+      try {
+        recheck_begin(base);
+        whole = pass_dir(base, base, "", real);
+        recheck_end(base, whole);
+      } catch (...) {}   // out of memory on a huge folder must not end the server
       if (whole) compact_from(base);
       pass_now.whole = whole;
       done_root = base;   // a pass that stopped, or failed, waits as one that ended does (paused or another workspace: begun again then)
@@ -3425,7 +3587,7 @@ static void index_loop() {
 static std::mutex same_lock;
 static unsigned long long same_gen = 0;
 static string same_root;
-static const size_t SAME_SORTED = 256, SAME_SET_MOST = 1000;
+static const size_t SAME_SORTED = 256, SAME_SET_MOST = 1000, SAME_FRONTS = 2000;
 static bool same_sets_locked(const string &base) {   // with same_lock held
   const string file = index_dir(base) + "/same.txt";
   const unsigned long long gen = index_gen.load();   // a file indexed; one gone or changed is left out when served
@@ -3603,6 +3765,111 @@ static void compact_meta() {
   else ::unlink(tmp.c_str());   // left as it was; tried again at the next write
 }
 
+// Lines added at the end of the details' file. A line left torn by an append that failed before (the disk full, the
+// power gone) is ended first, so it spoils only itself.
+static bool meta_append(const string &lines) {
+  FILE *f = std::fopen(meta_file().c_str(), "a+b");
+  if (!f) return false;
+  bool ok = true;
+  if (std::fseek(f, -1, SEEK_END) == 0) { const int last = std::fgetc(f); if (last != EOF && last != '\n') { std::fseek(f, 0, SEEK_END); ok = std::fputc('\n', f) != EOF; } }
+  std::fseek(f, 0, SEEK_END);
+  ok = ok && std::fwrite(lines.data(), 1, lines.size(), f) == lines.size();
+  return std::fclose(f) == 0 && ok;
+}
+// What the user said of the files ("mine", with its stamps) put back as a copy of the details' file has it
+// (/api/config/restore with "details": MIGRATION-READINESS.md, G4). Never the file put in place of the present one: a
+// device asks for what changed since the rev it has, so each path whose "mine" differs from the copy's is written again
+// as a new line with the next rev (its "read", size and time left as they are now: they are the file's, not the
+// user's), and one the copy does not have is written with nothing said. Neither file is held whole: a hash of each
+// path and of what it says (24 bytes a line), then the lines that differ, a thousand at a time. Returns how many were
+// written, -1 when either file could not be read to its end or the lines not written (nothing torn: whole lines, each
+// right by itself). Call with meta_lock held.
+static uint64_t meta_hash(const string &text) {
+  uint64_t h = 1469598103934665603ULL;
+  for (char c : text) { h ^= static_cast<unsigned char>(c); h *= 1099511628211ULL; }
+  return h;
+}
+static string meta_said(const cJSON *e) {
+  Json mine(meta_fields(cJSON_GetObjectItemCaseSensitive(e, "mine"), true));
+  cJSON *at = cJSON_CreateObject();
+  const cJSON *v;
+  cJSON_ArrayForEach(v, mine.p) { const string st = str_of(cJSON_GetObjectItemCaseSensitive(e, "at"), v->string); if (stamp_ok(st)) cJSON_AddStringToObject(at, v->string, st.c_str()); }
+  Json stamps(at);
+  return dump(mine.p) + "\n" + dump(stamps.p);
+}
+struct MetaSeen { uint64_t path, said; size_t line; };
+static bool meta_index(const string &file, std::vector<MetaSeen> &out) {
+  std::ifstream in(file);
+  if (!in.is_open()) return false;
+  string line;
+  size_t n = 0;
+  while (std::getline(in, line)) {
+    n++;
+    if (line.empty()) continue;
+    Json e(cJSON_Parse(line.c_str()));
+    const cJSON *p = cJSON_GetObjectItemCaseSensitive(e.p, "path");
+    if (cJSON_IsObject(e.p) && cJSON_IsString(p)) out.push_back({meta_hash(p->valuestring), meta_hash(meta_said(e.p)), n});
+  }
+  if (in.bad() || !in.eof()) return false;
+  // Each path's last line only, in the order of the hashes.
+  std::sort(out.begin(), out.end(), [](const MetaSeen &a, const MetaSeen &b) { return a.path != b.path ? a.path < b.path : a.line < b.line; });
+  size_t k = 0;
+  for (size_t i = 0; i < out.size(); i++) if (i + 1 == out.size() || out[i + 1].path != out[i].path) out[k++] = out[i];
+  out.resize(k);
+  return true;
+}
+static long long restore_meta(const string &copy) {
+  std::vector<MetaSeen> was, now;
+  if (!meta_index(copy, was)) return -1;
+  if (is_file(meta_file()) && !meta_index(meta_file(), now)) return -1;
+  static const uint64_t nothing = meta_hash("{}\n{}");
+  std::vector<uint64_t> differ;   // in the order of the hashes, as `now` is
+  for (const MetaSeen &e : now) {
+    auto at = std::lower_bound(was.begin(), was.end(), e.path, [](const MetaSeen &a, uint64_t h) { return a.path < h; });
+    const bool there = at != was.end() && at->path == e.path;
+    if (there ? at->said != e.said : e.said != nothing) differ.push_back(e.path);
+  }
+  was.clear(); was.shrink_to_fit();
+  now.clear(); now.shrink_to_fit();
+  long long rev = meta_rev_now(), written = 0;
+  for (size_t from = 0; from < differ.size(); from += 1000) {
+    const auto first = differ.begin() + static_cast<std::ptrdiff_t>(from), last = differ.begin() + static_cast<std::ptrdiff_t>(std::min(differ.size(), from + 1000));
+    const auto wanted = [&](const cJSON *e) { return std::binary_search(first, last, meta_hash(str_of(e, "path"))); };
+    std::map<string, string> said, present;   // path → the copy's line; path → the present line
+    for (int pass = 0; pass < 2; pass++) {
+      std::ifstream in(pass ? meta_file() : copy);
+      string line;
+      while (std::getline(in, line)) {
+        if (line.empty()) continue;
+        Json e(cJSON_Parse(line.c_str()));
+        if (cJSON_IsObject(e.p) && cJSON_IsString(cJSON_GetObjectItemCaseSensitive(e.p, "path")) && wanted(e.p)) (pass ? present : said)[str_of(e.p, "path")] = line;
+      }
+      if (in.bad() || !in.eof()) return -1;
+    }
+    string lines;
+    for (const auto &[path, line] : present) {
+      Json e(cJSON_Parse(line.c_str()));
+      auto old = said.find(path);
+      Json before(old == said.end() ? nullptr : cJSON_Parse(old->second.c_str()));
+      cJSON *mine = meta_fields(before.p ? cJSON_GetObjectItemCaseSensitive(before.p, "mine") : nullptr, true), *at = cJSON_CreateObject();
+      const cJSON *v;
+      cJSON_ArrayForEach(v, mine) { const string st = str_of(cJSON_GetObjectItemCaseSensitive(before.p, "at"), v->string); if (stamp_ok(st)) cJSON_AddStringToObject(at, v->string, st.c_str()); }
+      for (const char *k : {"mine", "at", "rev"}) cJSON_DeleteItemFromObjectCaseSensitive(e.p, k);
+      cJSON_AddItemToObject(e.p, "mine", mine);
+      cJSON_AddItemToObject(e.p, "at", at);
+      cJSON_AddNumberToObject(e.p, "rev", static_cast<double>(++rev));
+      lines += dump(e.p) + "\n";
+      written++;
+    }
+    if (lines.empty()) continue;
+    if (!room_for(lines.size() + 1) || !meta_append(lines)) { meta_rev = -1; return -1; }
+    meta_rev = rev;
+  }
+  uint64_t size = 0;
+  if (written && fs::file_size(meta_file(), size) && size > std::max<uint64_t>(1u << 20, 2 * meta_compacted)) compact_meta();
+  return written;
+}
+
 // ---- pages whose own player script is trusted -------------------------------------------------
 // An HTML file's own scripts never run (CSP_RAW), except in a page that holds, inline, a script the hub knows by its
 // SHA-256: the player that draws a song exported from Chordbook (the user's own app, which writes the song as JSON in
@@ -3642,7 +3909,7 @@ static Strings script_hashes(const string &abs, unsigned long long size, long lo
   FILE *f = std::fopen(abs.c_str(), "rb");
   if (!f) return hashes;
   static const char OPEN[] = "<script", CLOSE[] = "</script";
-  enum { OUT, TAG, BODY } at = OUT;
+  enum { OUTSIDE, IN_TAG, IN_BODY } at = OUTSIDE;   // not OUT: windows.h defines OUT and IN as nothing
   size_t matched = 0;            // how much of OPEN (outside) or CLOSE (in a script) the last bytes were
   bool after_cr = false, open_seen = false;
   std::vector<unsigned char> buf(32u << 10), held;   // held: bytes of a script not yet hashed
@@ -3659,16 +3926,16 @@ static Strings script_hashes(const string &abs, unsigned long long size, long lo
   while ((n = std::fread(buf.data(), 1, buf.size(), f)) > 0) {
     for (size_t i = 0; i < n; i++) {
       const unsigned char c = buf[i], lc = static_cast<unsigned char>(std::tolower(c));
-      if (at == OUT) {
+      if (at == OUTSIDE) {
         if (open_seen) {   // "<script" then a space, "/" or ">": a script's tag; anything else ("<scripts") is not
           open_seen = false;
-          if (c == '>') { at = BODY; mbedtls_sha256_starts(&ctx, 0); after_cr = false; matched = 0; continue; }
-          if (std::isspace(c) || c == '/') { at = TAG; continue; }
+          if (c == '>') { at = IN_BODY; mbedtls_sha256_starts(&ctx, 0); after_cr = false; matched = 0; continue; }
+          if (std::isspace(c) || c == '/') { at = IN_TAG; continue; }
         }
         if (lc == static_cast<unsigned char>(OPEN[matched])) { if (++matched == sizeof OPEN - 1) { matched = 0; open_seen = true; } }
         else matched = lc == '<' ? 1 : 0;
-      } else if (at == TAG) {
-        if (c == '>') { at = BODY; mbedtls_sha256_starts(&ctx, 0); after_cr = false; matched = 0; }
+      } else if (at == IN_TAG) {
+        if (c == '>') { at = IN_BODY; mbedtls_sha256_starts(&ctx, 0); after_cr = false; matched = 0; }
       } else {
         if (lc == static_cast<unsigned char>(CLOSE[matched])) {
           partial += static_cast<char>(c);
@@ -3677,7 +3944,7 @@ static Strings script_hashes(const string &abs, unsigned long long size, long lo
             held.clear();
             partial.clear();
             finish();
-            at = OUT;
+            at = OUTSIDE;
             matched = 0;
           }
           continue;
@@ -3970,7 +4237,7 @@ static void search_tree(const string &dir, const string &rel, const Strings &ign
   each_entry(dir, [&](const string &name, bool is_dir, uint64_t size, int64_t) {
     if (out.full()) return;
     string r = rel.empty() ? name : rel + "/" + name, abs = dir + "/" + name;
-    if (name[0] == '.' || matches(r, ignore) || link_out(abs)) return;
+    if (name[0] == '.' || matches(r, ignore) || link_out(abs) || kept_by_another(r)) return;   // as `listed`
     if (is_dir) {
       if (name == "node_modules" || name == "notes" || abs == WWW) return;
       search_tree(abs, r, ignore, terms, any, out);
@@ -5067,20 +5334,32 @@ static http::Response answer(http::Request &req) {
 
   // A named copy of the settings and the tags, and putting one back (ORGANIZATION.md, step 5: the Move over page keeps one
   // before it applies, and "put it back as it was" restores it). Copies are written beside hub.json under hidden names
-  // the server makes (".hub.moveover.<time>-<4 hex>.json", and ".tags.json" beside it), never named by the request; at
-  // most three are kept, the oldest let go. Restoring needs `base` (the rev the page last saw: one changed since is
-  // refused, 409, with the settings), every lock unlocked by this device (a copy from before a lock would take it away:
-  // 403 otherwise), and hub.json readable; the present files are kept first (keep_earlier). The rev goes on from the
-  // present one, and every list's rev with it, so a device that held the old lists brings them together with these.
-  if ((p == "/api/config/copy" && m == "POST") || (p == "/api/config/copies" && m == "GET") || (p == "/api/config/restore" && m == "POST")) {
+  // the server makes (".hub.moveover.<time>-<4 hex>.json", with ".tags.json" and, since 22 November 2026, the details as
+  // ".meta.jsonl" beside it), never named by the request; at most three are kept, the oldest let go. One asked for with
+  // `keep=1` (".hub.kept.<time>-<4 hex>.json": the hub as it was before a migration, MIGRATION-READINESS.md G4) is never
+  // let go by the hub, only by `DELETE /api/config/copy?copy=`; at most five of those (409 for a sixth). Restoring needs
+  // `base` (the rev the page last saw: one changed since is refused, 409, with the settings), every lock unlocked by this
+  // device (a copy from before a lock would take it away: 403 otherwise), and hub.json readable; the present files are
+  // kept first (keep_earlier). The rev goes on from the present one, and every list's rev with it, so a device that held
+  // the old lists brings them together with these. With `"details": true` what was said of each file (names, details)
+  // is put back too (restore_meta), where the copy has them. `GET /api/config/copy/file` gives a copy's own files to a
+  // device with every lock unlocked, for a backup kept off the hub.
+  if ((p == "/api/config/copy" && (m == "POST" || m == "DELETE")) || (p == "/api/config/copies" && m == "GET") || (p == "/api/config/restore" && m == "POST") || (p == "/api/config/copy/file" && m == "GET")) {
     auto copies = []() {
       std::vector<std::pair<string, long long>> out;   // name, size
       each_entry(ROOT, [&](const string &name, bool is_dir, uint64_t size, int64_t) {
         if (!is_dir && copy_name_ok(name)) out.push_back({name, static_cast<long long>(size)});
       });
-      std::sort(out.begin(), out.end());
+      // By the time each was made, whichever kind it is.
+      std::sort(out.begin(), out.end(), [](const auto &x, const auto &y) { const string a = x.first.substr(copy_head(x.first)), b = y.first.substr(copy_head(y.first)); return a != b ? a < b : x.first < y.first; });
       return out;
     };
+    auto let_go = [](const string &name) {
+      ::unlink((ROOT + "/" + name).c_str());
+      ::unlink((ROOT + "/" + copy_beside(name, ".tags.json")).c_str());
+      ::unlink((ROOT + "/" + copy_beside(name, ".meta.jsonl")).c_str());
+    };
+    auto asked = [&]() { auto it = req.query.find("copy"); return it == req.query.end() ? string() : it->second; };
     std::lock_guard<std::mutex> g(store_lock);
     if (p == "/api/config/copies") {
       Json out(cJSON_CreateArray());
@@ -5089,31 +5368,73 @@ static http::Response answer(http::Request &req) {
         cJSON_AddStringToObject(o, "copy", name.c_str());
         cJSON_AddStringToObject(o, "at", copy_time(name).c_str());
         cJSON_AddNumberToObject(o, "size", static_cast<double>(size));
+        cJSON_AddBoolToObject(o, "kept", copy_kept(name));
+        cJSON_AddBoolToObject(o, "details", is_file(ROOT + "/" + copy_beside(name, ".meta.jsonl")));
         cJSON_AddItemToArray(out.p, o);
       }
       return json_response(out.p);
+    }
+    if (m == "DELETE") {
+      const string name = asked();
+      if (!copy_name_ok(name) || !is_file(ROOT + "/" + name)) return http::error(404, "no such copy");
+      let_go(name);
+      Json out(cJSON_CreateObject());
+      cJSON_AddStringToObject(out.p, "copy", name.c_str());
+      cJSON_AddBoolToObject(out.p, "letGo", true);
+      return json_response(out.p);
+    }
+    if (p == "/api/config/copy/file") {
+      // A copy's own files, as they are on the disk: what a locked tag or collection holds is in them, so only for a
+      // device that has every lock open (as putting one back is).
+      const string name = asked();
+      auto part = req.query.find("part");
+      const string which = part == req.query.end() ? "settings" : part->second;
+      if (!copy_name_ok(name) || !is_file(ROOT + "/" + name)) return http::error(404, "no such copy");
+      if (std::shared_ptr<const LockSet> lockset = locks_now(); !lockset->rules.empty() && !closed_for(*lockset, device).empty())
+        return http::error(403, "unlock every lock on this device first: a copy holds what the locks keep");
+      const string file = ROOT + "/" + (which == "settings" ? name : which == "tags" ? copy_beside(name, ".tags.json") : which == "details" ? copy_beside(name, ".meta.jsonl") : string());
+      if (which != "settings" && which != "tags" && which != "details") return http::error(400, "part: settings, tags or details");
+      if (!is_file(file)) return http::error(404, "the copy has no such part");
+      http::Response r = file_response(file, which == "settings" ? "application/json; charset=utf-8" : "text/plain; charset=utf-8");
+      r.extra += "Cache-Control: no-store\r\n";
+      return r;
     }
     bool intact;
     Json file(read_settings_file(intact));
     if (!intact) return damaged_error("hub.json");
     if (tags_damaged()) return damaged_error("the tags' file (.hub.tags.json)");
     if (p == "/api/config/copy") {
+      auto kq = req.query.find("keep");
+      const bool keep = kq != req.query.end() && kq->second == "1";
+      auto all = copies();
+      if (keep && std::count_if(all.begin(), all.end(), [](const auto &c) { return copy_kept(c.first); }) >= 5) return http::error(409, "five copies are kept already: let one go first");
       const string iso = now_iso();   // 2026-11-22T01:23:45.678Z
       string stamp;
       for (char c : iso.substr(0, 19)) if (std::isdigit(static_cast<unsigned char>(c))) stamp += c;
-      const string name = ".hub.moveover." + stamp.substr(0, 8) + "T" + stamp.substr(8, 6) + "-" + secure::random_hex(2) + ".json";
-      if (!copy_name_ok(name) || !room_for(4096)) return http::error(507, "storage is full");
+      const string name = string(keep ? ".hub.kept." : ".hub.moveover.") + stamp.substr(0, 8) + "T" + stamp.substr(8, 6) + "-" + secure::random_hex(2) + ".json";
+      uint64_t tags_size = 0, meta_size = 0;
+      fs::file_size(tags_file(), tags_size);
+      std::lock_guard<std::mutex> mg(meta_lock);
+      fs::file_size(meta_file(), meta_size);
+      if (!copy_name_ok(name) || !room_for(4096 + tags_size + meta_size)) return http::error(507, "storage is full");
       if (!write_json(ROOT + "/" + name, file.p)) return http::error(500, "could not save");
-      if (is_file(tags_file()) && !copy_file(tags_file(), ROOT + "/" + name.substr(0, name.size() - 5) + ".tags.json")) { ::unlink((ROOT + "/" + name).c_str()); return http::error(500, "could not save"); }
-      auto all = copies();
-      while (all.size() > 3) {   // the oldest let go
-        ::unlink((ROOT + "/" + all.front().first).c_str());
-        ::unlink((ROOT + "/" + all.front().first.substr(0, all.front().first.size() - 5) + ".tags.json").c_str());
-        all.erase(all.begin());
+      // The tags, and what was said of each file: an empty file where there is none yet, so that putting the copy back
+      // knows nothing was said then (a copy from before 22 November 2026 has no such file, and no details to put back).
+      const string meta_copy = ROOT + "/" + copy_beside(name, ".meta.jsonl");
+      bool ok = !is_file(tags_file()) || copy_file(tags_file(), ROOT + "/" + copy_beside(name, ".tags.json"));
+      if (ok) ok = is_file(meta_file()) ? copy_file(meta_file(), meta_copy) : secure::spit(meta_copy, "", 0600);
+      if (!ok) { let_go(name); return http::error(500, "could not save"); }
+      all = copies();
+      for (size_t i = 0, rolling = static_cast<size_t>(std::count_if(all.begin(), all.end(), [](const auto &c) { return !copy_kept(c.first); })); i < all.size() && rolling > 3; i++) {
+        if (copy_kept(all[i].first)) continue;
+        let_go(all[i].first);   // the oldest let go
+        rolling--;
       }
       Json out(cJSON_CreateObject());
       cJSON_AddStringToObject(out.p, "copy", name.c_str());
       cJSON_AddStringToObject(out.p, "at", copy_time(name).c_str());
+      cJSON_AddBoolToObject(out.p, "kept", keep);
+      cJSON_AddBoolToObject(out.p, "details", true);
       return json_response(out.p);
     }
     string text;
@@ -5121,16 +5442,24 @@ static http::Response answer(http::Request &req) {
     Json body(cJSON_Parse(text.c_str()));
     const string name = str_of(body.p, "copy");
     const cJSON *base = cJSON_GetObjectItemCaseSensitive(body.p, "base");
+    const bool details = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(body.p, "details"));
     if (!copy_name_ok(name) || !is_file(ROOT + "/" + name)) return http::error(404, "no such copy");
     if (!cJSON_IsNumber(base)) return http::error(400, "base required: the rev of the settings last seen");
     const cJSON *rev = cJSON_GetObjectItemCaseSensitive(file.p, "rev");
     if (cJSON_IsNumber(rev) && rev->valuedouble > base->valuedouble) return config_response(device, 409);
     if (std::shared_ptr<const LockSet> lockset = locks_now(); !lockset->rules.empty() && !closed_for(*lockset, device).empty())
       return http::error(403, "unlock every lock on this device first: putting the settings back could take one away");
+    const string meta_copy = ROOT + "/" + copy_beside(name, ".meta.jsonl");
+    if (details && !is_file(meta_copy)) return http::error(409, "this copy was made without the details: put the settings back without them");
     bool copy_ok;
     Json back(read_kept(ROOT + "/" + name, copy_ok));
     if (!copy_ok || !cJSON_IsObject(back.p)) return http::error(500, "the copy is damaged and was left as it is");
-    const string tags_copy = ROOT + "/" + name.substr(0, name.size() - 5) + ".tags.json";
+    // The details first: lines added, nothing taken away, so a failure here leaves everything as it was.
+    if (details) {
+      std::lock_guard<std::mutex> mg(meta_lock);
+      if (restore_meta(meta_copy) < 0) return http::error(500, "the details could not be put back; nothing else was changed");
+    }
+    const string tags_copy = ROOT + "/" + copy_beside(name, ".tags.json");
     keep_earlier(ROOT + "/hub.json", "hub", false);
     if (is_file(tags_file())) copy_file(tags_file(), ROOT + "/.tags.prev.json");
     // No tags file beside the copy: there was none when it was made (no tags yet, or the tags still inside hub.json),
@@ -5233,10 +5562,33 @@ static http::Response answer(http::Request &req) {
     // (guarded_locks). Before 22 November 2026 any paired device could take a lock away here.
     {
       std::set<std::pair<string, string>> shared = lock_passwords(file.p);
+      // A new lock with a password this device has given the hub lately (it holds the grant of a stored lock with that
+      // salt and hash) is open for it as that one is: a locked folder open here and made a tag by Organize or the Move
+      // over page leaves the tag open here too, not shut on the device that made it (REVIEW.md 179).
+      auto key_for = [](const char *kind, const string &k) { return !strcmp(kind, "tagLocks") ? "#" + lower(trim(k)) : !strcmp(kind, "collLocks") ? "collection:" + k : k; };
+      auto pw_of = [](const cJSON *l) { return std::make_pair(str_of(l, "salt"), str_of(l, "hash")); };
+      std::set<std::pair<string, string>> known;
+      for (const char *kind : {"locks", "tagLocks", "collLocks"}) {
+        const cJSON *l;
+        cJSON_ArrayForEach(l, cJSON_GetObjectItemCaseSensitive(file.p, kind))
+          if (l->string && !str_of(l, "hash").empty() && granted(device, key_for(kind, l->string))) known.insert(pw_of(l));
+      }
       for (const char *kind : {"locks", "tagLocks", "collLocks"}) {
         const cJSON *sent = cJSON_GetObjectItemCaseSensitive(body.p, kind);
         if (!cJSON_IsObject(sent)) continue;
         cJSON *clean = guarded_locks(sent, cJSON_GetObjectItemCaseSensitive(file.p, kind), shared, device, !strcmp(kind, "locks") ? 0 : !strcmp(kind, "tagLocks") ? 1 : 2);
+        {
+          const cJSON *l, *was;
+          cJSON_ArrayForEach(l, clean) {
+            if (!l->string || str_of(l, "hash").empty() || !known.count(pw_of(l))) continue;
+            bool had = false;
+            cJSON_ArrayForEach(was, cJSON_GetObjectItemCaseSensitive(file.p, kind)) if (was->string && key_for(kind, was->string) == key_for(kind, l->string) && !str_of(was, "hash").empty()) had = true;
+            if (had) continue;
+            std::lock_guard<std::mutex> g(grants_lock);
+            auto &mine = grants[device];
+            if (mine.size() < 4000) mine[key_for(kind, l->string)] = http::Clock::now();
+          }
+        }
         cJSON_DeleteItemFromObjectCaseSensitive(file.p, kind);
         if (strcmp(kind, "locks") && !cJSON_GetArraySize(clean)) cJSON_Delete(clean);
         else cJSON_AddItemToObject(file.p, kind, clean);
@@ -5323,7 +5675,9 @@ static http::Response answer(http::Request &req) {
       cJSON_DeleteItemFromObjectCaseSensitive(file.p, "tags");
       if (differs) list_changed(file.p, "tags");
     }
-    if (add_tag_records(file.p, cJSON_GetObjectItemCaseSensitive(body.p, "tagLog"))) list_changed(file.p, "tags");
+    { std::vector<std::pair<string, string>> renamed;
+      if (add_tag_records(file.p, cJSON_GetObjectItemCaseSensitive(body.p, "tagLog"), &renamed)) list_changed(file.p, "tags");
+      move_tag_locks(file.p, renamed, device); }
     // The collections (24 October 2026; TODO.md, "Collections over the uploads"): folders of the user's own, kept here so
     // every device has the same ones. Each an id (1 to 40 letters, digits, _ or -), a name (text without control
     // characters, up to 100 bytes), the id of the collection it is in or none, when it was last added to, and its
@@ -5830,7 +6184,9 @@ static http::Response answer(http::Request &req) {
     if (!w.finish()) return http::error(500, "could not save");
     cJSON_DeleteItemFromObjectCaseSensitive(file.p, "tags");
     cJSON_DeleteItemFromObjectCaseSensitive(file.p, "groups");
-    add_tag_records(file.p, cJSON_GetObjectItemCaseSensitive(body.p, "log"));
+    std::vector<std::pair<string, string>> renamed;
+    add_tag_records(file.p, cJSON_GetObjectItemCaseSensitive(body.p, "log"), &renamed);
+    move_tag_locks(file.p, renamed, device);
     list_changed(file.p, "tags");
     if (!write_settings(file.p)) return http::error(500, "could not save");
     touch_tree();
@@ -5839,6 +6195,20 @@ static http::Response answer(http::Request &req) {
 
   // Take a folder, and everything in it, out of the workspace. The notes
   // folder is the reader's own and stays. Any lock on the folder goes with it.
+  // The folders at the top of the workspace, by name: every one, also one that holds nothing the reader lists (only a
+  // .txt, a .zip), so that Organize asks for the files of each (MIGRATION-READINESS.md, G5: such a folder's files were in
+  // no table). Not a hidden one, the notes', the page's, one served where it is, or one locked to this device.
+  if (p == "/api/files" && m == "GET" && req.query.count("tops") && !req.query.count("path")) {
+    Json out(cJSON_CreateObject());
+    cJSON *list = cJSON_AddArrayToObject(out.p, "folders");
+    Strings found;
+    each_entry(ROOT, [&](const string &name, bool is_dir, uint64_t, int64_t) {
+      if (is_dir && !name.empty() && name[0] != '.' && lower(name) != "notes" && !sys::is_link(ROOT + "/" + name) && !in_page_folder(ROOT + "/" + name) && !hidden_from(device, name)) found.push_back(name);
+    });
+    std::sort(found.begin(), found.end());
+    for (const string &name : found) cJSON_AddItemToArray(list, cJSON_CreateString(name.c_str()));
+    return json_response(out.p);
+  }
   if (p == "/api/files" && m == "GET") {
     Strings parts;
     auto it = req.query.find("path");
@@ -5883,6 +6253,8 @@ static http::Response answer(http::Request &req) {
     string key = join(parts);
     // Not the page's own folder, nor a folder that holds it.
     if (in_page_folder(ROOT + "/" + key) || starts_with(WWW + "/", ROOT + "/" + key + "/")) return http::error(400, "no such folder");
+    // Nor a folder another program keeps, nor one that holds it ("Apps"): its files are not the user's to take with it.
+    if (holds_kept(key)) return http::error(409, "another program keeps files in this folder");
     std::lock_guard<std::mutex> g(store_lock);
     std::lock_guard<std::mutex> rl(removed_lock);
     let_go_old(ROOT);
@@ -6188,7 +6560,7 @@ static http::Response answer(http::Request &req) {
     return json_response(out.p);
   }
   // The sets of paths in the workspace with the same bytes (step 8): { "sets": [[path, …]], "more"? }. A path whose file
-  // is no longer as it was indexed, or locked to the device, is left out of its set, and a set left with one path is not
+  // is no longer as it was indexed, or locked to the device, or kept by another program (kept_by_another), is left out of its set, and a set left with one path is not
   // given. At most 5000 sets, 512 KB, and 20,000 paths looked at.
   if (p == "/api/same" && m == "GET") {
     std::lock_guard<std::mutex> g(same_lock);   // same.txt is not written again while it is read (on Windows it could not be)
@@ -6197,8 +6569,23 @@ static http::Response answer(http::Request &req) {
     cJSON *sets = cJSON_AddArrayToObject(out.p, "sets");
     std::ifstream in(index_dir(ROOT) + "/same.txt");
     string line;
-    size_t n = 0, bytes = 0, looked = 0;
+    size_t n = 0, bytes = 0, looked = 0, fronts = 0;
     bool more = false;
+    // The locks once for the request, not once a path. A lock on a tag holds a markdown file by the tags its front matter
+    // gives, which means opening the file: at most SAME_FRONTS of them a request; past that a markdown path is left out
+    // (the safe side) and the answer says `more`.
+    const std::shared_ptr<const LockSet> lockset = locks_now();
+    const std::vector<size_t> closed = lockset->rules.empty() ? std::vector<size_t>() : closed_for(*lockset, device);
+    bool by_tag = false;
+    for (size_t i : closed) if (!lockset->rules[i].tags.empty()) by_tag = true;
+    const Strings no_tags;
+    const auto shown = [&](const string &rel) {
+      if (closed.empty()) return true;
+      if (!by_tag || !ends_with(lower(rel), ".md")) return !locked_in(*lockset, closed, rel, &no_tags);
+      if (fronts >= SAME_FRONTS) { more = true; return false; }
+      fronts++;
+      return !locked_in(*lockset, closed, rel);
+    };
     while (!more && std::getline(in, line)) {
       cJSON *set = cJSON_CreateArray();
       size_t at = 0, len = 0;
@@ -6212,7 +6599,7 @@ static http::Response answer(http::Request &req) {
         else if (++looked > 20000) { more = true; break; }
         else {
           l.rel = part;
-          if (!part.empty() && index_holds(ROOT, l) && !hidden_from(device, part)) { cJSON_AddItemToArray(set, cJSON_CreateString(part.c_str())); count++; len += part.size() + 3; }
+          if (!part.empty() && !kept_by_another(part) && index_holds(ROOT, l) && shown(part)) { cJSON_AddItemToArray(set, cJSON_CreateString(part.c_str())); count++; len += part.size() + 3; }
         }
         if (tab == string::npos) break;
         at = tab + 1;
@@ -6243,11 +6630,13 @@ static http::Response answer(http::Request &req) {
     const string hex = indexed_hex(ROOT, rel, static_cast<unsigned long long>(st.st_size), static_cast<long long>(st.st_mtime));
     if (!hex.empty()) cJSON_AddStringToObject(out.p, "sha256", hex.c_str());
     {
-      std::lock_guard<std::mutex> g(index_lock);
+      // Read without the index's lock (up to 16 MB, which would hold up uploads and the pass): the file is only appended
+      // to, or put in place whole by compact_from, so a line read is one written; a last line still being written does
+      // not parse and is passed over.
       std::ifstream in(index_dir(ROOT) + "/by-path.jsonl");
       string line, last;
       const string needle = "\"path\":" + dump(Json(cJSON_CreateString(rel.c_str())).p, false);
-      while (std::getline(in, line)) if (line.find(needle) != string::npos) last = line;
+      while (std::getline(in, line)) if (line.find(needle) != string::npos && !in.eof()) last = line;
       Json j(cJSON_Parse(last.c_str()));
       const cJSON *size = j.p ? cJSON_GetObjectItemCaseSensitive(j.p, "size") : nullptr, *mtime = j.p ? cJSON_GetObjectItemCaseSensitive(j.p, "mtime") : nullptr;
       // Only while the file is the one uploaded: one put at that path since, by hand or otherwise, came from nowhere known.
@@ -6329,6 +6718,7 @@ static http::Response answer(http::Request &req) {
       struct stat st;
       if (!inside(abs) || ::stat(abs.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || parts.back()[0] == '.' || hidden_from(device, rel)) continue;
       if (lower(parts[0]) == "notes" || (parts.size() == 1 && lower(parts[0]) == "hub.json")) continue;   // the hub's own
+      if (kept_by_another(rel)) continue;   // another program's file: no details, no name in the hub
       asked.push_back({rel, it});
       if (!entries.count(rel)) entries.emplace(rel, nullptr);
     }
@@ -6399,15 +6789,8 @@ static http::Response answer(http::Request &req) {
     }
     if (!lines.empty()) {
       if (!room_for(lines.size() + 1)) return http::error(507, "storage is full");
-      // A line left torn by an append that failed before (the disk full, the power gone) is ended first, so it spoils
-      // only itself; after a failure here the last rev is worked out again from the file, whatever reached it.
-      FILE *f = std::fopen(meta_file().c_str(), "a+b");
-      if (!f) return http::error(500, "could not save");
-      bool ok = true;
-      if (std::fseek(f, -1, SEEK_END) == 0) { const int last = std::fgetc(f); if (last != EOF && last != '\n') { std::fseek(f, 0, SEEK_END); ok = std::fputc('\n', f) != EOF; } }
-      std::fseek(f, 0, SEEK_END);
-      ok = ok && std::fwrite(lines.data(), 1, lines.size(), f) == lines.size();
-      if (std::fclose(f) != 0 || !ok) { meta_rev = -1; return http::error(500, "could not save"); }
+      // After a failure here the last rev is worked out again from the file, whatever reached it.
+      if (!meta_append(lines)) { meta_rev = -1; return http::error(500, "could not save"); }
       meta_rev = rev;
       uint64_t size = 0;
       if (fs::file_size(meta_file(), size) && size > std::max<uint64_t>(1u << 20, 2 * meta_compacted)) compact_meta();
@@ -6429,7 +6812,10 @@ static http::Response answer(http::Request &req) {
     struct stat st;
     if (::stat(abs.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return http::error(404, "no such file");
     const unsigned long long size = static_cast<unsigned long long>(st.st_size);
-    const string hex = file_sha256(abs, size, static_cast<long long>(st.st_mtime));
+    // The index's answer when it has this file as it is now (a folder's bucket read, not the file): asked once for each
+    // copy a device would rather not fetch again (step 8b), which on a Raspberry Pi must not mean reading every file whole.
+    string hex = indexed_hex(ROOT, join(parts), size, static_cast<long long>(st.st_mtime));
+    if (hex.empty()) hex = file_sha256(abs, size, static_cast<long long>(st.st_mtime));
     if (hex.empty()) return http::error(500, "could not read the file");
     Json out(cJSON_CreateObject());
     cJSON_AddStringToObject(out.p, "path", join(parts).c_str());
@@ -6748,7 +7134,9 @@ static http::Response answer(http::Request &req) {
     // that file, which the reader then puts under the upload's tags. Never for a replacement (an edited scan, an app's
     // own file), which means that path and no other.
     // Only into the open workspace, whose locks are known here: another's file could be under one of its own.
-    if (req.query.count("merge") && !replace && base == ROOT) {
+    // Nor into a file another program keeps (same_in passes them over), nor for an upload into its folder: that program
+    // reads its file back at the path it sent.
+    if (req.query.count("merge") && !replace && base == ROOT && !kept_by_another(join(parts))) {
       const string there = same_in(base, hex, req.content_length, join(parts));
       if (!there.empty() && !hidden_from(device, there)) {   // a locked file is not named to a device that has not unlocked it
         ::unlink(tmp.c_str());

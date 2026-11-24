@@ -3,9 +3,10 @@
 import { store, idb, local } from './local.js';
 import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
 import { isStamp, nameOf as momentName, momentsOf, currentAt, FORMATS as STAMP_FORMATS, asText as stampsText, exportName as stampsFile } from './js/stamps.js';
-import { alikeSets, replacePlan } from './js/alike.js';
+import { alikeSets, replacePlan, heldPath, secondsPlan, foldSame } from './js/alike.js';
+import { keptBy, keptSays, holdsKept, withoutKept, PROGRAMS as KEPT_PROGRAMS } from './js/keptby.js';
 import { isAiff, aiffToWav } from './js/aiff.js';
-import { validAuto, mergeAuto, setAuto, autoOn, dueOf, coveredBy } from './js/autokeep.js';
+import { validAuto, mergeAuto, setAuto, autoOn, dueOf, coveredBy, dueItems } from './js/autokeep.js';
 import { validGroups, mergeGroups, bringTogether, seenOf, changesOf, validLog, recordKey, aliasOf, cleanName, isUnder, under as tagsUnder, levels as tagLevels, parentOf as tagParent, fold as tagFold, matches as tagMatches, tree as tagTree, renameUnder } from './js/tags.js';
 import { KINDS as ITEM_KINDS, kindById, kindPath, isKindPath, kindIdOf, kindOf as itemKind, byTag, byFolder, FOLDERS_OVER, CARDS_AT_ONCE } from './js/kinds.js';
 import { validList as validAffirmations, merge as mergeAffirmations, covers as affirmationsCover, added as affirmationAdded, without as affirmationWithout, drawFly as drawAffirmations, play as playAffirmations } from './js/affirm.js';
@@ -18,14 +19,14 @@ import { bringCollections, collChangesOf, renameAsks, addAsks, askKey, keptBoth 
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf, isGroup, groupMembers, translate as translateCollection, placeIn as placeInGroup, cleanTags } from './js/collections.js';
 import { asTag, innerFolders, mostlySound, innerTag, freeFolder, existingTag, folderTargets, mergedTargets, worthAsking } from './js/uploads.js';
 import { moveReport, reviewed, moveWrites, withTags, STARTER_TAG, INNER_TICKED_MOST, SKIP_TOPS } from './js/moveover.js';
-import { validDraft, keepable as orgKeepable, draftCount as orgCount, addTags, dropTags, setFields, renameInDraft, through as orgThrough, newCollection, addToNew, sayAlike, markRemove, keepHash, hashFresh, rowOf, rowSets, filterRows, sortRows, sameSize, setNames, keepPattern, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, changeLines, dropChange, forgetPath, afterApply, topOf, SELECTED_MOST, PATHS_MOST, COLLS_MOST } from './js/organize.js';
+import { validDraft, keepable as orgKeepable, draftCount as orgCount, addTags, dropTags, setFields, renameInDraft, through as orgThrough, newCollection, addToNew, sayAlike, markRemove, keepHash, hashFresh, rowOf, rowSets, filterRows, sortRows, sameSize, setNames, keepPattern, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, changeLines, dropChange, forgetPath, afterApply, topOf, overLimits, SELECTED_MOST, PATHS_MOST, COLLS_MOST } from './js/organize.js';
 import { audioMeta, detailsOf, applyEdit, cleanField, shared as sharedDetails, SEVERAL, FIELDS, NUMBER_FIELDS, FIELD_MOST, EDITS_AT_ONCE, albumsOf, trackOrder, STUDIO, studioPanels, valueOf, NAME_FIELD } from './js/meta.js';
 import { parse as parseFind, found as foundFind, where as whereFind, markupAway, said as saidFind, fold as foldFind, QUERY_MOST } from './js/find.js';
 const FIND_HEAD = 2 << 20;   // how much of a kept copy is searched with the hub out of reach: the hub's own 2 MB
 import { compile as compileName, partsOf as nameParts, plan as namePlan, format as formatName, templateNames, detailsFrom, cleanName as cleanFileName, placeOf as namePlace, tailOf as nameTail } from './js/rename.js';
 import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
 import Weave from './js/weave.js';
-import { SHORTCUTS, FLYOUT_KEYS, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap } from './js/keys.js';
+import { SHORTCUTS, FLYOUT_KEYS, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap, TOUCH } from './js/keys.js';
 import { CLIPS_DIR } from './js/kinds.js';
 import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf, rowKey, rowDoc, showsNotes, holdsBy, notesRule, sheetToCollection } from './js/sheets.js';
 
@@ -817,6 +818,7 @@ function paintBare() {
   bareFull.title = on ? 'Leave full screen: the top bar back' : 'Full screen: the top bar away';
   bareFull.setAttribute('aria-label', bareFull.title);
   if (on || reading) paintBareWhere();
+  paintQuickRow();   // the quick row is asked for on a document (bareQuick)
 }
 $('bare').onclick = () => setBare(!bareOn());
 // The skip buttons, first in the order Tab goes in: to what the pane in use shows (a document's text, a book's or a page's
@@ -895,7 +897,19 @@ bareFull.type = 'button';
 bareFull.hidden = true;
 bareFull.append($('bare').querySelector('svg').cloneNode(true));
 bareFull.onclick = () => setBare(!bareOn());
-bareBar.append(bareFull, bareGear, bareTools, bareFind, bareLess, bareMore, bareWhere);
+// The quick buttons over a document (24 November 2026, asked: "show them only after user presses a quick button up top
+// especially on full screen document mode on phone"): beside full screen's toggle, with the bars out or away; it brings
+// out the quick row over the note box (quickRow), which is not there on a document until then.
+const bareQuick = el('button', 'ic');
+bareQuick.id = 'bareQuick';
+bareQuick.type = 'button';
+bareQuick.hidden = true;
+bareQuick.title = 'Quick buttons: find, look, apps, music, notes, tabs, settings';
+bareQuick.setAttribute('aria-label', bareQuick.title);
+bareQuick.setAttribute('aria-pressed', 'false');
+bareQuick.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></svg>';
+bareQuick.onclick = () => setQuickOpen(!quickOpen);
+bareBar.append(bareFull, bareQuick, bareGear, bareTools, bareFind, bareLess, bareMore, bareWhere);
 $('work').append(bareBar);
 bareGear.onclick = () => {
   putBare(false);
@@ -1542,11 +1556,11 @@ async function offerUploads(files, folders) {
   const controls = chooseControls(files, info, choose);
   const list = el('div', 'fly');
   const names = new Map(), own = new Map();   // each folder's name on the hub's disk, and its own tag, as in its line
-  const kept = new Set();   // the names given so far, so two folders of one name in this upload are kept apart too
+  const given = new Set();   // the names given so far, so two folders of one name in this upload are kept apart too
   for (const f of folders) {
     const row = el('div', 'upFolder'), out = el('button', 'link', 'leave out'), tag = el('input'), tagRow = el('label', 'tagRow', '#');
-    const disk = freeFolder(hubName(f) || f, (x) => takenName(x) || kept.has(x.toLowerCase()));
-    kept.add(disk.toLowerCase());
+    const disk = freeFolder(hubName(f) || f, (x) => takenName(x) || given.has(x.toLowerCase()));
+    given.add(disk.toLowerCase());
     names.set(f, { name: () => disk });
     tag.value = asTag(hubName(f) || f);
     tag.autocomplete = 'off';
@@ -1807,9 +1821,25 @@ notesX.onclick = () => { setNotesOpen(false); save(); };
 // files added from this device, wait in an outbox and are sent when it answers.
 const net = { online: true, said: '' };
 let roomSaid = '';   // why the last copy could not be kept, for want of room: see noteRefusal
-let outbox = [], pendingFiles = [], kept = new Set(), flushing = false;
+let outbox = [], pendingFiles = [], records = new Set(), flushing = false;
 const keyOf = (path) => config.root + '|' + path;
 const isPending = (path) => pendingFiles.some((f) => f.path === path);
+// One kept copy for each set of the same bytes (step 8b; REVIEW.md 175). `records` are the copies this device holds,
+// each under its own path (keys of `docs`); `kept` says what opens here: a path's own copy, or one held for it by
+// another path with the same bytes (`held`: a file's path or a book's, its unit, to the unit whose records it reads).
+// A record removed by hand while another path relies on it is shed: it reads as not here, its bytes stay for the other.
+// Read a copy only through readKept or keptKey, which go where it really is (`npm run test:kept` keeps it so).
+const held = new Map(), heldBy = new Map(), shed = new Set();   // unit -> { as, aAt, bAt }; holder -> Set of units; holders shed
+const copyUnit = (path) => (isBookPage(path) ? bookOf(path) : path);
+const holdsNow = { has: (p) => records.has(p), held, shed, unitOf: (p) => copyUnit(p) };
+const copyPath = (path) => heldPath(path, holdsNow);   // the path whose record opens this one here, or '' (never asks the lock: a hold stands)
+const kept = Object.freeze({ has: (path) => !!copyPath(path) });
+function keptKey(path) {
+  if (isPending(path)) return { store: 'files', key: keyOf(path) };
+  const q = copyPath(path);
+  return q ? { store: 'docs', key: keyOf(q) } : null;
+}
+const readKept = (path) => { const k = keptKey(path); return k ? idb.get(k.store, k.key) : Promise.resolve(undefined); };   // throws as idb.get does
 // The file itself is on this device: a kept copy, or added here and waiting to be sent (both open without the server).
 const onDevice = (path) => kept.has(path) || isPending(path);
 const canKeep = (path) => !docOf(path)?.made;   // documents, and (one at a time, or by their own "keep all") music, pictures and video
@@ -1921,7 +1951,11 @@ function showProblem(err) {
 // panels that manage devices and the passphrase.
 const gate = $('gate');
 const gateOpen = () => !gate.hidden;
+// What a dialog lent from elsewhere goes back before the gate shows something else or closes (showLook's controls).
+let gateLeave = null;
+function leaveGate() { const f = gateLeave; gateLeave = null; f?.(); }
 function showGate(title, build, canClose) {
+  leaveGate();
   const card = el('div', 'card');
   card.append(el('h2', '', title));
   build(card);
@@ -1930,7 +1964,7 @@ function showGate(title, build, canClose) {
   gate.hidden = false;
   card.querySelector('input, button')?.focus();
 }
-function closeGate() { gate.hidden = true; gate.replaceChildren(); }
+function closeGate() { leaveGate(); gate.hidden = true; gate.replaceChildren(); }
 // Leaving the hub (21 November 2026, asked; REVIEW.md 152): before any link to somewhere outside the hub's own address
 // is followed, a small dialog shows the whole address, and only "Open" opens it (in a tab of its own, with nothing of
 // the hub's address sent along). Every way out goes through here: links in the reader's own page are caught by one
@@ -2191,7 +2225,7 @@ function addHub() {
 const showSpace = () => showKept('size');
 async function showKept(order = 'folder') {
   const items = new Map();   // root + '|' + book or path -> { id, root, url, from, here, label, unit, folder, keys, size, book }
-  let measuring = true, total = 0, used = null, by = typeof order === 'string' ? order : 'folder', checking = false, checked = false;
+  let measuring = true, total = 0, used = null, by = typeof order === 'string' ? order : 'folder', checking = false, checked = false, freeing = false, freeSaid = null;
   // What a removal leaves as it was: each folder or tag left open or closed by the user (`opened`), the order the lines had
   // once measured (`rank`: largest first then, not again after each removal, so nothing moves under the pointer), the
   // place scrolled to, and the keyboard's place (`after`: the next copy's remove button in that folder, else its line).
@@ -2220,6 +2254,7 @@ async function showKept(order = 'folder') {
   const twice = (b, ask, act) => { b.onclick = async (e) => {
     e.stopPropagation();
     e.preventDefault();
+    if (freeing) { b.textContent = 'wait: comparing'; return; }   // nothing removed while second copies are being freed
     if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = ask; b.classList.add('sure'); return; }
     b.disabled = true;
     // Where the keyboard goes once it is gone: the copy after it in its folder (or the one before), else the folder's line,
@@ -2230,24 +2265,110 @@ async function showKept(order = 'folder') {
     await act();
   }; };
   // As dropCopy does, for every key of what is removed at once; the lists are drawn again once.
+  // The paths that read a copy go with it (one kept copy for each set of the same bytes): their holds are let go of.
+  // A copy a locked path reads (its own, or one it holds) is not removed from here: kept copies of locked things stay;
+  // only the paths not locked that read it are let go of, and it stays, shed, for the locked one.
   const drop = async (list) => {
-    let mine = false;
+    if (freeing) return;   // the copies are being compared and held: nothing removed under it
+    let mine = false, stayed = 0;
+    const touched = [];
     for (const it of list) {
+      if (it.root !== config.root) await forgetHeldOf(it.root, it.unit);
+      else {
+        if (held.has(it.unit) || heldAside.has(it.unit)) { autoDropped(it.unit); touched.push(it.unit, (held.get(it.unit) || heldAside.get(it.unit)).as); await letGoHold(it.unit, false); }   // its pages of its own go, and its hold too
+        const deps = [...(heldBy.get(it.unit) || [])], locked = gateOf(it.unit) || deps.some((d) => gateOf(d));
+        for (const dep of deps) if (!gateOf(dep)) { autoDropped(dep); touched.push(dep, it.unit); await letGoHold(dep, false); }
+        const still = [...records].some((p) => p === it.unit || p.startsWith(it.unit + '/'));   // a shed one let go of with its last reader is gone
+        if (locked && still) {
+          if (!gateOf(it.unit) && heldBy.get(it.unit)?.size && !shed.has(it.unit)) { shed.add(it.unit); touched.push(it.unit); revokeUnder(it.unit); autoDropped(it.unit); }
+          stayed++;
+          items.delete(it.id);
+          total -= it.size;
+          continue;
+        }
+      }
       for (const key of it.keys) {
         if (it.root === config.root && pinned(key.slice(key.indexOf('|') + 1))) continue;   // the front page stays
         await idb.del('docs', key);
         if (it.root !== config.root) continue;
         mine = true;
         const path = key.slice(key.indexOf('|') + 1);
-        kept.delete(path);
+        autoDropped(path);   // removed by hand: auto-download lets it go on this device, as dropCopy does
+        records.delete(path);
+        if (isAudio(path)) await dropArt(path);
         if (docOf(path)?.links && !hub.url) await dropCards(path);
         if (isHtml(path) && !hub.url) await dropPage(path);
         if (blobUrls.has(path)) { URL.revokeObjectURL(blobUrls.get(path)); blobUrls.delete(path); }
       }
+      if (it.root === config.root && shed.delete(it.unit)) touched.push(it.unit);
       items.delete(it.id);
       total -= it.size;
     }
-    if (mine) { renderTree(); renderNet(); renderPlayers(); paintFolderKeeps(); }
+    if (touched.length) await saveHeld(touched);
+    if (stayed) freeSaid = { text: `${countOf(stayed, 'copy', 'copies')} ${stayed === 1 ? 'stays' : 'stay'} on this device for a locked path: kept copies of locked things stay until it is opened and they are removed there.` };
+    if (mine || stayed) { renderTree(); renderNet(); renderPlayers(); paintFolderKeeps(); }
+    if (navigator.storage?.estimate) used = await navigator.storage.estimate().catch(() => used);
+    redraw();
+  };
+  // One set at a time: the copy that stays read back whole, then each copy to go compared with it on this device, its
+  // hold written (and read as written), and only then its records let go of. Stops at the first that cannot be.
+  const freeSeconds = async (plan) => {
+    freeing = true;
+    freeSaid = { text: 'Comparing…' };
+    redraw();
+    let freed = 0, bytes = 0, stop = '';
+    let skipped = 0;
+    const here = (x) => [...records].filter((p) => p === x.keep || p.startsWith(x.keep + '/')).length > 0;
+    try {
+    out: for (const x of plan) {
+      const keepPaths = [...records].filter((p) => p === x.keep || p.startsWith(x.keep + '/'));
+      // In the protected store a record is decrypted whole to be read: a set with one over 64 MB is left as it is,
+      // measured before anything is read, and the others go on.
+      if (local.mode === 'open' && (await Promise.all([...keepPaths, ...[...records].filter((p) => x.free.some((f) => p === f || p.startsWith(f + '/')))].map((p) => idb.size('docs', keyOf(p)).catch(() => Infinity)))).some((n) => n > VAULT_MOST)) { skipped++; continue; }
+      for (const p of keepPaths) { const why = await unreadable(keyOf(p)); if (why) { stop = `“${x.keep}” cannot be read back (${why})`; break out; } }
+      for (const f of x.free) {
+        if (held.size >= HELD_MOST) { stop = `no more can be held on this device (${HELD_MOST.toLocaleString()} paths at most)`; break out; }
+        const paths = [...records].filter((p) => p === f || p.startsWith(f + '/'));
+        for (const p of paths) {
+          const q = x.keep + p.slice(f.length), same = records.has(q) ? await sameOnDevice(p, q) : 'the copy that stays does not have all of it';
+          if (same !== true) { stop = `“${f}” was not freed: ${same}`; const it = items.get(config.root + '|' + f); if (it) it.bad = same; break out; }
+        }
+        const kr = await idb.get('docs', keyOf(keepPaths[0])).catch(() => null), moved = [...(heldBy.get(f) || [])];
+        // Looked at again after every wait: the copy that stays still all here (not being removed), nothing new on this one.
+        const still = () => here(x) && keepPaths.every((p) => records.has(p) && !dropping.has(p)) && paths.every((p) => records.has(p) && !dropping.has(p));
+        if (!still() || held.has(f)) { stop = `“${f}” was not freed: the copy that stays changed meanwhile`; break out; }
+        held.set(f, { as: x.keep, aAt: kr?.changed ?? null, bAt: docOf(f)?.changed ?? docOf(paths[0])?.changed ?? null });
+        for (const d of moved) held.set(d, { ...held.get(d), as: x.keep });   // what read the copy that goes reads the one that stays
+        heldBy.delete(f);
+        const by = heldBy.get(x.keep) || heldBy.set(x.keep, new Set()).get(x.keep);
+        for (const d of [f, ...moved]) by.add(d);
+        const wasShed = shed.delete(f);
+        const undo = () => {   // as it was: this copy its own again, what read it reading it again
+          held.delete(f);
+          for (const d of moved) if (held.get(d)?.as === x.keep) held.set(d, { ...held.get(d), as: f });
+          if (moved.length) heldBy.set(f, new Set(moved));
+          for (const d of [f, ...moved]) by.delete(d);
+          if (!by.size) heldBy.delete(x.keep);
+          if (wasShed) shed.add(f);
+        };
+        if (!(await saveHeld([f, x.keep, ...moved]))) {
+          undo();
+          await saveHeld([f, x.keep, ...moved]);
+          const err = local.unsavedOf(heldKey(heldBucket(f)));
+          stop = `nothing more was freed: the list of copies held for other paths could not be written here (${err?.name || 'refused'}${err?.message ? ': ' + err.message : ''})`;
+          break out;
+        }
+        if (!still() || held.get(f)?.as !== x.keep) { undo(); await saveHeld([f, x.keep, ...moved]); stop = `“${f}” was not freed: the copy that stays changed meanwhile`; break out; }
+        for (const p of paths) await dropQuiet(p);
+        const it = items.get(config.root + '|' + f);
+        if (it) { bytes += it.size; total -= it.size; items.delete(it.id); }
+        freed++;
+      }
+    }
+    } catch (e) { stop = `nothing more was freed: ${e?.name || 'Error'}: ${e?.message || e}`; }
+    freeing = false;
+    freeSaid = { bad: !!stop, text: (freed ? `${countOf(freed, 'second copy', 'second copies')} freed (${size(bytes)}): ${freed === 1 ? 'its path opens' : 'their paths open'} from the copy that stays. ` : '') + (skipped ? `${countOf(skipped, 'set')} over 64 MB left as ${skipped === 1 ? 'it is' : 'they are'}: in the protected store a copy is read whole to be compared. ` : '') + (stop ? stop.charAt(0).toUpperCase() + stop.slice(1) + '.' : '') };
+    if (freed) { renderTree(); renderNet(); renderPlayers(); paintFolderKeeps(); }
     if (navigator.storage?.estimate) used = await navigator.storage.estimate().catch(() => used);
     redraw();
   };
@@ -2256,17 +2377,23 @@ async function showKept(order = 'folder') {
     return () => {
       if (!it.here) return switchHub(it.url, it.unit);
       closeGate();
-      if (it.book) { const pages = docs.filter((d) => inBook(it.book, d.path) && inView(d)); if (pages.length) openDoc(bookTarget({ book: it.book, pages })); }
-      else openDoc(it.unit);
+      const unit = it.shown || it.unit, book = isBookPage(unit + '/') && it.book ? unit : null;   // what is listed: the path kept for, when it is
+      if (book) { const pages = docs.filter((d) => inBook(book, d.path) && inView(d)); if (pages.length) openDoc(bookTarget({ book, pages })); }
+      else openDoc(unit);
     };
   };
   const row = (it, showFolder) => {
     const r = el('div', 'dev space'), name = el('span', '', it.label), stays = it.here && pinned(it.unit), out = el('button', '', stays ? 'always here' : 'remove');
-    name.title = it.unit;
+    name.title = it.shown || it.unit;
     out.title = stays ? 'The front page always stays on this device, so the reader opens without the server. Press for the connection.' : 'Remove this copy from the device. It stays on the server.';
     if (stays) out.onclick = (e) => { e.stopPropagation(); e.preventDefault(); statusFlyout(out); };
     else twice(out, 'remove from device?', () => drop([it]));
+    out.disabled = freeing && !stays;
     r.append(name, el('small', '', showFolder ? it.folder || 'at the top' : it.book ? 'book' : ''), el('small', 'size', measuring && !it.size ? '…' : size(it.size)), out);
+    // Other paths with the same bytes that open from this copy (never a locked one named).
+    const deps = it.here ? [...(heldBy.get(it.unit) || [])].filter((d) => !gateOf(d) && d !== it.shown) : [];
+    if (it.for) r.insertBefore(el('small', '', 'kept for it'), out);
+    else if (deps.length) { const also = el('small', '', `also opens as ${countOf(deps.length, 'other path')}`); also.title = deps.join('\n'); r.insertBefore(also, out); }
     if (it.bad) { r.classList.add('bad'); r.insertBefore(el('small', 'say', 'cannot be read: ' + it.bad), out); }
     const open = go(it);
     if (open) { r.classList.add('go'); r.tabIndex = 0; r.setAttribute('role', 'button'); r.onclick = open; }
@@ -2304,6 +2431,20 @@ async function showKept(order = 'folder') {
       if (bad.length) { const out = el('button', '', 'remove those'); twice(out, 'remove them from this device?', () => drop(bad)); p.append(out); }
       card.append(p);
     }
+    // Second copies (step 8b): the same bytes kept here at more than one path are kept once, the other paths held by it.
+    // Offered once measured, with the room the copies to go take as measured here; each is compared, byte for byte on
+    // this device, with the one that stays before anything is let go of, and the first that cannot be stops it.
+    const seconds = measuring || checking || freeing || held.size >= HELD_MOST ? [] : secondsHere().filter((x) => local.mode !== 'open' || [x.keep, ...x.free].every((u) => (items.get(config.root + '|' + u)?.size || 0) <= VAULT_MOST));
+    if (seconds.length) {
+      const n = seconds.reduce((a, x) => a + x.free.length, 0), room = seconds.reduce((a, x) => a + x.free.reduce((b, f) => b + (items.get(config.root + '|' + f)?.size || 0), 0), 0);
+      const p = el('p', 'sub', `${countOf(n, 'copy', 'copies')} here ${n === 1 ? 'is a second copy' : 'are second copies'}: the same bytes as another kept at another path (${size(room)}). `);
+      const free = el('button', '', `free ${size(room)}`);
+      free.title = 'Keep each of these once: the other paths open from the copy that stays, here and with the hub out of reach';
+      twice(free, 'free them? each is compared with the copy that stays first', () => freeSeconds(seconds));
+      p.append(free);
+      card.append(p);
+    }
+    if (freeSaid) card.append(el('p', freeSaid.bad ? 'say' : 'sub', freeSaid.text));
     const groups = new Map();
     for (const it of items.values()) { if (!groups.has(it.from)) groups.set(it.from, []); groups.get(it.from).push(it); }
     const sum = (list) => list.reduce((n, it) => n + it.size, 0);
@@ -2323,7 +2464,7 @@ async function showKept(order = 'folder') {
       const put = (k, it) => (sets.get(k) || sets.set(k, []).get(k)).push(it);
       for (const it of list) {
         if (!byTag) { put(it.folder, it); continue; }
-        const tags = [...docTags(it.unit)];
+        const tags = [...docTags(it.shown || it.unit)];
         if (!tags.length) put('', it);
         for (const t of tags) put('#' + t, it);
       }
@@ -2365,14 +2506,17 @@ async function showKept(order = 'folder') {
     const bar = key.indexOf('|');
     if (bar < 0) continue;
     const root = key.slice(0, bar), path = key.slice(bar + 1), m = /^(https?:\/\/\S+) (.*)$/.exec(root);
-    if (root === config.root && gateOf(path)) continue;   // in a locked folder: not named until it is opened
     const url = m ? m[1] : '', space = (m ? m[2] : root).split('/').filter(Boolean).pop() || '', here = root === config.root;
-    const from = (url ? hubs.find((h) => h.url === url)?.name || new URL(url).host : 'This hub') + ' · ' + space + (here ? ' (viewing)' : '');
     // A book is one thing: its pages, and the pictures and styles kept for them, all under the book's own name.
     const book = isBookPage(path) ? bookOf(path) : null, unit = book || path, id = root + '|' + unit;
+    // In a locked folder: not named until it is opened; unless another path, not locked, reads it (or it was removed and
+    // stays for one): then it is listed as that path's, "kept for it".
+    const forDep = here && (gateOf(path) || shed.has(unit)) ? [...(heldBy.get(unit) || [])].find((d) => !gateOf(d)) : null;
+    if (here && (gateOf(path) || (shed.has(unit) && heldBy.get(unit)?.size)) && !forDep) continue;   // shed for a locked path alone: that path's, not named
+    const from = (url ? hubs.find((h) => h.url === url)?.name || new URL(url).host : 'This hub') + ' · ' + space + (here ? ' (viewing)' : '');
     if (!items.has(id)) {
-      const parts = unit.split('/'), label = book ? (here && docs.find((d) => inBook(book, d.path) && d.bookTitle)?.bookTitle) || parts[parts.length - 1].replace(/\.epub$/i, '') : parts[parts.length - 1];
-      items.set(id, { id, root, url, from, here, label, unit, book, folder: parts.slice(0, -1).join(' / '), keys: [], size: 0 });
+      const shown = forDep || unit, parts = shown.split('/'), label = book && !forDep ? (here && docs.find((d) => inBook(book, d.path) && d.bookTitle)?.bookTitle) || parts[parts.length - 1].replace(/\.epub$/i, '') : parts[parts.length - 1];
+      items.set(id, { id, root, url, from, here, label, unit, shown, for: !!forDep, book, folder: parts.slice(0, -1).join(' / '), keys: [], size: 0 });
     }
     items.get(id).keys.push(key);
   }
@@ -2748,7 +2892,7 @@ function renderNet() {
 async function docText(path) {
   if (isPending(path)) { const f = await idb.get('files', keyOf(path)); return f ? f.blob.text() : null; }
   // Known to be out of reach: the copy here is shown at once, without waiting on the server.
-  const copy = kept.has(path) ? await idb.get('docs', keyOf(path)) : null;
+  const copy = kept.has(path) ? await readKept(path) : null;
   if (!net.online && copy?.text != null) return copy.text;
   try {
     // With a copy to fall back on, the server gets a shorter time to answer.
@@ -2768,10 +2912,16 @@ async function docText(path) {
 // way around the reader when the server is out of reach).
 const keepsItself = (path) => kept.has(path) || isFront(path);
 async function rememberDoc(path, text) {
-  const had = kept.has(path);
-  if (!(await idb.put('docs', { key: keyOf(path), root: config.root, path, text, ts: Date.now() }))) { if (!had) noteRefusal(idb.refused, path); return; }   // refused: it is simply not marked as kept
+  const had = records.has(path), u = copyUnit(path);
+  if (had && shed.has(u)) return;   // shed: kept only for the paths that hold it, as it was
+  // The same text as the copy it opens from here (its own, or a held book's page its holder's): nothing written, and
+  // nothing taken from what holds it, but a version stamped on a copy of its own that had none, or an older one.
+  const copy = kept.has(path) ? await readKept(path).catch(() => null) : null, now = docOf(path)?.changed ?? null;
+  if (copy?.text === text && (!had || copy.changed === now || now == null)) { keepParts(path, text); return; }
+  if (!(had && copy?.text === text) && had && heldBy.get(u)?.size && !shed.has(u) && !(await endHolds(u, isBookPage(path) ? path : ''))) return;   // what holds it gets its own first; if it cannot, this stays as it is
+  if (!(await idb.put('docs', { key: keyOf(path), root: config.root, path, text, ts: Date.now(), changed: docOf(path)?.changed ?? null }))) { if (!had) noteRefusal(idb.refused, path); return; }   // refused: it is simply not marked as kept
   if (!had && !(await idb.readable('docs', keyOf(path), { length: text.length }))) { await idb.del('docs', keyOf(path)); return; }
-  kept.add(path);
+  records.add(path);
   keepParts(path, text);   // its pictures and styles, behind it
   askDurable();
   if (!had) { renderTree(); renderNet(); }
@@ -2834,10 +2984,38 @@ function bringWith(path) {
   if (!net.online) return [];
   return trackCompany(path).map((p) => { bringing.add(p); return keepCopy(p, true).catch(() => {}).finally(() => bringing.delete(p)); });
 }
-async function keepCopy(path, quiet) {
+async function keepCopy(path, quiet, { own = false } = {}) {   // own: fetched under its own path, never held (endHolds)
   let stored = false;
   setGot(path, 0.03);   // a sliver at once: it has been asked for
-  const name = path.split('/').pop(), key = keyOf(path);
+  const name = path.split('/').pop(), key = keyOf(path), changed = docOf(path)?.changed ?? null, u = copyUnit(path);
+  // Taken back: a record shed for another path is this path's own again, once it reads back and is the version the
+  // list names now (never one shed because a newer one was sent in its place: staleShed).
+  if (shed.has(u) && records.has(path) && !staleShed.has(u) && !dropping.has(path)) {
+    const rec = await idb.get('docs', key).catch(() => null);
+    const at = rec?.changed == null && rec?.blob && rec.blob.size <= VAULT_MOST && net.online ? await hubSha(path, changed) : null;   // kept before 8b: its bytes the hub's?
+    if (rec && (rec.changed != null ? rec.changed === changed : !!at && at.size === rec.blob.size && (await blobSha(rec.blob)) === at.sha256) && (await idb.readable('docs', key, rec.blob ? { size: rec.blob.size } : { length: rec.text?.length }))) {
+      shed.delete(u);
+      if (await saveHeld([u])) return keptNow(path, rec.text, quiet);
+      shed.add(u);
+    }
+  }
+  // Shed, and not the version the list names: what reads it gets its own copy first (and it is let go of with the last
+  // of them), never fetched over while another path reads it.
+  if (shed.has(u) && records.has(path) && !(await endHolds(u).catch(() => false))) {
+    setGot(path, null);
+    if (endHoldsWhy === 'room') return noteRefusal(new DOMException('no room to give the other paths their own copy first', 'QuotaExceededError'), path) ? 'room' : false;
+    if (!quiet) {
+      const why = { locked: 'it is read by a locked path, and stays as it is for it', offline: 'the hub is out of reach', fetch: 'the other paths that read it could not be given their own copy first' }[endHoldsWhy] || 'it could not be checked';
+      net.said = `“${name}” was not kept again: its old copy here stays for another path with the same bytes (${why}).`;
+      setTimeout(() => { net.said = ''; renderNet(); }, 12000);
+      renderNet();
+    }
+    return false;
+  }
+  // Held: the same bytes are kept here for another path (one kept copy for each set). A book's other pages are held
+  // once its first is: each is looked at as it is kept (heldGood), and fetched as its own if its holder's is not the
+  // version the hold was made with.
+  if (!own && !records.has(path) && ((kept.has(path) && (await heldGood(path).catch(() => false))) || (await holdIfSame(path).catch(() => false)))) return keptNow(path, (await readKept(path).catch(() => null))?.text, quiet);
   try {
     // A document comes as the server reads it out (/api/doc); a page, a file of links (JSON, a list of addresses: no
     // document to the server) and anything played or shown as it is, as the file itself.
@@ -2847,7 +3025,7 @@ async function keepCopy(path, quiet) {
     const length = Number(r.headers.get('Content-Length')) || 0, room = await roomLeft();
     if (length && room != null && length > room) { r.body?.cancel().catch(() => {}); throw new DOMException(`${length} bytes, with ${Math.max(0, room)} left`, 'QuotaExceededError'); }
     const body = isBinary(path) ? { blob: await bodyOf(r, path, true) } : { text: await bodyOf(r, path, false) };
-    if (!(await idb.put('docs', { key, root: config.root, path, ...body, ts: Date.now() }))) throw idb.refused || new DOMException('The copy was not stored.', 'UnknownError');
+    if (!(await idb.put('docs', { key, root: config.root, path, ...body, ts: Date.now(), changed }))) throw idb.refused || new DOMException('The copy was not stored.', 'UnknownError');
     if (!(await idb.readable('docs', key, body.blob ? { size: body.blob.size } : { length: body.text.length }))) { await idb.del('docs', key); throw new DOMException('The copy could not be read back from this device.', 'NotReadableError'); }
     if (isPdf(path)) {
       const viewer = await keepViewer();
@@ -2861,7 +3039,9 @@ async function keepCopy(path, quiet) {
       const gallery = await keepCards(path);
       if (gallery !== true) { await idb.del('docs', key); throw gallery; }
     }
-    kept.add(path);
+    records.add(path);
+    if (shed.has(u)) { shed.delete(u); staleShed.delete(u); await saveHeld([u]); }   // a page of a book shed: the book is this path's own again
+    if (held.has(path)) await letGoHold(path);   // its own copy now: the hold goes (a book's other pages stay held)
     // What a track brings with it (trackCompany): its album's picture, its folder's front page with the pictures that
     // page shows, and an album's other pictures. Kept as any file is; the track is kept whether or not they are.
     if (isAudio(path)) {
@@ -2881,6 +3061,21 @@ async function keepCopy(path, quiet) {
   setGot(path, null);
   if (!quiet) { renderTree(); renderNet(); renderPlayers(); }
   return stored;
+}
+// What keeping does once a path opens here without a fetch (held, or taken back): as for a copy fetched.
+async function keptNow(path, text, quiet) {
+  if (isAudio(path)) {
+    bringWith(path);   // its folder has its own company: its album's picture, its front page
+    fileThumbs.delete(path);
+    if (!thumbOff(path)) fileThumb(path).then(() => renderPlayers()).catch(() => {});
+  }
+  askDurable();
+  if (roomSaid) { roomSaid = ''; renderNet(); }
+  if (keeping?.label !== AUTO_LABEL) autoKept(path);
+  if (text != null) await keepParts(path, text);   // a page of a book: what it names, under this book's own path when its holder has not
+  setGot(path, null);
+  if (!quiet) { renderTree(); renderNet(); renderPlayers(); }
+  return true;
 }
 // How many bytes the browser says the reader may still store here, or null when it does not say. Approximate: a
 // browser rounds, and pads what it reports of other sites' use. Only used to stop before fetching what will not fit.
@@ -2995,14 +3190,23 @@ async function keepParts(path, text) {
   if (!net.online || text == null || !(isHtml(path) || /\.md$/i.test(path))) return;
   const one = async (p) => {
     if (kept.has(p) || partsBusy.has(p)) return;
+    const u = copyUnit(p);
     partsBusy.add(p);
     try {
+      // A picture or stylesheet removed by hand while another path reads it (shed): this page wants it again, so it is
+      // its own again if it is the version the list names; else what reads it gets its own first, then it is fetched.
+      if (shed.has(u) && records.has(p)) {
+        if (u !== p) return;   // a book's: the book's own keeping says
+        const rec = await idb.get('docs', keyOf(p)).catch(() => null), at = docOf(p)?.changed ?? null;
+        if (rec && rec.changed != null && rec.changed === at && !staleShed.has(u)) { shed.delete(u); if (!(await saveHeld([u]))) shed.add(u); return; }
+        if (!(await endHolds(u))) return;
+      }
       const r = await call(rawUrl(p), { quiet: true });
       if (!r.ok) return;
       const body = isCss(p) ? { text: await r.text() } : { blob: await r.blob() };
-      if (!(await idb.put('docs', { key: keyOf(p), root: config.root, path: p, ...body, ts: Date.now() }))) return;
+      if (!(await idb.put('docs', { key: keyOf(p), root: config.root, path: p, ...body, ts: Date.now(), changed: docOf(p)?.changed ?? null }))) return;
       if (!(await idb.readable('docs', keyOf(p), body.blob ? { size: body.blob.size } : { length: body.text.length }))) { await idb.del('docs', keyOf(p)); return; }
-      kept.add(p);
+      records.add(p);
       // a stylesheet's own pictures
       if (isCss(p)) for (const u of cssUrls(body.text)) { if (!relOnly(u)) continue; const q = resolve(p, u); if (isImage(q)) await one(q); }
     } catch { /* out of reach, or not a path: the page is kept without it */ } finally { partsBusy.delete(p); }
@@ -3023,7 +3227,7 @@ async function pageFromCopy(path, text) {
   for (const l of [...d.querySelectorAll('link[href]')]) {
     const href = l.getAttribute('href');
     if (!/stylesheet/i.test(l.getAttribute('rel') || '') || !relOnly(href)) continue;
-    const p = resolve(path, href), copy = kept.has(p) ? await idb.get('docs', keyOf(p)) : null;
+    const p = resolve(path, href), copy = kept.has(p) ? await readKept(p) : null;
     if (copy?.text == null) { l.remove(); continue; }
     let css = copy.text;
     for (const u of new Set(cssUrls(css))) { const src = relOnly(u) ? await keptUrl(resolve(p, u)) : ''; if (src) css = css.split(u).join(src); }
@@ -3057,7 +3261,9 @@ async function catchUpParts() {
 let keeping = null;   // { label, done, total } while it runs
 async function keepAll(label, items, key, each) {   // `key`: the book these are the pages of, for the bar on its line; `each(path, got)`: told of each file
   if (keeping) return;
-  keeping = { label, done: 0, total: items.length };
+  // Counted as items: the paths with the same bytes are one (the first fetched, the others held for nothing).
+  const counted = new Set(), failedPaths = [];
+  keeping = { label, done: 0, total: itemsOf(items.map((d) => d.path)) };
   renderNet();
   paintFolderKeeps();
   if (key) setGot(key, 0.03);
@@ -3066,10 +3272,14 @@ async function keepAll(label, items, key, each) {   // `key`: the book these are
     const got = await keepCopy(d.path, true);
     each?.(d.path, got);
     if (got === 'room') break;   // no room: the rest would fail the same way
-    if (got) keeping.done++; else keeping.failed = (keeping.failed || 0) + 1;
+    const k = holdKey(d.path);
+    if (got) { if (!counted.has(k)) { counted.add(k); keeping.done++; } } else failedPaths.push(d.path);
     if (key) setGot(key, keeping.done / keeping.total);
     if (keeping.done % 5 === 0) { renderNet(); paintFolderKeeps(); }   // the count moves in fives; the box is not rebuilt for every file
   }
+  // A path that failed before another of its item was kept is tried once more: it is held now, with nothing to fetch.
+  for (const p of failedPaths) if (net.online && counted.has(holdKey(p)) && !kept.has(p)) { const got = await keepCopy(p, true); each?.(p, got); }
+  keeping.failed = new Set(failedPaths.filter((p) => !kept.has(p)).map(holdKey)).size;   // by item, as the total
   if (keeping.failed) { net.said = `${keeping.failed} of ${keeping.total} could not be kept on this device; the rest are here.` + (net.said ? ' The last: ' + net.said : ''); setTimeout(() => { net.said = ''; renderNet(); }, 12000); }
   keeping = null;
   if (key) setGot(key, null);
@@ -3101,7 +3311,7 @@ async function keepFolder(folder) {
 }
 async function dropFolder(folder) {
   for (const d of keepableIn(folder)) await dropCopy(d.path);
-  for (const p of [...kept]) if (!folder || p.startsWith(folder + '/')) await dropCopy(p);   // with the pages go the pictures and styles kept for them
+  for (const p of [...records]) if (!folder || p.startsWith(folder + '/')) await dropCopy(p);   // with the pages go the pictures and styles kept for them
   renderTree();
   renderNet();
   paintFolderKeeps();
@@ -3118,7 +3328,7 @@ async function keepTag(tag) {
 async function dropTag(tag) {
   const items = tagHere(tag).items, books = new Set(items.map((d) => d.path.slice(0, d.path.search(/\.epub\//i) + 6)).filter((b) => b.length > 6));
   for (const d of items) if (kept.has(d.path)) await dropCopy(d.path);
-  for (const p of [...kept]) if ([...books].some((b) => p.startsWith(b))) await dropCopy(p);   // a book's pictures and styles go with its pages
+  for (const p of [...records]) if ([...books].some((b) => p.startsWith(b))) await dropCopy(p);   // a book's pictures and styles go with its pages
   renderTree();
   renderNet();
   paintFolderKeeps();
@@ -3129,7 +3339,7 @@ function tagKeepAct(tag) {
   if (!h.items.length || h.busy) return null;
   if (h.all) return ['Remove the copies from this device', () => dropTag(tag), true];
   if (!net.online || keeping) return null;
-  return [h.here ? `Keep the rest on this device (${h.missing.length})` : `Keep all of it on this device (${h.items.length})`, () => keepTag(tag)];
+  return [h.here ? `Keep the rest on this device (${h.missingN})` : `Keep all of it on this device (${h.itemsN})`, () => keepTag(tag)];
 }
 // Removing copies takes a second press, a few seconds at most after the first: `ask` says what the first one says.
 function secondPress(b, ask, act) {
@@ -3248,7 +3458,7 @@ const WEBKIT = /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Edg|
 // A file added on this device and not yet sent is read the same way, from where it waits (the "files" store).
 async function keptBlob(path) {
   let copy;
-  try { copy = await idb.get(isPending(path) ? 'files' : 'docs', keyOf(path)); } catch (e) { return copyUnread(path, e); }
+  try { copy = await readKept(path); } catch (e) { return copyUnread(path, e); }
   if (!copy?.blob) return null;
   if (!WEBKIT) return copy.blob;
   try { return new Blob([await copy.blob.arrayBuffer()], { type: copy.blob.type }); } catch (e) { return copyUnread(path, e); }
@@ -3271,20 +3481,28 @@ async function mediaSrc(path) {
   }
   return blobUrls.get(path);
 }
+// Said of a path held here by another's copy (one kept copy for each set of the same bytes), unless that one is locked.
+const heldNote = (path) => { const at = copyPath(path), u = at && copyUnit(at); return u && u !== copyUnit(path) && !gateOf(u) ? ` (the same file as “${u.split('/').pop()}”, ${folderOf(u) || 'at the top'}: kept once)` : ''; };
 // The keep button on a picture or video: in the viewer's bar and on a gallery tile.
 function paintKeepBtn(b) {
-  const here = kept.has(b.dataset.keep);
-  setIcon(b, here ? 'kept' : 'keep', here ? 'On this device. Press to remove the copy.' : 'Keep a copy on this device, to open without the server');
+  const here = kept.has(b.dataset.keep), others = (b.same || []).filter((x) => x !== b.dataset.keep && kept.has(x)).length;
+  setIcon(b, here ? 'kept' : 'keep', here ? `On this device${heldNote(b.dataset.keep)}. ${others ? `Press to remove it, with its ${countOf(others, 'other path')} here.` : 'Press to remove the copy.'}` : 'Keep a copy on this device, to open without the server');
   b.classList.toggle('kept', here);
   b.disabled = !here && !net.online;
 }
 const paintKeepBtns = () => document.querySelectorAll('button[data-keep]').forEach(paintKeepBtn);
-function keepBtn(path) {
+function keepBtn(path, same = null) {   // same: the paths a folded card stands for (step 8b): removed together
   if (pinned(path)) return pinBtn(path);
   const b = el('button', 'ic keepB');
   b.dataset.keep = path;
+  if (same?.length > 1) b.same = same;   // painted again (paintKeepBtn) with how many of them are here
   paintKeepBtn(b);
-  b.onclick = (e) => { e.stopPropagation(); b.disabled = true; if (kept.has(path)) dropCopy(path); else keepCopy(path); };
+  b.onclick = async (e) => {
+    e.stopPropagation();
+    b.disabled = true;
+    if (!kept.has(path)) return keepCopy(path);
+    for (const p of same?.length > 1 ? [path, ...same.filter((x) => x !== path && kept.has(x))] : [path]) await dropCopy(p);
+  };
   return b;
 }
 // ---- the front page stays on this device (12 November 2026) ----------------------------------------------------------
@@ -3403,8 +3621,8 @@ async function statusFlyout(from) {
   const readCopy = async () => {
     const p = config.front;
     if (!pinned(p)) return (look.copy = null);
-    const rec = kept.has(p) ? await idb.get('docs', keyOf(p)).catch(() => null) : null;
-    const why = rec ? await unreadable(keyOf(p)) : '';
+    const rec = kept.has(p) ? await readKept(p).catch(() => null) : null;
+    const why = rec ? await unreadable(keptKey(p).key) : '';
     look.copy = { ok: !!rec && !why, why, ts: rec?.ts || 0 };
   };
   const check = async () => {
@@ -3428,15 +3646,284 @@ async function dropCopy(path) {
   if (pinned(path)) return;   // the front page stays (pinned, below)
   autoDropped(path);   // auto-downloaded: let go of on this device, not fetched again
   autoRoom = false;   // room made: auto-download may go on
-  await idb.del('docs', keyOf(path));
-  if (isAudio(path)) await dropArt(path);
-  if (docOf(path)?.links && !hub.url) await dropCards(path);
-  if (isHtml(path) && !hub.url) await dropPage(path);
-  kept.delete(path);
-  if (blobUrls.has(path)) { URL.revokeObjectURL(blobUrls.get(path)); blobUrls.delete(path); }
+  const u = copyUnit(path);
+  if (held.has(u) || heldAside.has(u)) await letGoHold(u);   // held: only the hold goes, never the bytes of the path it reads
+  if (records.has(path) && !shed.has(u)) {
+    const deps = heldBy.get(u);
+    if (!deps?.size) await dropQuiet(path);
+    else {
+      // Another path with the same bytes reads this copy: it stays for that one, and this path reads as not here.
+      shed.add(u);
+      if (!(await saveHeld([u]))) { shed.delete(u); noteRefusal(local.unsavedOf(heldKey(heldBucket(u))) || new DOMException('the list of copies held for other paths was not written', 'UnknownError'), path); }
+      else {
+        revokeUnder(u);
+        const open = [...deps].filter((d) => !gateOf(d)), room = await idb.size('docs', keyOf(path)).catch(() => 0);
+        net.said = `“${u.split('/').pop()}” is off this device. Its copy${room ? ` (${mb(room)})` : ''} stays for ${open.length ? open.slice(0, 2).map((d) => `“${d}”`).join(', ') + (open.length > 2 ? ` and ${open.length - 2} more` : '') : 'another path'} with the same bytes: remove ${deps.size > 1 ? 'those' : 'that'} too to free the room.`;
+        setTimeout(() => { net.said = ''; renderNet(); }, 12000);
+      }
+    }
+  }
   renderTree();
   renderNet();
   renderPlayers();
+}
+// A record let go of, as removing a copy always did, without anything else (what auto-download let go of, a hold).
+const heldAside = new Map();   // holds set aside while a whole book is given its own copy (endHolds): still written as held
+const staleShed = new Set();   // units shed because a newer version was sent in their place (keepSent): never taken back
+const dropping = new Set();   // records being let go of: never taken as a holder meanwhile (holdIfSame)
+async function dropQuiet(path) {
+  dropping.add(path);
+  try { await idb.del('docs', keyOf(path)); } catch (e) { dropping.delete(path); throw e; }
+  if (isAudio(path)) await dropArt(path);
+  if (docOf(path)?.links && !hub.url) await dropCards(path);
+  if (isHtml(path) && !hub.url) await dropPage(path);
+  records.delete(path);
+  dropping.delete(path);
+  if (blobUrls.has(path)) { URL.revokeObjectURL(blobUrls.get(path)); blobUrls.delete(path); }
+}
+const releaseRecord = async (u) => { for (const p of [...records]) if (p === u || p.startsWith(u + '/')) await dropQuiet(p); };   // a file's, or a book's pages
+const revokeUnder = (u) => { for (const [p, url] of blobUrls) if (p === u || p.startsWith(u + '/')) { URL.revokeObjectURL(url); blobUrls.delete(p); } };
+
+// ---- one kept copy for each set of the same bytes (step 8b; REVIEW.md 175) ----
+// A file the hub knows has the same bytes as one kept here (its sets, GET /api/same) is not fetched and stored again:
+// it is held, a pair (its path, the path whose record it reads) in `held:<root>:<n>`, 32 buckets in the larger store,
+// so that a hold written is a bucket written, not every one. Only what carries everything itself is held: a sound
+// file, a video, a picture or a PDF (its record is the file), and a book (its pages, by the book's path). A hold is
+// made only after the hub says both files have the same SHA-256 and size now (GET /api/sha256, from its index), the
+// record read is of the version the list names (`changed`, the hub's own time of the file, stamped on each record
+// written since 8b), it reads back, and the pair is written; else the file is fetched as before. Removing a held path
+// lets go of its hold; removing a record another path holds sheds it (dropCopy); one that is to be written again
+// first gives each path that holds it its own copy (endHolds).
+const HELD_MOST = 20000, HELD_BUCKETS = 32, VAULT_MOST = 64 << 20;   // pairs at most; buckets; in the vault, a record read whole to look at it
+const heldBucket = (unit) => { let h = 0x811c9dc5; for (let i = 0; i < unit.length; i++) { h ^= unit.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return h % HELD_BUCKETS; };
+const heldKey = (b, root = config.root) => `held:${root}:${b}`;
+const holdable = (path) => (isBinary(path) || isBookPage(path)) && !pinned(path) && !isFront(path) && !isPending(path) && canKeep(path) && !docOf(path)?.links;
+let copyIdx = null;   // { sets, of: Map path -> its set's number }: made again when the hub's sets are new
+function copyIndex() {
+  const sets = copiesHere();
+  if (copyIdx?.sets === sets) return copyIdx;
+  const of = new Map();
+  sets.forEach((set, n) => { for (const p of set) of.set(p, n); });
+  return (copyIdx = { sets, of });
+}
+function loadHeld() {
+  held.clear(); heldBy.clear(); shed.clear();
+  const units = new Set([...records].map(copyUnit));   // what has records here: a pair whose holder has none is no pair
+  let whole = true;
+  for (let b = 0; b < HELD_BUCKETS; b++) {
+    const v = store.get(heldKey(b));
+    if (v == null) continue;
+    if (v?.v !== 1 || !Array.isArray(v.as)) { whole = false; continue; }
+    for (const x of v.as) {
+      if (!Array.isArray(x) || typeof x[0] !== 'string' || typeof x[1] !== 'string' || x[0] === x[1] || !units.has(x[1]) || held.size >= HELD_MOST) continue;
+      held.set(x[0], { as: x[1], aAt: x[2] ?? null, bAt: x[3] ?? null });
+      (heldBy.get(x[1]) || heldBy.set(x[1], new Set()).get(x[1])).add(x[0]);
+    }
+    for (const u of Array.isArray(v.shed) ? v.shed : []) if (typeof u === 'string' && units.has(u)) shed.add(u);
+  }
+  // No chains: a unit others read is not itself held. Its own hold goes (what it lacked of its own is not here), never
+  // theirs: they read only its records, which stay.
+  for (const [u, h] of [...held]) if (heldBy.get(u)?.size && held.get(u) === h) { held.delete(u); heldBy.get(h.as)?.delete(u); if (!heldBy.get(h.as)?.size) heldBy.delete(h.as); }
+  // A record shed for paths that no longer hold it is let go of now, once every bucket was read.
+  if (whole) for (const u of [...shed]) if (!heldBy.get(u)?.size) { shed.delete(u); releaseRecord(u); }
+}
+// The buckets the units fall in, written again from what is held now; true once all of them are written (awaited:
+// nothing is let go of, or counted as here, on the strength of a hold not written).
+async function saveHeld(units) {
+  const bs = new Set(units.map(heldBucket)), out = new Map([...bs].map((b) => [b, { v: 1, as: [], shed: [] }]));
+  for (const [u, h] of [...held, ...heldAside]) out.get(heldBucket(u))?.as.push([u, h.as, h.aAt, h.bAt]);
+  for (const u of shed) out.get(heldBucket(u))?.shed.push(u);
+  for (const [b, v] of out) store.set(heldKey(b), v.as.length || v.shed.length ? v : null);
+  return (await Promise.all([...bs].map((b) => local.saved(heldKey(b))))).every(Boolean);
+}
+// Another workspace's copy removed from the dialog: the paths of that workspace that read it read nothing now.
+async function forgetHeldOf(root, unit) {
+  const keys = [];
+  for (let b = 0; b < HELD_BUCKETS; b++) {
+    const k = heldKey(b, root), v = store.get(k);
+    if (v?.v !== 1 || !Array.isArray(v.as)) continue;
+    const as = v.as.filter((x) => x?.[1] !== unit), sh = (v.shed || []).filter((x) => x !== unit);
+    if (as.length === v.as.length && sh.length === (v.shed || []).length) continue;
+    store.set(k, as.length || sh.length ? { v: 1, as, shed: sh } : null);
+    keys.push(k);
+  }
+  return (await Promise.all(keys.map((k) => local.saved(k)))).every(Boolean);
+}
+async function letGoHold(u, save = true) {
+  const h = held.get(u) || heldAside.get(u);
+  if (!h) return true;
+  held.delete(u);
+  heldAside.delete(u);
+  const by = heldBy.get(h.as);
+  by?.delete(u);
+  if (by && !by.size) heldBy.delete(h.as);
+  revokeUnder(u);
+  if (isAudio(u)) await dropArt(u);   // its artwork, if it was made under its own path
+  const free = shed.has(h.as) && !heldBy.get(h.as)?.size;
+  if (free) { shed.delete(h.as); staleShed.delete(h.as); for (const p of records) if (p === h.as || p.startsWith(h.as + '/')) dropping.add(p); }   // no holder meanwhile
+  const ok = save ? await saveHeld([u, h.as]) : true;
+  if (free) await releaseRecord(h.as);   // shed, and no one reads it now
+  return ok;
+}
+// The hub's SHA-256 and size of a file, for this version of it (as the list names it); null if it does not say.
+const shaMemo = new Map();
+async function hubSha(path, changed) {
+  const k = path + '\n' + (changed ?? '');
+  if (shaMemo.has(k)) return shaMemo.get(k);
+  let v = null;
+  try { const o = await api('/api/sha256?path=' + encodeURIComponent(path)); if (/^[0-9a-f]{64}$/.test(o?.sha256 || '') && Number.isFinite(o.size)) v = { sha256: o.sha256, size: o.size }; } catch { return null; }
+  if (shaMemo.size >= 2000) shaMemo.clear();
+  if (v) shaMemo.set(k, v);
+  return v;
+}
+// The other paths of a unit's set that may be read for it: listed, not locked, at most 200 looked at.
+function matesOf(u) {
+  const { sets, of } = copyIndex(), n = of.get(u), out = [];
+  if (n == null) return out;
+  for (const m of sets[n]) {
+    if (out.length >= 200) break;
+    if (m !== u && (docOf(m) || bookSet.has(m)) && !gateOf(m)) out.push(m);
+  }
+  return out;
+}
+// Holds `path` by a record kept for another path with the same bytes, if there is one that can be shown to be; true
+// once the hold is written. Any doubt is false, and the caller fetches the file as before.
+async function holdIfSame(path) {
+  if (!net.online || !holdable(path) || gateOf(path) || held.size >= HELD_MOST) return false;
+  const u = copyUnit(path), rel = path.slice(u.length), d = docOf(path);
+  if (!d || held.has(u) || heldAside.has(u) || records.has(path) || heldBy.get(u)?.size) return false;   // held already, a page its holder lacks, or read by others itself: fetched as its own (no chains)
+  const mates = matesOf(u).filter((m) => records.has(m + rel) && !held.has(m) && !dropping.has(m + rel)).sort((a, b) => shed.has(a) - shed.has(b));
+  for (const m of mates.slice(0, 3)) {
+    const q = m + rel, key = keyOf(q), at = docOf(q)?.changed;
+    if (at == null) continue;
+    if (local.mode === 'open' && (await idb.size('docs', key).catch(() => Infinity)) > VAULT_MOST) continue;
+    let rec;
+    try { rec = await idb.get('docs', key); } catch { continue; }
+    if (!rec || (rec.changed != null && rec.changed !== at) || (rec.changed == null && !rec.blob)) continue;   // not the version the list names now
+    const [a, b] = await Promise.all([hubSha(isBookPage(q) ? m : q, docOf(isBookPage(q) ? q : m)?.changed), hubSha(u, d.changed)]);
+    if (!a || !b || a.sha256 !== b.sha256 || a.size !== b.size) continue;
+    if (rec.blob && rec.blob.size !== a.size) continue;
+    // Kept before 8b, so with no version stamped: its bytes are hashed here and must be the hub's (64 MB at most).
+    if (rec.changed == null && (rec.blob.size > VAULT_MOST || (await blobSha(rec.blob)) !== a.sha256)) continue;
+    if (!(await idb.readable('docs', key, rec.blob ? { size: rec.blob.size } : { length: rec.text?.length }))) continue;
+    // A book: every page its holder has here must be of that version too (they are read for its pages from now on).
+    if (isBookPage(path) && (bookBad.has(m + '\n' + u + '\n' + at) || !(await bookPagesAt(m, u, at)))) { bookBad.add(m + '\n' + u + '\n' + at); continue; }
+    if (isPdf(path) && (await keepViewer()) !== true) return false;
+    if (held.has(u) || records.has(path) || !records.has(q) || dropping.has(q) || heldBy.get(u)?.size) return false;   // changed meanwhile
+    held.set(u, { as: m, aAt: rec.changed ?? at, bAt: d.changed ?? null });
+    (heldBy.get(m) || heldBy.set(m, new Set()).get(m)).add(u);
+    if (await saveHeld([u])) return true;
+    held.delete(u);
+    heldBy.get(m)?.delete(u);
+    if (!heldBy.get(m)?.size) heldBy.delete(m);
+    return false;
+  }
+  return false;
+}
+const bookBad = new Set();   // books found not all of one version (m, u, at): not looked at again for every page
+// Whether every page of book `m` kept here (for book `u`'s pages) is of version `at`, and reads back.
+async function bookPagesAt(m, u, at) {
+  for (const d of docs) {
+    if (!inBook(u, d.path)) continue;
+    const q = m + d.path.slice(u.length);
+    if (!records.has(q)) continue;
+    let rec;
+    try { rec = await idb.get('docs', keyOf(q)); } catch { return false; }
+    if (!rec || rec.changed !== at || !(await idb.readable('docs', keyOf(q), { length: rec.text?.length }))) return false;
+  }
+  return true;
+}
+// The SHA-256 of a record's bytes, worked out here ('' if it cannot be: no crypto.subtle, or the bytes not readable).
+async function blobSha(blob) {
+  try { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].map((x) => x.toString(16).padStart(2, '0')).join(''); } catch { return ''; }
+}
+// A path that opens here through a hold, a page of a book above all: true when the record it reads is the version the
+// hold was made with and reads back (a book's other pages were not looked at when its first page was held).
+async function heldGood(path) {
+  const h = held.get(copyUnit(path));
+  if (!h || records.has(path)) return true;
+  const q = copyPath(path), k = keptKey(path);
+  if (!q || !k || dropping.has(q)) return false;
+  let rec;
+  try { rec = await idb.get(k.store, k.key); } catch { return false; }
+  if (!rec || (isBookPage(path) && (rec.changed == null || rec.changed !== h.aAt))) return false;
+  return idb.readable(k.store, k.key, rec.blob ? { size: rec.blob.size } : { length: rec.text?.length });
+}
+// What "free second copies" offers (showKept): each set of the hub's with two or more paths kept here as copies of
+// their own, none locked, that may be held; the one that stays is pinned, else auto-downloaded, else has notes, else
+// is the newest.
+function secondsHere() {
+  const units = new Set([...records].map(copyUnit)), covers = autoCovers();
+  const sets = copyIndex().sets.map((set) => set.filter((p) => !gateOf(p)));
+  const notesOf = (u) => noteCountOf(bookSet.has(u) ? { book: u } : { path: u });
+  return secondsPlan(sets, {
+    kept: (u) => units.has(u) && !shed.has(u) && !held.has(u),
+    can: (u) => bookSet.has(u) || holdable(u),
+    rank: (a, b) => pinned(b) - pinned(a) || covers.has(b) - covers.has(a) || notesOf(b) - notesOf(a) || (docOf(b)?.changed || 0) - (docOf(a)?.changed || 0),
+  });
+}
+// Whether two records on this device hold the same bytes, compared here: true, or why not. Never over 64 MB in the
+// protected store, where a record is decrypted whole to be read.
+async function sameOnDevice(a, b) {
+  if (local.mode === 'open') {
+    const [x, y] = await Promise.all([idb.size('docs', keyOf(a)).catch(() => Infinity), idb.size('docs', keyOf(b)).catch(() => Infinity)]);
+    if (Math.max(x, y) > VAULT_MOST) return 'over 64 MB in the protected store, so not compared';
+  }
+  let ra, rb;
+  try { [ra, rb] = await Promise.all([idb.get('docs', keyOf(a)), idb.get('docs', keyOf(b))]); } catch (e) { return `${e?.name || 'Error'}: ${e?.message || e}`; }
+  if (!ra || !rb) return 'a copy is not here';
+  if (typeof ra.text === 'string' || typeof rb.text === 'string') return ra.text === rb.text ? true : 'the two copies differ';
+  if (!ra.blob || !rb.blob) return 'a copy is not here';
+  if (ra.blob.size !== rb.blob.size) return 'the two copies differ in size';
+  const STEP = 4 << 20;
+  for (let at = 0; at < ra.blob.size; at += STEP) {
+    let x, y;
+    try { [x, y] = await Promise.all([ra.blob.slice(at, at + STEP).arrayBuffer(), rb.blob.slice(at, at + STEP).arrayBuffer()]); } catch (e) { return `${e?.name || 'Error'}: ${e?.message || e}`; }
+    const u = new Uint8Array(x), v = new Uint8Array(y);
+    if (u.length !== v.length) return 'the two copies differ';
+    for (let i = 0; i < u.length; i++) if (u[i] !== v[i]) return 'the two copies differ';
+  }
+  return true;
+}
+// Before a record other paths hold is written again: each of them is given its own copy, fetched (a book's, the one
+// page about to change). False when one could not be had: the record is then not to be written over.
+// A locked one is neither fetched nor named: the record stays as it is for it (kept copies of locked things stay).
+let endHoldsWhy = '';   // why endHolds last said false: 'locked', 'room', 'offline' or 'fetch'
+async function endHolds(holder, page = '') {
+  const deps = [...(heldBy.get(holder) || [])];
+  endHoldsWhy = '';
+  if (deps.some((dep) => gateOf(dep))) { endHoldsWhy = 'locked'; return false; }
+  for (const dep of deps) {
+    if (!page && bookSet.has(dep) && !net.online) { endHoldsWhy = 'offline'; return false; }   // its pictures and styles come from the hub
+    const paths = page ? [dep + page.slice(holder.length)] : bookSet.has(dep) ? docs.filter((d) => inBook(dep, d.path) && records.has(holder + d.path.slice(dep.length))).map((d) => d.path) : [dep];
+    // A whole book: its hold set aside while its pages are fetched, so the pictures and styles they name are fetched
+    // under its own path too (read through the hold, they would be there only until it goes); put back if one fails.
+    const h = held.get(dep), whole = !page && bookSet.has(dep) && h;
+    if (whole) { held.delete(dep); heldAside.set(dep, h); }
+    let ok = true;
+    let gone = false;
+    try {
+      // A whole book: every page it has, its own already or fetched now, with what it names under its own path too.
+      const all = whole ? [...new Set([...paths, ...docs.filter((d) => inBook(dep, d.path) && records.has(d.path)).map((d) => d.path)])] : paths;
+      for (const q of all) {
+        if (whole && heldAside.get(dep) !== h) { gone = true; break; }   // removed meanwhile: nothing more fetched for it
+        const fetched = !records.has(q);
+        if (fetched) {
+          const got = await keepCopy(q, true, { own: true });   // brings what the page names (keepParts)
+          if (got !== true) { ok = false; endHoldsWhy = got === 'room' ? 'room' : net.online ? 'fetch' : 'offline'; break; }
+        }
+        if (!whole) continue;
+        const text = (await readKept(q).catch(() => null))?.text;
+        if (!fetched) await keepParts(q, text);   // a page its own already: what it names, its own too
+        // Each part its holder has here must now be here under this book's own path, or the hold stays.
+        if (text != null && partsOf(q, text).some((p) => p.startsWith(dep + '/') && records.has(holder + p.slice(dep.length)) && !records.has(p))) { ok = false; endHoldsWhy = 'fetch'; break; }
+      }
+    } finally { if (whole && heldAside.get(dep) === h) { heldAside.delete(dep); held.set(dep, h); } }   // put back unless let go of meanwhile
+    if (gone) continue;
+    if (!ok) return false;
+    if (!page) await letGoHold(dep);
+  }
+  return true;
 }
 
 // ---- when a change to a note was made -----------------------------------------------
@@ -3692,12 +4179,21 @@ const keepAfterList = new Set();
 // `replace`: an edited scan sent in place of the hub's: the copy kept here, if any, is replaced too, or let go if it
 // cannot be, rather than left showing the version before.
 async function keepSent(path, blob, replace = false) {
-  if (!canKeep(path) || (kept.has(path) && !replace)) return;
+  if (!canKeep(path)) return;
+  // A record shed for other paths with the same bytes (removed here by hand): never written over while they read it.
+  // They get their own copy first (and it is let go of with the last of them); if they cannot, it stays theirs, and
+  // this path is not kept here.
+  if (shed.has(copyUnit(path)) && records.has(path) && !(await endHolds(copyUnit(path)))) return;
+  if (kept.has(path) && !replace) return;   // a merged file held here already: nothing more stored
   if (replace && kept.has(path)) {
+    // What held this record (the same bytes at another path, which have not changed) gets its own copy first; if it
+    // cannot, this record stays for it, shed, and this path is fetched again when kept (never taken back: staleShed).
+    if (heldBy.get(path)?.size && !(await endHolds(path))) { shed.add(path); staleShed.add(path); await saveHeld([path]); revokeUnder(path); return; }
+    if (held.has(path)) await letGoHold(path);
     const key = keyOf(path), body = WEBKIT ? new Blob([await blob.arrayBuffer()], { type: blob.type }) : blob;
-    if ((await idb.put('docs', { key, root: config.root, path, blob: body, ts: Date.now() })) && (await idb.readable('docs', key, { size: blob.size }))) return;
+    if ((await idb.put('docs', { key, root: config.root, path, blob: body, ts: Date.now() })) && (await idb.readable('docs', key, { size: blob.size }))) { records.add(path); return; }
     await idb.del('docs', key);
-    kept.delete(path);
+    records.delete(path);
     return;
   }
   if (!isBinary(path)) { keepAfterList.add(path); return; }
@@ -3709,7 +4205,7 @@ async function keepSent(path, blob, replace = false) {
     if (!(await idb.readable('docs', key, { size: blob.size }))) return void (await idb.del('docs', key));
     if (isPdf(path) && (await keepViewer()) !== true) return void (await idb.del('docs', key));
   } catch (e) { if (!e?.offline) noteRefusal(e, path); await idb.del('docs', key); return; }
-  kept.add(path);
+  records.add(path);
 }
 // While something is stuck, try again every half minute.
 setInterval(() => { if (stuck && net.online && !gateOpen()) flush(); }, 30000);
@@ -4093,8 +4589,8 @@ function openScan(first = [], edit = null, tags = []) {
   };
   const estimate = () => pages.reduce((s, pg) => {
     if (asMade(pg)) return s + pg.made.jpeg.size + (keep && pg.made.original && pg.made.original !== pg.made.jpeg ? pg.made.original.size : 0);
-    const kept = keep && (pg.photo ? pg.turn || pg.clean !== 'none' : pg.made.original && pg.made.original !== pg.made.jpeg);
-    return s + (pg.made ? pg.made.jpeg.size : PAGE_GUESS) + (kept ? (pg.made?.original?.size || PAGE_GUESS * 1.4) : 0);
+    const both = keep && (pg.photo ? pg.turn || pg.clean !== 'none' : pg.made.original && pg.made.original !== pg.made.jpeg);
+    return s + (pg.made ? pg.made.jpeg.size : PAGE_GUESS) + (both ? (pg.made?.original?.size || PAGE_GUESS * 1.4) : 0);
   }, 0);
   const limit = () => Math.min(uploadLimit, 200 * 1024 * 1024);
   const paint = () => { try { paintRows(); } catch (e) { said('The pages could not be shown', e); } };
@@ -4132,8 +4628,8 @@ function openScan(first = [], edit = null, tags = []) {
   };
   // Whether recognition will work: kept here (works offline), to be fetched (needs the hub, once), or out of reach.
   const paintOcr = async () => {
-    const kept = await ocrKept();
-    if (kept === true) ocrSays.textContent = 'Text recognition is kept on this device: it works with the hub out of reach.';
+    const here = await ocrKept();
+    if (here === true) ocrSays.textContent = 'Text recognition is kept on this device: it works with the hub out of reach.';
     else if (!net.online) ocrSays.textContent = 'Text recognition is not on this device yet, and the hub is out of reach: pages are made without their words. With the hub in reach, it is fetched once (about 7 MB) and kept.';
     else ocrSays.textContent = 'Text recognition is fetched from the hub the first time (about 7 MB) and kept, so it works offline after that.';
     ocrSays.append(el('br'), 'It reads printed pages well. Handwriting it reads poorly (neat printing in part, joined-up writing hardly): the PDF still has every page, and notes can be put on a page.');
@@ -4381,7 +4877,7 @@ async function isHubScan(path) {
   try {
     let head = null, size = null;
     if (onDevice(path)) {
-      const rec = await idb.get(isPending(path) ? 'files' : 'docs', keyOf(path));
+      const rec = await readKept(path);
       if (!rec?.blob) return false;
       size = rec.blob.size;
       if (scanSeen.get(path)?.size === size) return scanSeen.get(path).yes;
@@ -4455,16 +4951,16 @@ async function saveScanEdit(edit, file, from, reread) {
     const a = n.mg.anchor, old = anchorPage(a);
     if (old == null) continue;   // on a page taken out before: stays so
     // Each page of it (a highlight run over several: mgAnchors) to its page's new place; the parts on pages taken out go.
-    const kept = [];
+    const parts = [];
     for (const part of mgAnchors(n)) {
       const was = anchorPage(part), now = was == null ? -1 : from.indexOf(was);
-      if (now >= 0) kept.push(reread.has(was) ? { ...part, unit: `p${now + 1}`, unitIndex: now, rects: [] } : { ...part, unit: `p${now + 1}`, unitIndex: now });
+      if (now >= 0) parts.push(reread.has(was) ? { ...part, unit: `p${now + 1}`, unitIndex: now, rects: [] } : { ...part, unit: `p${now + 1}`, unitIndex: now });
     }
-    kept.sort((x, y) => x.unitIndex - y.unitIndex);
-    const first = kept[0]?.unitIndex, last = kept[kept.length - 1]?.unitIndex;
-    const fields = !kept.length
+    parts.sort((x, y) => x.unitIndex - y.unitIndex);
+    const first = parts[0]?.unitIndex, last = parts[parts.length - 1]?.unitIndex;
+    const fields = !parts.length
       ? { mg: { doc: sha, anchor: { ...a, unit: 'removed', unitIndex: 999999 } }, headingText: `page ${old + 1}, taken out of this scan` }
-      : { mg: { doc: sha, anchor: kept[0], ...(kept.length > 1 ? { more: kept.slice(1) } : {}) }, headingText: first === last ? `page ${first + 1}` : `pages ${first + 1}\u2013${last + 1}` };
+      : { mg: { doc: sha, anchor: parts[0], ...(parts.length > 1 ? { more: parts.slice(1) } : {}) }, headingText: first === last ? `page ${first + 1}` : `pages ${first + 1}\u2013${last + 1}` };
     moves.push({ id: n.id, fields, before: { mg: n.mg, headingText: n.headingText } });
   }
   // The version before, for "undo edit": not having room for it does not stop the edit, and is said.
@@ -4979,7 +5475,7 @@ function showLock(pane, folder) {
   });
   const rm = el('button', 'link', 'Remove this folder from the workspace…');
   rm.onclick = () => removeFolder(folder);
-  if (lockKind(folder) === 'folder' && !servedFolder(folder)) box.append(rm);
+  if (lockKind(folder) === 'folder' && !servedFolder(folder) && !holdsKept(folder)) box.append(rm);
   v.bar.style.width = '0%';
   v.body.replaceChildren(box);
 }
@@ -5007,7 +5503,9 @@ function folderActs(folder) {
   const up = el('button', '', 'update…');
   up.title = 'Bring in what is new or changed in this folder on this device since it was uploaded. Only those files are sent.';
   up.onclick = () => updateFolder(folder);
-  return [up, putInColl(folder), ...lockButtons(folder), rm];
+  // A folder another program keeps files in (js/keptby.js: "Apps" holds the job app's) is not removed from here: those
+  // files are in no list of the reader's, so the dialog could not even count them.
+  return [up, putInColl(folder), ...lockButtons(folder), ...(holdsKept(folder) ? [] : [rm])];
 }
 // "lock now" once more, under the title of a page of a locked folder that is open: the one among the buttons at the
 // foot of the page is a long way down a full folder. The folder that is locked may be one further out than the page's own.
@@ -5053,6 +5551,14 @@ function lockButtons(folder) {
 }
 // Take a folder out of the workspace, after asking.
 function removeFolder(folder) {
+  const theirs = holdsKept(folder);
+  if (theirs) {   // not offered (folderActs, showLock); asked for all the same, it is said why, and the server refuses it too
+    return showGate(`“${folder.split('/').pop()}” is not removed from here`, (card) => {
+      const ok = el('button', 'main', 'Close');
+      ok.onclick = closeGate;
+      card.append(el('p', '', `${theirs.name[0].toUpperCase() + theirs.name.slice(1)} keeps its own files in “${theirs.folder}”, which ${keptBy(folder) ? 'this folder is, or is part of' : 'is inside this folder'}. They are not documents of yours and are in no list here, so the hub does not take the folder out. Your own files in it can be removed one at a time.`), ok);
+    });
+  }
   const inside = allDocs.filter((d) => d.path.startsWith(folder + '/')).length;
   showGate(`Remove “${folder.split('/').pop()}”?`, (card) => {
     const say = el('p', 'say'), go = el('button', 'main', 'Remove the folder'), no = el('button', 'link', 'Cancel');
@@ -5205,7 +5711,7 @@ async function showIndex(again = false, setsToo = true) {
     const state = await api('/api/index');
     if (setsToo || !indexAt.sets || (wasBusy && !state.busy)) {
       const same = await api('/api/same');
-      indexAt.sets = Array.isArray(same?.sets) ? same.sets.filter((x) => Array.isArray(x) && x.every((p) => typeof p === 'string')) : [];
+      indexAt.sets = withoutKept(Array.isArray(same?.sets) ? same.sets.filter((x) => Array.isArray(x) && x.every((p) => typeof p === 'string')) : []);   // never a file another program keeps
       indexAt.more = !!same?.more;
     }
     indexAt.state = state;
@@ -5218,6 +5724,9 @@ async function showIndex(again = false, setsToo = true) {
 async function loadDocs(asked = null) {   // `asked`: the list, already on its way (the start asks for it with the settings)
   try { serverDocs = (asked && await asked) || await api('/api/docs'); store.set('docs:' + config.root, serverDocs); }
   catch { serverDocs = store.get('docs:' + config.root) || serverDocs; }
+  // A file another program keeps in the workspace (js/keptby.js: the job app's folder) is no document of the user's: the
+  // hub does not list one, and a list kept from before the rule, or an older hub's, is cut here, the one place.
+  if (Array.isArray(serverDocs) && serverDocs.some((d) => keptBy(d?.path))) serverDocs = serverDocs.filter((d) => !keptBy(d?.path));
   // Files added on this device and not yet sent appear in the list too.
   const waiting = pendingFiles.filter((f) => !serverDocs.some((d) => d.path === f.path))
     .map((f) => ({ path: f.path, group: f.path.split('/').slice(0, -1).join('/'), title: f.path.split('/').pop(), side: false, front: false }));
@@ -5362,7 +5871,7 @@ async function findInside(q, terms = parseFind(q), any = findAny()) {
   for (const d of docs) {
     if (hits.length >= 60) break;
     if (isBinary(d.path) || !kept.has(d.path) || gateOf(d.path)) continue;
-    const copy = await idb.get('docs', keyOf(d.path));
+    const copy = await readKept(d.path);
     if (!copy?.text) continue;
     const start = copy.text.length > FIND_HEAD ? copy.text.slice(0, FIND_HEAD) : copy.text;   // its first 2 MB, as the hub searches (REVIEW.md 167)
     const text = isHtml(d.path) ? markupAway(start) : start;
@@ -5392,9 +5901,9 @@ async function runFind() {
 // reading, the newest last: see keepPlace), the latest first; then the rest by when it last changed on the hub, the
 // latest first. A book goes by its pages; a line or a note by the document it is in. Returns a sort key, larger first.
 function freshness() {
-  const read = new Map(), kept = Object.keys(placesOf()), latest = state.recent || [];
-  kept.forEach((p, i) => read.set(isBookPage(p) ? bookOf(p) : p, i + 1));
-  latest.forEach((p, i) => read.set(isBookPage(p) ? bookOf(p) : p, kept.length + latest.length - i));
+  const read = new Map(), placed = Object.keys(placesOf()), latest = state.recent || [];
+  placed.forEach((p, i) => read.set(isBookPage(p) ? bookOf(p) : p, i + 1));
+  latest.forEach((p, i) => read.set(isBookPage(p) ? bookOf(p) : p, placed.length + latest.length - i));
   const changed = new Map();
   for (const d of docs) { const k = isBookPage(d.path) ? bookOf(d.path) : d.path; changed.set(k, Math.max(changed.get(k) || 0, d.changed || 0)); }
   return (path) => { const k = isBookPage(path) ? bookOf(path) : path; return read.has(k) ? 1e13 + read.get(k) : changed.get(k) || 0; };
@@ -5495,7 +6004,8 @@ function drawFound() {
     if (tagsFound.length > 8 || collsFound.length > 6) foundEl.append(el('div', 'sub', `and ${[tagsFound.length > 8 ? countOf(tagsFound.length - 8, 'tag') : '', collsFound.length > 6 ? countOf(collsFound.length - 6, 'collection') : ''].filter(Boolean).join(' and ')} more: type more of the name`));
   }
   const nameScore = (d) => (findTag || !findTerms.length ? 0 : foundFind(findTerms, (d.book ? d.title : d.title + ' ' + givenName(d.path)) + ' ' + d.path, findAny()));
-  const names = asItems(docs.filter((d) => matchesFind(d) && inView(d))).sort((a, b) => nameScore(b) - nameScore(a) || byFresh(a.path, b.path)), most = findTag ? 50 : 20;   // the closer finds first, then the latest
+  // One line for each set of the same bytes (step 8b), shown at the path picked for it; locked paths were left out already.
+  const names = foldSame(asItems(docs.filter((d) => matchesFind(d) && inView(d))), (d) => setOf(d.book || d.path), shownPicker()).sort((a, b) => nameScore(b) - nameScore(a) || byFresh(a.path, b.path)), most = findTag ? 50 : 20;   // the closer finds first, then the latest
   for (const d of names.slice(0, most)) {
     // A book is one line: found by its own name, it opens where it was last read; found by a page's name, at that page.
     if (d.book) {
@@ -5504,14 +6014,18 @@ function drawFound() {
       continue;
     }
     const name = d.path.split('/').pop(), locked = gateOf(d.path);
-    row(isFront(d.path) ? 'Front page' : name, shortPath(folderOf(d.path)), locked ? 'Locked: open to unlock' : d.title && d.title !== name ? d.title : '', (e) => pressFile(d.path, e), { path: d.path }, d.path);
+    row(isFront(d.path) ? 'Front page' : name, shortPath(folderOf(d.path)) + (d.same ? ` · also at ${countOf(d.same.length - 1, 'other path')}` : ''), locked ? 'Locked: open to unlock' : d.title && d.title !== name ? d.title : '', (e) => pressFile(d.path, e), { path: d.path }, d.path);
   }
   // Lines in the same document stay in their order; the documents go by freshness. Notes: by their document, then the newest first.
   // A line that holds a term as typed comes before one found by keywords alone; then by the document's freshness.
   const strong = (h) => (findTerms.some((t) => h.text.toLowerCase().includes(t.text)) ? 1 : 0);
-  const q = inside?.q, hits = (inside?.hits || []).filter((h) => docOf(h.path) && !gateOf(h.path) && (asideShown.on || !putAway(h.path))).map((h, i) => [h, i]).sort(([a, i], [b, j]) => strong(b) - strong(a) || byFresh(a.path, b.path) || i - j).map(([h]) => h);
+  // What was found inside is for the words it was asked with: typed on since, it is not drawn under the new words (it
+  // was, until the next answer came: MIGRATION-READINESS.md, G5, "a result drawn over a newer query").
+  const ins = inside && inside.q === finding ? inside : null;
+  const q = ins?.q, hitSeen = new Set(), hits = (ins?.hits || []).filter((h) => docOf(h.path) && !gateOf(h.path) && (asideShown.on || !putAway(h.path))).map((h, i) => [h, i]).sort(([a, i], [b, j]) => strong(b) - strong(a) || byFresh(a.path, b.path) || i - j).map(([h]) => h)
+    .filter((h) => { const k = sameKey(h.path) + '\n' + (h.item ?? h.line); return !hitSeen.has(k) && !!hitSeen.add(k); });   // a line found in each of two files with the same bytes: once
   const newest = (a, b) => byFresh(a.doc, b.doc) || String(b.ts || '').localeCompare(String(a.ts || ''));
-  const mine = (inside?.mine || []).filter((n) => docOf(n.doc)).sort(newest);
+  const mine = (ins?.mine || []).filter((n) => docOf(n.doc)).sort(newest);
   if (findTag) {
     // The highlights and notes, in the order of the documents they are on, then as they were made.
     const words = findTag.words, mine = taggedNotes(findTag.tags).filter((n) => !words || ((n.text || '') + ' ' + (n.quote || '')).toLowerCase().includes(words));
@@ -5528,13 +6042,13 @@ function drawFound() {
   }
   for (const n of mine) row(isBookPage(n.doc) ? foundWhere(n.doc)[0] : titleOf(docOf(n.doc)), (n.text ? 'your note' : 'your highlight') + (isBookPage(n.doc) ? ', ' + foundWhere(n.doc)[1] : ''), n.text || n.quote, async (e) => { await openDoc(n.doc, { hash: n.heading || undefined, side: aside(e) }); if (n.quote) showFound(state.active, n.quote.toLowerCase().slice(0, 40)); }, { path: n.doc, id: n.id, hash: n.heading || undefined, words: n.quote ? n.quote.toLowerCase().slice(0, 40) : undefined }, n.doc);
   // What is put away on this device is left out of the results, and said to be.
-  const away = asideShown.on ? 0 : asItems(docs.filter((d) => matchesFind(d) && putAway(d.path))).length + (inside?.hits || []).filter((h) => docOf(h.path) && !gateOf(h.path) && putAway(h.path)).length;
+  const away = asideShown.on ? 0 : foldSame(asItems(docs.filter((d) => matchesFind(d) && putAway(d.path))), (d) => setOf(d.book || d.path)).length + (ins?.hits || []).filter((h) => docOf(h.path) && !gateOf(h.path) && putAway(h.path)).length;
   if (away) foundEl.prepend(asideNote(away, drawFound));
   let said = some(names.length, 'file') + ' by name' + (names.length > 20 ? ' (the first 20)' : '');
   if (finding.length < 3) said += '. From three letters on, documents and notes are looked inside too.';
-  else if (!inside) said += '. Looking inside documents and notes…';
+  else if (!ins) said += '. Looking inside documents and notes…';
   else said += `, ${some(hits.length, 'line')} in documents${hits.length >= 60 ? ' (the first 60)' : ''}, ${mine.length} in notes${net.online ? '' : ' · searched the copies on this device only'}`;
-  if (inside && !names.length && !hits.length && !mine.length) said = `Nothing found for ${findTerms.length > 1 ? saidFind(findTerms) : `“${q}”`}${net.online ? '' : ' in the copies on this device'}.`;
+  if (ins && !names.length && !hits.length && !mine.length) said = `Nothing found for ${findTerms.length > 1 ? saidFind(findTerms) : `“${q}”`}${net.online ? '' : ' in the copies on this device'}.`;
   const head = el('div', 'sub', said);
   // Several terms: found when every one is, or (the switch) when any one is.
   if (findTerms.length > 1) {
@@ -6204,7 +6718,7 @@ async function learnBookStarts() {
     let best = '', most = 3;
     for (const d of b.pages.slice(0, 8)) {
       if (!net.online) return;   // another time
-      const text = kept.has(d.path) ? (await idb.get('docs', keyOf(d.path)))?.text
+      const text = kept.has(d.path) ? (await readKept(d.path))?.text
         : await call('/api/doc?path=' + encodeURIComponent(d.path), { quiet: true }).then((r) => (r.ok ? r.text() : null)).catch(() => null);
       if (text == null) continue;
       const leads = new Set();
@@ -6244,7 +6758,7 @@ function bookRow(book, pages, counts) {
   st.title = here ? 'The whole book is copied to this device, so it opens without the server. Press to remove the copy.'
     : (missing.length < pages.length ? `About ${Math.max(1, Math.round(100 * (pages.length - missing.length) / pages.length))}% of this book is copied to this device. ` : 'On the server only. ') + 'Press to keep all of it.';
   st.setAttribute('aria-label', st.title);
-  st.onclick = async (e) => { e.stopPropagation(); if (here) { for (const d of pages) await dropCopy(d.path); for (const p of [...kept]) if (inBook(book, p)) await dropCopy(p); } else await keepAll(row.title, missing, book); renderTree(); };   // with the pages go the pictures and styles kept for them
+  st.onclick = async (e) => { e.stopPropagation(); if (here) { for (const d of pages) await dropCopy(d.path); for (const p of [...records]) if (inBook(book, p)) await dropCopy(p); } else await keepAll(row.title, missing, book); renderTree(); };   // with the pages go the pictures and styles kept for them
   row.append(st);
   const target = () => bookTarget({ book, pages });
   row.onclick = (e) => openDoc(target(), { side: e.metaKey || e.ctrlKey || e.altKey });
@@ -6956,7 +7470,7 @@ function tabKeepBtn(path) {
   b.onclick = async (e) => {
     e.stopPropagation();
     b.disabled = true;
-    if (here) { for (const d of pages) await dropCopy(d.path); for (const p of [...kept]) if (inBook(book, p)) await dropCopy(p); }
+    if (here) { for (const d of pages) await dropCopy(d.path); for (const p of [...records]) if (inBook(book, p)) await dropCopy(p); }
     else await keepAll(givenName(book).replace(/\.epub$/i, ''), missing, book);
     views.forEach((_, i) => renderTabs(i));
   };
@@ -7779,7 +8293,7 @@ function moveQueue(path, to) {
 function shuffleQueue() {
   if (!shuffled) { unshuffled = [...queue]; shuffled = true; }
   cleared = null;
-  const now = nowPath(), list = mix((queue.length ? queue : tracks().map((t) => t.path)).filter((p) => p !== now));
+  const now = nowPath(), list = mix((queue.length ? queue : oncePerSet(tracks().map((t) => t.path), now)).filter((p) => p !== now));
   queue = now && (!queue.length || queue.includes(now)) ? [now, ...list] : list;
   saveQueue();
   renderPlayers();
@@ -8109,7 +8623,16 @@ async function playTrack(path, start = true) {
 // Next, or previous. "Previous" first goes back to the start of the track; a
 // second press within three seconds goes to the track before.
 // What next and previous step through: the queue, or every sound file if nothing is queued.
-const playList = () => (queue.length ? queue : tracks().map((t) => t.path)).filter((p) => docOf(p) && playable(p));
+const playList = () => { const ok = (p) => docOf(p) && playable(p); return queue.length ? queue.filter(ok) : oncePerSet(tracks().map((t) => t.path).filter(ok), nowPath()); };
+// Paths with the same bytes once (step 8b: all the music, played with nothing queued, plays a track once), in their
+// order; of each set, `prefer` if it is one of them (what is playing), else the first on this device, else the first.
+// What cannot play is the caller's to leave out first.
+function oncePerSet(paths, prefer = '') {
+  const best = new Map(), score = (p) => (p === prefer ? 2 : onDevice(p) ? 1 : 0);
+  for (const p of paths) { const k = sameKey(p), b = best.get(k); if (b == null || score(p) > score(b)) best.set(k, p); }
+  const keep = new Set(best.values());
+  return paths.filter((p) => keep.has(p));
+}
 const playPath = (path) => (isVideo(path) ? playVideo(path) : playTrack(path));
 // A press on a track's line (in the list, the queue, a folder's page) while something is playing asks first: a line
 // is easily pressed by accident, on a phone above all, and what was playing is then lost with its place. Nothing
@@ -8179,7 +8702,7 @@ async function readyNext() {
   dropAhead();
   aheadFor = p;
   let blob = null;
-  try { const rec = await idb.get('docs', keyOf(p)); if (rec?.blob && rec.blob.size <= AHEAD_MAX) blob = WEBKIT ? new Blob([await rec.blob.arrayBuffer()], { type: rec.blob.type }) : rec.blob; } catch {}   // unreadable: said when it is played
+  try { const rec = await readKept(p); if (rec?.blob && rec.blob.size <= AHEAD_MAX) blob = WEBKIT ? new Blob([await rec.blob.arrayBuffer()], { type: rec.blob.type }) : rec.blob; } catch {}   // unreadable: said when it is played
   if (blob && asWav(p)) blob = await wavOf(p, blob, true);   // AIFF where it is not decoded: rewrapped now, so nothing is waited for when it begins
   if (aheadFor !== p) return;   // something else follows now
   aheadFor = '';
@@ -8618,7 +9141,7 @@ function renderPlayers() {
       row.tabIndex = 0;
       row.setAttribute('role', 'button');
       const st = el('button', 'st' + (here ? ' kept' : ''), here ? '\u25CF' : '\u25CB');
-      st.title = here ? 'On this device. Press to remove the copy.' : 'On the server only. Press to keep a copy on this device.';
+      st.title = here ? `On this device${heldNote(t.path)}. Press to remove the copy.` : 'On the server only. Press to keep a copy on this device.';
       st.setAttribute('aria-label', st.title);
       st.onclick = (e) => { e.stopPropagation(); if (here) dropCopy(t.path); else keepCopy(t.path); };
       row.append(st, el('span', '', t.path.split('/').pop()));
@@ -9707,7 +10230,7 @@ async function pdfFrom(lib, path, copy, got = { bytes: 0 }) {
       return out;
     };
   } else {
-    const blob = onDevice(path) ? (await idb.get(isPending(path) ? 'files' : 'docs', keyOf(path)))?.blob : await call(rawUrl(path)).then((r) => (r.ok ? r.blob() : null));
+    const blob = onDevice(path) ? (await readKept(path))?.blob : await call(rawUrl(path)).then((r) => (r.ok ? r.blob() : null));
     if (!blob) throw new Error('no copy of it was found');
     size = blob.size;
     piece = (begin, end) => blob.slice(begin, end).arrayBuffer().then((b) => new Uint8Array(b));
@@ -10569,7 +11092,7 @@ async function bookCover(book) {
   for (const d of docs.filter((x) => inBook(book, x.path)).slice(0, 3)) {
     let text = null;
     // Asked for by itself, not through docText: looking for a cover should not leave the page kept on this device.
-    if (kept.has(d.path)) text = (await idb.get('docs', keyOf(d.path)))?.text;
+    if (kept.has(d.path)) text = (await readKept(d.path))?.text;
     else if (net.online) text = await call('/api/doc?path=' + encodeURIComponent(d.path), { quiet: true }).then((r) => (r.ok ? r.text() : null)).catch(() => null);
     found = text == null ? '' : partsOf(d.path, text).find(isImage) || '';
     if (found) break;
@@ -10822,7 +11345,7 @@ function byteReader(path) {
   const r = { size: null };
   let copy;
   r.read = async (start, end) => {
-    if (copy === undefined) copy = onDevice(path) ? (await idb.get(isPending(path) ? 'files' : 'docs', keyOf(path)).catch(() => null))?.blob || null : null;
+    if (copy === undefined) copy = onDevice(path) ? (await readKept(path).catch(() => null))?.blob || null : null;
     if (copy) { r.size = copy.size; return new Uint8Array(await copy.slice(start, end).arrayBuffer()); }
     if (!net.online) throw unreachable({});
     const parts = [];
@@ -10894,7 +11417,7 @@ async function embeddedArt(path) {
   if (!art) return '';
   const small = await smallOf(new Blob([art.bytes], { type: art.type })).catch(() => null);
   if (!small) return '';
-  if (kept.has(path)) await keepArt(path, small);
+  if (kept.has(path) || records.has(path)) await keepArt(path, small);   // a shed track's too: a held track shows it
   return URL.createObjectURL(small);
 }
 // A kept track's artwork, kept with it (14 November 2026, asked: "more reliably show and auto download thumbnails for
@@ -10917,7 +11440,8 @@ async function keepArt(path, small) {
 }
 async function keptArt(path) {
   try {
-    const rec = await idb.get('docs', artKey(path));
+    const at = copyPath(path);   // a path held here reads the artwork kept with the copy it reads: the same bytes, the same artwork
+    const rec = (await idb.get('docs', artKey(path))) || (at && at !== path ? await idb.get('docs', artKey(at)) : null);
     if (!rec?.blob) return '';
     // On WebKit a Blob from IndexedDB is given an address only as a copy of its bytes (see keptBlob).
     return URL.createObjectURL(WEBKIT ? new Blob([await rec.blob.arrayBuffer()], { type: rec.blob.type || 'image/jpeg' }) : rec.blob);
@@ -10930,12 +11454,14 @@ const dropArt = (path) => idb.del('docs', artKey(path)).catch(() => {});
 async function catchUpArt() {
   const keys = (await idb.keys('docs').catch(() => null)) || [], mine = 'art ' + encodeURIComponent(config.root + '\n');
   const have = new Set(keys.filter((k) => k.startsWith(mine)));
-  for (const k of have) { let p = ''; try { p = decodeURIComponent(k.slice(4)).split('\n')[1] || ''; } catch {} if (!kept.has(p)) await idb.del('docs', k).catch(() => {}); }
+  // Let go of with the record, not with what opens here: a track removed while another path reads its copy (shed) keeps
+  // its artwork for that one (keptArt), and a held track's own is let go of with its hold (letGoHold).
+  for (const k of have) { let p = ''; try { p = decodeURIComponent(k.slice(4)).split('\n')[1] || ''; } catch {} if (!kept.has(p) && !records.has(p)) { await idb.del('docs', k).catch(() => {}); have.delete(k); } }
   let made = 0;
-  for (const p of [...kept]) {
+  for (const p of [...records]) {
     if (!isAudio(p) || !docOf(p) || gateOf(p) || thumbOff(p)) continue;
     const folder = folderOf(p), art = artOf(folder);
-    if (net.online) await Promise.all(bringWith(p));   // its album's picture, its folder's front page and pictures (trackCompany)
+    if (net.online && !shed.has(p)) await Promise.all(bringWith(p));   // its album's picture, its folder's front page and pictures (trackCompany)
     if (have.has(artKey(p)) || (isAlbum(folder) && art && kept.has(art))) continue;
     const u = await embeddedArt(p).catch(() => null);   // keeps it (keepArt) if there is one
     if (u) { URL.revokeObjectURL(u); made++; fileThumbs.delete(p); }
@@ -10949,7 +11475,7 @@ const PAGE_READ = 65536;
 async function pageThumb(path) {
   let text = null;
   if (onDevice(path)) {
-    const copy = await idb.get(isPending(path) ? 'files' : 'docs', keyOf(path)).catch(() => null);
+    const copy = await readKept(path).catch(() => null);
     text = copy?.text != null ? copy.text.slice(0, PAGE_READ) : copy?.blob ? await copy.blob.slice(0, PAGE_READ).text() : null;
   }
   if (text == null) {
@@ -11255,8 +11781,27 @@ function targetHere(target, nested = false) {
   const paths = new Set(nested ? autoExpand(target) : expandTarget(target));
   const items = docs.filter((d) => paths.has(d.path) && !d.gallery && !d.front && canKeep(d.path) && !isPending(d.path) && !gateOf(d.path));
   const missing = items.filter((d) => !kept.has(d.path));
-  return { items, missing, here: items.length - missing.length, all: items.length > 0 && !missing.length, busy: keeping?.label === target };
+  // Counted as items (step 8b): paths with the same bytes that can be held are one, and one with any of its paths here
+  // is here; what is missing counts the items with a path not here yet (kept, a path whose item is here is held).
+  const n = dueItems(items.map((d) => d.path), { same: holdKey, here: (p) => kept.has(p) });
+  return { items, missing, here: items.length - missing.length, all: items.length > 0 && !missing.length, busy: keeping?.label === target, itemsN: n.items, missingN: new Set(missing.map((d) => holdKey(d.path))).size, hereN: n.items - n.fetch.length };
 }
+// A key the paths with the same bytes share (the hub's sets: a book by its path, a page by its place in it), or the path
+// itself: what counts as one item. A locked path is its own.
+function sameKey(p) {
+  const u = copyUnit(p);
+  if (gateOf(u)) return p;
+  const n = copyIndex().of.get(u);
+  return n == null ? p : '\0' + n + p.slice(u.length);
+}
+// What counts as one item where keeping is counted (auto-download, "keep all"): the set's key for what can be held, the
+// path itself for what cannot (a document read out as text, a front page: each path is fetched and kept as its own).
+const holdKey = (p) => (holdable(p) ? sameKey(p) : p);
+// Whether another path with the same bytes is on this device as a copy of its own: what is held, not fetched, once
+// kept (holdIfSame). Asked once per item (`mateHereOnce()` for one count): a set's mates are looked at once, not once a path.
+const mateHere = (p) => { if (!holdable(p)) return false; const u = copyUnit(p), rel = p.slice(u.length); return matesOf(u).some((m) => records.has(m + rel) && !shed.has(m) && !held.has(m)); };
+const mateHereOnce = () => { const memo = new Map(); return (p) => { const k = holdKey(p); if (!memo.has(k)) memo.set(k, mateHere(p)); return memo.get(k); }; };
+const itemsOf = (paths) => dueItems(paths, { same: holdKey }).items;
 const autoName = (target) => (target.startsWith('#') ? target : `“${collName(collIdOf(target))}”`);
 // What the browser says of its room, for the dialog: a line, or ''.
 async function roomLine() {
@@ -11270,11 +11815,11 @@ async function askAutoKeep(target) {
   const name = autoName(target);
   if (isAutoOn(target)) {
     const others = coveredBy(autoKeeps, autoExpand, target);
-    const mine = targetHere(target, true).items.filter((d) => kept.has(d.path) && !others.has(d.path));
+    const mine = targetHere(target, true).items.filter((d) => kept.has(d.path) && !others.has(d.path)), n = itemsOf(mine.map((d) => d.path));
     if (!mine.length) { setAutoKeep(target, false); sayHere(`${name} no longer downloads by itself.`); return; }
     showGate(`Stop auto-downloading ${name}?`, (card) => {
-      card.append(el('p', '', `Nothing new under it will be downloaded by itself, on any device. ${mine.length} file${mine.length === 1 ? '' : 's'} of it ${mine.length === 1 ? 'is' : 'are'} on this device: ${mine.length === 1 ? 'it' : 'they'} can stay, or go (the files stay on the hub, and other devices keep their copies).`));
-      const stay = el('button', 'main', 'Stop, keep the copies'), go = el('button', 'danger', `Stop, and remove ${mine.length === 1 ? 'the copy' : `the ${mine.length} copies`} from this device`);
+      card.append(el('p', '', `Nothing new under it will be downloaded by itself, on any device. ${n} file${n === 1 ? '' : 's'} of it ${n === 1 ? 'is' : 'are'} on this device: ${n === 1 ? 'it' : 'they'} can stay, or go (the files stay on the hub, and other devices keep their copies).`));
+      const stay = el('button', 'main', 'Stop, keep the copies'), go = el('button', 'danger', `Stop, and remove ${n === 1 ? 'the copy' : `the ${n} copies`} from this device`);
       stay.onclick = () => { closeGate(); setAutoKeep(target, false); sayHere(`${name} no longer downloads by itself; what is here stays.`); };
       go.onclick = async () => { closeGate(); setAutoKeep(target, false); await dropPaths(mine.map((d) => d.path)); sayHere(`${name} no longer downloads by itself, and its copies are gone from this device.`); };
       card.append(stay, go);
@@ -11292,8 +11837,8 @@ async function askAutoKeep(target) {
       card.append(on);
       return;
     }
-    card.append(el('p', 'sub', `${h.items.length} file${h.items.length === 1 ? ' is' : 's are'} under it now` + (h.here ? `, ${h.here} of them on this device.` : '.')));
-    const all = el('button', 'main', `Those too (${h.items.length})`), fresh = el('button', '', 'Only what is added from now on');
+    card.append(el('p', 'sub', `${h.itemsN} file${h.itemsN === 1 ? ' is' : 's are'} under it now` + (h.hereN ? `, ${h.hereN} of them on this device.` : '.') + (h.itemsN < h.items.length ? ` Some are at more than one path with the same bytes: each is kept once.` : '')));
+    const all = el('button', 'main', `Those too (${h.itemsN})`), fresh = el('button', '', 'Only what is added from now on');
     all.title = 'Every device keeps what is under it now as well';
     fresh.title = 'What is under it now is left as it is, on every device';
     all.onclick = () => { closeGate(); setAutoKeep(target, true); };
@@ -11305,7 +11850,7 @@ async function askAutoKeep(target) {
 async function dropPaths(paths) {
   const books = new Set(paths.map((p) => p.slice(0, p.search(/\.epub\//i) + 6)).filter((b) => b.length > 6));
   for (const p of paths) if (kept.has(p)) await dropCopy(p);
-  for (const p of [...kept]) if ([...books].some((b) => p.startsWith(b))) await dropCopy(p);
+  for (const p of [...records]) if ([...books].some((b) => p.startsWith(b))) await dropCopy(p);
   renderTree();
   renderNet();
   paintFolderKeeps();
@@ -11615,6 +12160,9 @@ function syncMeta() {
       if (Number(r?.rev) < m.rev) { m.items.clear(); m.rev = since = 0; r = await api('/api/meta?since=0'); }   // the hub's began again (put back as it was, another hub): fetched whole
       if (!Array.isArray(r?.items)) return;
       const had = m.items.size, list = r.items.filter((e) => e && typeof e.path === 'string');
+      // A name given, changed or taken back on the hub (another device, "put back" with the names): the lists say it,
+      // as metaAnswer has them do. Without it Organize's table kept the old name until something else drew it again.
+      const named = list.some((e) => (e.at && NAME_FIELD in e.at) || NAME_FIELD in (m.items.get(e.path)?.at || {}));
       for (const e of list) m.items.set(e.path, e);
       seeStamps(list, 'at');
       m.rev = Number(r.rev) || m.rev;
@@ -11623,6 +12171,7 @@ function syncMeta() {
       saveMeta();
       await sendDetails();
       if (list.length || had !== m.items.size) detailsChanged();
+      if (named) namesChanged();
     } catch { /* out of reach: another time */ } finally { metaSyncing = null; }
   })());
 }
@@ -11873,14 +12422,15 @@ function musicPart(article, pane, items) {
   box.append(bar, sizeSlider(' auto'), run);
   const panel = (key, sign, name, sub, list, extras = [], fill = null) => foldPanel({ key: 'music:' + key, opened: kindOpen, sign, name, sub, extras, cover: list[0] ? () => fileThumb(list[0].path) : null, fill: fill || ((d) => kindCards(d, list, pane)) });
   // Carry on: what was playing, from where it was.
-  const was = store.get('heard:' + config.root), on = was?.path && items.find((it) => it.path === was.path);
+  const byPath = new Map(items.flatMap((it) => (it.same || [it]).map((m) => [m.path, it])));   // any path of an item to it (step 8b)
+  const was = store.get('heard:' + config.root), on = was?.path && byPath.get(was.path);
   if (on) {
     const t = Number(was.t) || 0, go = playBtn('play', 'Go on from where it was', async () => { if (music.path === on.path) player.play().catch(() => {}); else { await playTrack(on.path); if (t > 1) seekMedia(on.path, t, true); } });
     run.append(panel('carry', KIND_ICONS.audio, 'Carry on', `${nameOf(on)}${t > 1 ? ' · at ' + clock(t) : ''}${queue.length ? ` · ${countOf(queue.length, 'track')} in the queue` : ''}`, [on], [go]));
   }
   const recent = [...items].sort((a, b) => latest(b) - latest(a)).slice(0, MUSIC_RECENT);
   if (recent.length) run.append(panel('added', KIND_ICONS.audio, 'Recently added', countOf(recent.length, 'track') + ', the latest first', recent));
-  const byPath = new Map(items.map((it) => [it.path, it])), played = (store.get(playedKey()) || []).map((x) => byPath.get(x?.path)).filter(Boolean).slice(0, MUSIC_RECENT);
+  const played = [...new Set((store.get(playedKey()) || []).map((x) => byPath.get(x?.path)).filter(Boolean))].slice(0, MUSIC_RECENT);
   if (played.length) run.append(panel('played', KIND_ICONS.audio, 'Recently played', countOf(played.length, 'track') + ' on this device, the latest first', played, [playBtn('play', 'Play these, the latest first', () => playInOrder(played))]));
   const g = albumsOf(items, { detailsFor: (it) => detailsFor(it.path), nameOf: kindNameOf, latest });
   const albumPanel = (a, key) => panel(key, KIND_ICONS.audio, a.album, [a.artist, countOf(a.tracks.length, 'track')].filter(Boolean).join(' · '), a.tracks, [playBtn('play', 'Play the album in its order', () => playInOrder(a.tracks))]);
@@ -11916,7 +12466,7 @@ const isSong = (it) => isHtml(it.path) && (docOf(it.path)?.ownTitle ?? docOf(it.
 function studioBody(article, pane) {
   const all = [...kindItems().entries()].flatMap(([kind, list]) => list.map((it) => ({ it, kind })));
   const into = new Map(STUDIO.map((p) => [p.id, []]));
-  for (const { it, kind } of all) for (const id of studioPanels(kind, new Set([...docTags(it.path)].map((t) => t.toLowerCase())), { song: isSong(it) })) into.get(id).push(it);
+  for (const { it, kind } of all) for (const id of studioPanels(kind, new Set([...itemTags(it)].map((t) => t.toLowerCase())), { song: isSong(it) })) into.get(id).push(it);
   article.append(el('p', 'sub kindSays', 'Where music is made and studied: four panels drawn from what things are and the tags they carry. Nothing is moved here; a thing in a panel stays where it is, under its Kind.'));
   const bar = el('div', 'musicBar'), rec = el('button', 'main', 'Record an idea');
   rec.type = 'button';
@@ -11952,13 +12502,29 @@ function kindItems() {
   for (const it of asItems(docs.filter((d) => !d.gallery && !d.front && !d.made && !isFront(d.path) && inView(d) && !gateOf(d.path)))) {
     out.get(itemKind({ path: it.path, links: !!it.links, source: !it.book && isSource(it.path) })).push(it);
   }
+  // One item for each set of the same bytes (step 8b): what is shown, and counted, is one thing at whichever path.
+  const pick = shownPicker();
+  for (const [id, list] of out) out.set(id, foldSame(list, (it) => setOf(it.book || it.path), pick));
   return out;
 }
+// The set of the same bytes a path is in (the hub's: a book by its path), or null: a locked path is in none here.
+const setOf = (p) => (gateOf(p) ? null : copyIndex().of.get(p) ?? null);
+// Of a set's members (items, or lines of what was found), the one that stands for it: one kept here as its own, else
+// one held here, else one waiting to be sent, else the newest, else the first. Worked out when drawn, never kept.
+function shownPicker() {
+  let own = null;
+  const unit = (m) => m.book || (m.path ? copyUnit(m.path) : m);
+  const mine = (m) => (own ||= new Set([...records].map(copyUnit).filter((u) => !shed.has(u)))).has(unit(m));
+  return (members) => members.find(mine) || members.find((m) => held.has(unit(m))) || members.find((m) => isPending(unit(m)))
+    || [...members].sort((a, b) => (docOf(unit(b))?.changed || 0) - (docOf(unit(a))?.changed || 0))[0];
+}
+// The tags of an item and of every path with the same bytes it stands for.
+const itemTags = (it) => (it.same ? new Set(it.same.flatMap((m) => [...docTags(m.path)])) : docTags(it.path));
 const kindNameOf = (it) => (it.book ? it.title : isBinary(it.path) ? showName(it.path) : it.title || givenName(it.path));
 // A Kind's items under their tags (js/kinds.js, byTag): the tags as they are written, and when each was last added to.
 function kindGroups(items) {
   const shown = new Map(tagsShown().map((t) => [t.tag.toLowerCase(), t]));
-  const g = byTag(items, { tagsOf: (it) => docTags(it.path), nameOf: kindNameOf, latest: (tag) => (shown.has(tag) ? tagLatest(shown.get(tag)) : 0) });
+  const g = byTag(items, { tagsOf: itemTags, nameOf: kindNameOf, latest: (tag) => (shown.has(tag) ? tagLatest(shown.get(tag)) : 0) });
   for (const t of g.tags) t.name = shown.get(t.tag)?.tag || t.tag;
   return g;
 }
@@ -12227,6 +12793,13 @@ const appDataDue = () => HUB_APPS.filter((a) => store.get(appDataKey(a))?.due);
 // What the app may ask: `load`, `save` (pieces), `pick` (the Bring in dialog, wrPick), `search` (the hub's search, with
 // what it opens going beside the writing: openDoc), `source` (where something brought in is from, opened beside),
 // `openPublished`. It gets nothing else of the reader's: the notes it is shown are those picked in the reader's dialog.
+const wrInitialQuery = new URLSearchParams(location.search);
+// The workspace a piece's link names: the hub's id for it (`config.workspace`), not its folder (23 November 2026: the
+// folder's whole path, with the name of the computer's user in it, went into the link and from there into the job app's
+// records, and moving the folder broke every link). A link made before, with the folder, is still read. Read from
+// another hub, the id is said with that hub's address, as `root` is.
+const wrSpace = () => (config.workspace ? (hub.url ? hub.url + ' ' : '') + config.workspace : config.root);
+const wrSpaceIs = (x) => !!x && (x === wrSpace() || x === config.root);
 const WRITINGS = HUB_APPS.find((a) => a.id === 'writings');
 const WR_PUB = 'Apps/Writings/';
 const wrPrefix = () => 'app writings ' + encodeURIComponent(config.root) + ' ';
@@ -12377,6 +12950,12 @@ function wrLook() {
   return { vars, font: cs.getPropertyValue('--body').trim() || undefined };
 }
 async function wrMessage(d, answer, frame) {
+  if (d.w === 'selectedPiece') {
+    if (typeof d.piece === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(d.piece)) {
+      wrInitialQuery.set('writing', d.piece); wrInitialQuery.set('workspace', wrSpace());
+    } else { wrInitialQuery.delete('writing'); wrInitialQuery.delete('workspace'); }
+    chrome(); return;
+  }
   if (d.w === 'outline') { frame.wrOutline = wrOutlineOf(d); return; }   // its headings, for the contents button (pageOutline)
   if (d.w === 'pic') return answer({ blob: await wrPicBlob(d.path) });
   if (d.w === 'addPics') return answer(await wrAddPics(d));
@@ -12389,13 +12968,30 @@ async function wrMessage(d, answer, frame) {
     if (ok(d.path)) openGallery(items, 'p:' + d.path); else sayHere('That picture is not to be had here.');
     return answer({ ok: true });
   }
-  if (d.w === 'load') return answer({ ...(await wrLoad()), prefs: store.get(appPrefsKey(WRITINGS)) || {} });
+  if (d.w === 'pieceLink') {
+    if (typeof d.piece !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(d.piece)) return answer({});
+    const url = new URL(location.href);
+    url.search = new URLSearchParams({ doc: 'app:writings', writing: d.piece, workspace: wrSpace() }).toString();
+    url.hash = '';
+    return answer({ url: url.href, local: ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) });   // this computer's own address: no use on another device, said in the sheet
+  }
+  if (d.w === 'load') {
+    const query = wrInitialQuery, requested = query.get('writing');
+    const linked = query.get('doc') === 'app:writings' && requested;
+    return answer({ ...(await wrLoad()), prefs: store.get(appPrefsKey(WRITINGS)) || {},
+      requestedPiece: linked ? requested : undefined,
+      wrongWorkspace: !!linked && !wrSpaceIs(query.get('workspace')) });
+  }
   if (d.w === 'save' && d.pieces && typeof d.pieces === 'object') return answer(await wrSave(d.pieces));
   if (d.w === 'pick') return answer({ items: await wrPick() });
   if (d.w === 'search') { wrSearch(); return answer({ ok: true }); }
   if (d.w === 'source' && d.emb && typeof d.emb === 'object') {
     const e = d.emb, side = false;   // a tab of its own beside the writing's, in the same pane (openDoc: `beside`); not the right pane unless asked (22 November 2026)
-    if (e.kind === 'note' && typeof e.id === 'string') { if (notes.some((n) => n.id === e.id)) followLink(e.id, { side }); else sayHere('That note is not in the hub any more (or is in a locked place).'); }
+    if (e.kind === 'application') {
+      if (typeof e.roundupPath === 'string' && docOf(e.roundupPath) && !gateOf(e.roundupPath)) openDoc(e.roundupPath, { side });
+      else sayHere('That roundup is unavailable in this workspace.');
+    }
+    else if (e.kind === 'note' && typeof e.id === 'string') { if (notes.some((n) => n.id === e.id)) followLink(e.id, { side }); else sayHere('That note is not in the hub any more (or is in a locked place).'); }
     else if (typeof e.path === 'string' && docOf(e.path) && !gateOf(e.path)) openDoc(e.path, { side });
     return answer({ ok: true });
   }
@@ -12613,7 +13209,7 @@ const foldWords = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, ''
 // A clip's words, from this device's copy or the hub, its front matter left out; at most what a block holds.
 async function wrClipText(path) {
   let text = '';
-  try { const rec = await idb.get('docs', keyOf(path)); if (typeof rec?.text === 'string') text = rec.text; } catch {}
+  try { const rec = await readKept(path); if (typeof rec?.text === 'string') text = rec.text; } catch {}
   if (!text) { try { const r = await call(rawUrl(path), { quiet: true }); if (r.ok) text = await r.text(); } catch {} }
   return text.replace(/^---\n[\s\S]*?\n(---|\.\.\.)\n/, '').trim().slice(0, Weave.MOST.emb);
 }
@@ -13333,7 +13929,8 @@ function inboxCard(d, pane, within = '') {
   if (sub) { b.textContent = ''; b.classList.add('two'); b.append(el('span', 'nm', name), el('small', '', sub)); }
   t.append(b);
   if (booky) t.append(el('em', '', d.book ? 'EPUB' : 'PDF'));
-  if (!d.book && !isPending(p)) t.append(keepBtn(p));
+  if (!d.book && !isPending(p)) t.append(keepBtn(p, d.same?.map((m) => m.path)));
+  if (d.same) t.title += '\nalso at: ' + d.same.filter((m) => m.path !== d.path).map((m) => m.path).join(', ');   // the same bytes at other paths (step 8b)
   const go = (e) => { const side = e.metaKey || e.ctrlKey || e.altKey; if (isAudio(to) && playable(to) && !side) askPlay(to); else openDoc(to, { pane, side }); };
   t.onclick = go;
   t.onkeydown = (e) => { if (e.key === 'Enter' && e.target === t) go(e); };
@@ -13538,6 +14135,15 @@ const OPEN = 'Open', ORGANIZED = /^(Tag…|Add to a collection…)$/;   // the t
 function itemActions(it) {
   const out = [], put = (label, go, ask = false) => out.push([label, go, ask]);
   { const go = openOf(it); if (go) put(OPEN, go); }
+  // The same bytes at other paths (step 8b: shown as one item in Kinds and the search): each can be opened where it is.
+  if ((it.kind === 'file' || it.kind === 'book') && !gateOf(it.path)) {
+    const at = matesOf(copyUnit(it.path)), name = (p) => `“${folderOf(p) ? folderOf(p) + '/' : ''}${p.split('/').pop()}”`;
+    const openAt = (p) => (bookSet.has(p) ? openDoc(bookTarget({ book: p, pages: docs.filter((d) => inBook(p, d.path)) })) : openDoc(p));
+    for (const p of at.slice(0, 3)) put(`Open at ${name(p)}`, () => openAt(p));
+    if (at.length > 3) put(`Open at another path (${at.length - 3} more)…`, () => showGate('The same file at other paths', (card) => {
+      for (const p of at) { const b = el('button', 'quiet', p); b.onclick = () => { closeGate(); openAt(p); }; card.append(b); }
+    }, true));
+  }
   const target = (p) => encPath(p);
   // "in a new tab": a tab of its own in the middle pane, after the ones there, what is open left open (as after the tab
   // bar's +); each such press another tab. Not offered for what has a tab already, which openDoc would only go to.
@@ -13550,7 +14156,7 @@ function itemActions(it) {
     if (it.kind === 'file' && (isAudio(it.path) || isVideo(it.path)) && playable(it.path) && !gateOf(it.path) && nowPath() !== it.path) put('Play next', () => playNext(it.path));
     if (it.kind === 'book') {
       const pages = docs.filter((d) => inBook(it.path, d.path)), missing = pages.filter((d) => !kept.has(d.path) && !isPending(d.path));
-      if (!missing.length && pages.length) put('Remove the book from this device', async () => { for (const d of pages) await dropCopy(d.path); for (const p of [...kept]) if (inBook(it.path, p)) await dropCopy(p); views.forEach((_, i) => renderTabs(i)); }, true);
+      if (!missing.length && pages.length) put('Remove the book from this device', async () => { for (const d of pages) await dropCopy(d.path); for (const p of [...records]) if (inBook(it.path, p)) await dropCopy(p); views.forEach((_, i) => renderTabs(i)); }, true);
       else if (net.online && !keeping) put('Keep the whole book on this device', () => keepAll(givenName(it.path).replace(/\.epub$/i, ''), missing, it.path));
     } else if (pinned(it.path)) {
       put('Always on this device: connection…', () => statusFlyout(phone.matches ? $('mMore') : pointRect(menuAt)));   // under the phone's ⋯, or where the menu was
@@ -13593,7 +14199,7 @@ function itemActions(it) {
       const t = 'collection:' + it.id, h = targetHere(t);
       if (h.items.length && !h.busy) {
         if (h.all) put('Remove the copies from this device', () => dropPaths(h.items.map((d) => d.path)), true);
-        else if (net.online && !keeping) put(h.here ? `Keep the rest on this device (${h.missing.length})` : `Keep all of it on this device (${h.items.length})`, () => keepAll(t, h.missing));
+        else if (net.online && !keeping) put(h.here ? `Keep the rest on this device (${h.missingN})` : `Keep all of it on this device (${h.itemsN})`, () => keepAll(t, h.missing));
       }
       out.push(autoAct(t));
       out.push(...lockActs(t));
@@ -13682,7 +14288,7 @@ async function revealHere(path) {
 // The copy kept on this device, as a file to hand to the share sheet or save. Read from this browser's storage only.
 async function keptFile(path) {
   let rec;
-  try { rec = await idb.get('docs', keyOf(path)); } catch (e) { copyUnread(path, e); return null; }
+  try { rec = await readKept(path); } catch (e) { copyUnread(path, e); return null; }
   if (!rec) return null;
   const type = rec.blob?.type || (/\.html?$/i.test(path) ? 'text/html' : /\.md$/i.test(path) ? 'text/markdown' : 'text/plain');
   const blob = rec.blob ? await keptBlob(path) : typeof rec.text === 'string' ? new Blob([rec.text], { type }) : null;
@@ -13915,7 +14521,7 @@ function copiesHere() {
   if (hubCopies.root === config.root) return hubCopies.sets;
   const had = store.get('copies:' + config.root);
   hubCopies.root = config.root;
-  hubCopies.sets = Array.isArray(had) ? had.filter((x) => Array.isArray(x) && x.length > 1 && x.every((p) => typeof p === 'string')) : [];
+  hubCopies.sets = withoutKept(Array.isArray(had) ? had.filter((x) => Array.isArray(x) && x.length > 1 && x.every((p) => typeof p === 'string')) : []);
   hubCopies.said = JSON.stringify(hubCopies.sets);
   hubCopies.at = 0;
   return hubCopies.sets;
@@ -13931,12 +14537,14 @@ function loadSame(now = false) {   // `now`: the hub said its pass found more (o
     let got;
     try { got = await api('/api/same'); } catch { return; }   // an older hub has none: the names' sets alone
     if (config.root !== root) return;   // another workspace now
-    const sets = Array.isArray(got?.sets) ? got.sets.filter((x) => Array.isArray(x) && x.length > 1 && x.every((p) => typeof p === 'string')) : [];
+    // The hub leaves out what another program keeps (its Apps/JobAppApp/); an older hub's sets are cut here (js/keptby.js).
+    const sets = withoutKept(Array.isArray(got?.sets) ? got.sets.filter((x) => Array.isArray(x) && x.length > 1 && x.every((p) => typeof p === 'string')) : []);
     const said = JSON.stringify(sets);
     if (said === hubCopies.said) return;
     hubCopies.sets = sets; hubCopies.said = said;
     store.set('copies:' + root, sets);
     alikeIdx = null;
+    autoRun();   // what is due is counted again by item, and a path may be held now rather than fetched
     renderTree();
     for (let i = 0; i < views.length; i++) { const p = state.panes[i]?.active; if (p && (isFront(p) || docOf(p)?.gallery) && !views[i]?.body.querySelector('.versionsStrip')) showDoc(i, null, true); }
   }, wait);
@@ -14059,8 +14667,9 @@ function versionsStrip(set, pane) {
 const pathOfDoc = (d) => d.book || d.path;
 const shownName = (d) => (d.book ? d.title : isBinary(d.path) ? showName(d.path) : titleOf(d));
 // What this device keeps of a path: the file, or a book's pages and what they need.
-const keptUnder = (p) => [...kept].filter((k) => k === p || k.startsWith(p + '/'));
+const keptUnder = (p) => [...records, ...held.keys()].filter((k) => k === p || k.startsWith(p + '/'));   // its records, or its hold
 function replaceCannot(p) {
+  if (keptBy(p)) return `it is ${keptSays(p)}, not a document of yours`;   // replacePlan refuses it too (js/alike.js)
   if (servedFolder(p)) return 'it is in a folder of your computer served where it is, which the hub never writes into';
   if (gateOf(p)) return 'it is in a locked folder';
   if (isPending(p)) return 'it is waiting to be sent from this device';
@@ -14134,7 +14743,10 @@ async function replaceOthers(src, plan, card) {
   for (const [x, had] of refetch) {
     const fresh = x.act === 'remove' ? [] : docs.filter((y) => (y.path === x.to || y.path.startsWith(x.to + '/')) && keepablePath(y.path)).map((y) => y.path);
     let got = true;
-    for (const p of fresh) if ((await keepCopy(p, true)) !== true) got = false;
+    // What other paths read from the old copy get their own first (their bytes are as they were); the new one is
+    // fetched as its own, never held by the copy it replaces.
+    for (const u of new Set(had.map(copyUnit))) if (heldBy.get(u)?.size && !(await endHolds(u))) got = false;
+    if (got) for (const p of fresh) if ((await keepCopy(p, true, { own: true })) !== true) got = false;
     if (!got) { notFetched++; continue; }
     if (fresh.length) fetched++;
     for (const p of had) if (!fresh.includes(p)) { await dropCopy(p); autoKept(p); }   // not let go of for auto-download: it was replaced, not removed by hand
@@ -14297,6 +14909,7 @@ function paintPhoneBar() {
   $('mFind').innerHTML = SEEK_ICON;   // a magnifier: the title needs the room
   bareFind.innerHTML = '<span>find</span>' + SEEK_ICON;   // the word on a computer; on a phone the magnifier, as in its top bar (the row over the page is short there)
   $('mHead').onclick = (e) => {
+    if (Date.now() - ($('mHead').swiped || 0) < 400) return;   // the end of a swipe on it (the tabs), not a tap
     if (e.target.id === 'mWhere') return void pageBox($('mWhere'), state.active);   // a PDF's page: go to another
     if (!$('tocBtn').hidden && getComputedStyle($('tocBtn')).display !== 'none') $('tocBtn').click();
   };
@@ -15192,6 +15805,7 @@ function chrome({ notes: withNotes = true } = {}) {
   // TAATAP's word sits over the top right of the page, where an app of the hub has its own buttons (Writings' search):
   // put away while an app is in front in either pane.
   document.getElementById('taatap')?.classList.toggle('onApp', state.panes.some((p) => !!hubAppOf(p.active || '')));
+  paintQuickRow();
   lightboxSync();
   paintCoverBtn();
   for (const sum of treeEl.querySelectorAll('summary[data-folder]')) paintQuick(sum);
@@ -15233,7 +15847,14 @@ function chrome({ notes: withNotes = true } = {}) {
   $('mTools').hidden = !isPdf(activeDoc());
   $('mFind').hidden = !findable(activeDoc());
   $('mTools').setAttribute('aria-pressed', !!state.pdfTools);
-  if (activeDoc()) history.replaceState(null, '', '?doc=' + encodeURIComponent(activeDoc()));
+  if (activeDoc()) {
+    const query = new URLSearchParams({ doc: activeDoc() });
+    if (activeDoc() === 'app:writings' && wrInitialQuery.get('writing')) {
+      query.set('writing', wrInitialQuery.get('writing'));
+      query.set('workspace', wrInitialQuery.get('workspace') || '');
+    }
+    history.replaceState(null, '', '?' + query);
+  }
   noteWhere();
   save();
 }
@@ -15339,11 +15960,21 @@ function renderContext() {
 // press: a button in it must not move from under the finger or the pointer.
 const composerEl = $('composer'), HELP = input.placeholder;
 let pressingComposer = false, idleTimer = 0;
+// "Save note" with words selected and nothing written is "Highlight" (23 November 2026, asked: the phone's way to the
+// highlight Enter makes on a computer, in the thumb's reach): pressed, the words are highlighted in the colour in use, as
+// the flyout's check does. Back to "Save note" as soon as anything is typed, and never for a reply or an edit.
+const highlightsNow = () => !input.value.trim() && !!pendingQuote && !replyTo && !editingNote && !hlNote() && !!activeDoc();
+function paintSend() {
+  const b = $('send'), hl = highlightsNow(), say = hl ? 'Highlight' : 'Save note';
+  if (b.textContent !== say) { b.textContent = say; b.title = hl ? 'Highlight the words selected, in the colour in use' : 'Save the note'; }
+}
 function paintIdle() {
   clearTimeout(idleTimer);
+  paintSend();
   const busy = !!input.value.trim() || !!replyTo || !!editingNote || !!hlNote() || !!pendingQuote || pick.on || !!linkAsk || document.activeElement === input;
   if (!busy && pressingComposer) return;   // tried again when the press is over
   composerEl.classList.toggle('idle', !busy);
+  paintQuickRow();
   input.placeholder = !busy ? 'Write a note…' : touch.matches ? (pendingQuote || hlNote() ? 'Write a note on these words…' : 'Write a note…') : HELP;   // a touch screen has no keys to name (REVIEW.md 66)
 }
 const idleSoon = () => { clearTimeout(idleTimer); idleTimer = setTimeout(paintIdle, 250); };
@@ -15468,6 +16099,7 @@ $('composer').onsubmit = async (e) => {
   e.preventDefault();
   discardAsk = null;   // saved, not discarded
   const text = input.value.trim(), doc = activeDoc();
+  if (highlightsNow()) { await highlightSelection(curType().id); return paintSend(); }   // "Highlight" (paintSend)
   if (!text || !doc) return;
   const hl = hlNote(), to = replyTo && notes.find((n) => n.id === replyTo), mine = editingNote && notes.find((n) => n.id === editingNote);
   // A note goes on something: a highlight, words selected (made a highlight in the colour in use), a moment of a
@@ -15647,9 +16279,9 @@ function tagRecordsOf(renames = []) {
 }
 let renamesNow = [];   // the renames of the save under way (renameTag)
 function noteTagChanges() {
-  const records = [...renamesNow, ...tagRecordsOf(renamesNow)];
+  const logged = [...renamesNow, ...tagRecordsOf(renamesNow)];
   renamesNow = [];
-  if (records.length) store.set('tagLogMine:' + config.root, [...myTagLog(), ...records].slice(-1000));
+  if (logged.length) store.set('tagLogMine:' + config.root, [...myTagLog(), ...logged].slice(-1000));
   snapTags();
 }
 // The hub's tags taken as this device's: they are what it last saw, and its records are applied here.
@@ -15689,6 +16321,16 @@ async function sendGroups() {
       const base = baseOf('tags'), log = myTagLog();
       let c;
       try {
+        if (typeof base !== 'number' && typeof config.rev === 'number') {
+          // No base yet on a hub that keeps revs (this device first met the hub while it had no tags at all): never the
+          // whole list over the hub's, which another device may have added to since (REVIEW.md 180). The hub's tags as
+          // they are now and these are brought together, which takes the base, and then sent.
+          const now = await api('/api/config');
+          if (root !== config.root) return;
+          config = ours(now); store.set(configSlot(), config); bringTagsTogether(config);
+          if (typeof baseOf('tags') !== 'number') return;
+          continue;
+        }
         if (typeof base !== 'number') c = await api('/api/config', 'PUT', { tags: groups, tagLog: log });   // a hub from before revs: the whole list, as before
         else {
           const { drop, pieces } = changesOf(groups, store.get('tagsSeen:' + root) || {});
@@ -16297,15 +16939,17 @@ async function keepImpact(id, next, nextGroups = null) {
   if (nextGroups) groups = nextGroups;
   forgetMembers(); tagIdx = null;
   try { after = new Set(autoExpand(target)); } finally { collections = was; groups = wasGroups; forgetMembers(); tagIdx = null; }
-  const keptNow = [...now].filter((p) => kept.has(p)).length, due = dueOf([entry], { expand: () => [...after], keepable: keepablePath, kept, letGo: autoLetGo });
-  const left = [...now].filter((p) => !after.has(p) && kept.has(p)).length;
+  // Counted as items (step 8b): paths with the same bytes are one, fetched once, the others held.
+  const keptNow = itemsOf([...now].filter((p) => kept.has(p))), dueAll = dueOf([entry], { expand: () => [...after], keepable: keepablePath, kept, letGo: autoLetGo });
+  const items = dueItems(dueAll, { same: holdKey, here: mateHereOnce() }), due = items.fetch;
+  const left = itemsOf([...now].filter((p) => !after.has(p) && kept.has(p)));
   const sizes = due.length ? await sizesFor(due) : new Map();
   let bytes = 0, unknown = 0, room = null;
   for (const p of due) { const n = sizes.get(p)?.size; if (typeof n === 'number') bytes += n; else unknown++; }
   try { const e = await navigator.storage?.estimate?.(); if (e?.quota) room = Math.max(0, e.quota - (e.usage || 0)); } catch { /* not said */ }
   const fits = room == null || bytes <= room;
   const size = due.length ? ` (${[bytes ? mb(bytes) : '', unknown ? `${unknown} of unknown size` : ''].filter(Boolean).join(', ')})` : '';
-  let line = `Auto-download: ${keptNow} kept on this device now; it would cover ${after.size}, ${due.length} to fetch${size}; ${left ? `${left} no longer covered stay here as copies kept by hand` : 'none let go'}.`;
+  let line = `Auto-download: ${keptNow} kept on this device now; it would cover ${itemsOf([...after])}, ${due.length} to fetch${size}; ${left ? `${left} no longer covered stay here as copies kept by hand` : 'none let go'}.`;
   if (!fits) line += ` That will not fit: the browser reports ${mb(room)} free for the reader here, so nothing is fetched by itself until room is made.`;
   return { line, fits, due: due.length };
 }
@@ -16562,7 +17206,7 @@ function moveRec() {
 // The report, from the lists this device holds (the hub's list less what is locked to it).
 function moveNow() {
   const paths = [...new Set(allDocs.filter((d) => !d.gallery && !d.made).map((d) => { const at = d.path.search(/\.epub\//i); return d.book || (at >= 0 ? d.path.slice(0, at + 5) : d.path); }))];   // a book is one thing, its pages in it
-  return moveReport({ paths, locks: locks(), served: config.served || [], collections, sheets, groups, alike: alikeIndex().sets.length, kept: [...kept].filter((k) => !k.startsWith('art ')), isGroup });
+  return moveReport({ paths, locks: locks(), served: config.served || [], collections, sheets, groups, alike: alikeIndex().sets.length, kept: [...records].filter((k) => !k.startsWith('art ')), isGroup });
 }
 // The record changed on the hub ("moveOver" merged with `patch`): the review as it goes, the steps as they are done.
 // The review is kept on this device too, so a change made with the hub out of reach is sent when it answers.
@@ -16618,15 +17262,15 @@ async function moveImpact(plan) {
     for (const e of on) after.set(e.target, new Set(autoExpand(e.target)));
   } finally { collections = was.collections; groups = was.groups; forgetMembers(); tagIdx = null; }
   const all = new Set([...after.values()].flatMap((s) => [...s]));
-  const due = dueOf(on, { expand: () => [...all], keepable: keepablePath, kept, letGo: autoLetGo });
+  const due = dueItems(dueOf(on, { expand: () => [...all], keepable: keepablePath, kept, letGo: autoLetGo }), { same: holdKey, here: mateHereOnce() }).fetch;   // an item fetched once
   const sizes = due.length ? await sizesFor(due) : new Map();
   let bytes = 0, unknown = 0, room = null;
   for (const p of due) { const n = sizes.get(p)?.size; if (typeof n === 'number') bytes += n; else unknown++; }
   try { const e = await navigator.storage?.estimate?.(); if (e?.quota) room = Math.max(0, e.quota - (e.usage || 0)); } catch { /* not said */ }
   const lines = on.map((e) => {
-    const a = before.get(e.target), b = after.get(e.target), more = [...b].filter((p) => !a.has(p)).length, less = [...a].filter((p) => !b.has(p) && kept.has(p)).length;
+    const a = before.get(e.target), b = after.get(e.target), more = itemsOf([...b].filter((p) => !a.has(p))), less = itemsOf([...a].filter((p) => !b.has(p) && kept.has(p)));
     const name = e.target.startsWith('collection:') ? `“${collName(e.target.slice(11))}”` : e.target;
-    return `${name}: covers ${a.size} now, ${b.size} after${more ? `, ${more} more` : ''}${less ? `; ${less} no longer covered stay here as copies kept by hand` : ''}.`;
+    return `${name}: covers ${itemsOf([...a])} now, ${itemsOf([...b])} after${more ? `, ${more} more` : ''}${less ? `; ${less} no longer covered stay here as copies kept by hand` : ''}.`;
   });
   const fits = room == null || bytes <= room;
   const size = [bytes ? mb(bytes) : '', unknown ? `${unknown} of unknown size` : ''].filter(Boolean).join(', ');
@@ -16718,7 +17362,7 @@ function moveBody(article, pane) {
 let moveSheetsSure = 0;   // when "move them…" was pressed once, for ten seconds
 function moveOnce(article, redraw) {
   // Only the sheets moveSheets moves: one whose id a collection of items has (made apart, by chance) stays a sheet.
-  const old = unmoved(sheets).filter((x) => !collById(x.id) || showsNotes(collById(x.id))), tracks = unread(kindItems().get('music') || []);
+  const old = unmoved(sheets).filter((x) => !collById(x.id) || showsNotes(collById(x.id))), tracks = unread((kindItems().get('music') || []).flatMap((it) => it.same || [it]));   // every path's details: each file says its own
   if (!old.length && !tracks.length && !bulkRead) return;
   article.append(el('h2', '', 'Also, once'));
   const ul = el('ul', 'groupPlan moveOnce');
@@ -16789,6 +17433,11 @@ function movePanel(f, opened, redraw) {
   } });
 }
 // Applying, in order, each step kept as done when it is (STEPS in js/moveover.js).
+// A locked folder open on this device, made a tag with its lock: the tag is open here as the folder is (the hub opens
+// it for the device that gave the password: REVIEW.md 179), not shut on the device that is moving it over.
+function openWithFolders(writes) {
+  for (const x of writes.from) if (writes.tagLocks[x.tag] && unlocked.has(x.folder)) unlocked.add('#' + x.tag.toLowerCase());
+}
 async function applyMoveOver(report, say) {
   if (!net.online) throw new Error('the hub is out of reach');
   const root = config.root;
@@ -16834,6 +17483,7 @@ async function applyMoveOver(report, say) {
   if (!done().includes('locks')) {
     say('Locking the tags of locked folders…');
     if (Object.keys(plan.writes.tagLocks).length) {
+      openWithFolders(plan.writes);
       config = ours(await api('/api/config', 'PUT', { tagLocks: { ...tagLocks(), ...plan.writes.tagLocks } }));
       store.set(configSlot(), config);
       applyLocks();
@@ -16884,11 +17534,19 @@ async function askMoveBack(pane, want = '') {
   showGate('Put it back as it was', (card) => {
     const days = Math.floor((Date.now() - Date.parse(copy.at)) / 86400000), go = el('button', 'danger', 'Put it back'), said = el('p', 'sub');
     const since = groups.filter((g) => (g.ts || 0) > Date.parse(copy.at)).length;
-    card.append(el('p', '', `The hub’s settings go back to the copy kept ${days < 1 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago'} (${new Date(copy.at).toLocaleString()}). Every setting changed since goes back with them: the tags, the collections, the sheets${since ? `, and ${countOf(since, 'tag')} made since` : ''}. The settings as they are now are kept aside first. Nothing on the disk changes, and no note is touched.`), go, said);
+    card.append(el('p', '', `The hub’s settings go back to the copy kept ${days < 1 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago'} (${new Date(copy.at).toLocaleString()}). Every setting changed since goes back with them: the tags, the collections, the sheets${since ? `, and ${countOf(since, 'tag')} made since` : ''}. The settings as they are now are kept aside first. Nothing on the disk changes, and no note is touched.`));
+    // The names and details as they were then (a copy made since 22 November 2026 has them beside it): only if ticked.
+    const withDetails = el('input');
+    withDetails.type = 'checkbox';
+    withDetails.id = 'backDetails';
+    if (copy.details) { const l = el('label', 'check'); l.append(withDetails, ' Also the names and details of files as they were then (what was written since is written over; what a file says of itself stays)'); card.append(l); }
+    else card.append(el('p', 'sub', 'Names and details written since stay: this copy was made without them.'));
+    card.append(go, said);
     go.onclick = async () => {
       go.disabled = true;
       try {
-        const c = await api('/api/config/restore', 'POST', { copy: copy.copy, base: config.rev });
+        const c = await api('/api/config/restore', 'POST', withDetails.checked ? { copy: copy.copy, base: config.rev, details: true } : { copy: copy.copy, base: config.rev });
+        if (withDetails.checked) Promise.resolve(metaSyncing).then(syncMeta);   // the hub wrote them again as new lines: fetched as any change is, after a fetch begun before them
         config = ours(c);
         store.set(configSlot(), config);
         adoptTags(config);
@@ -16906,7 +17564,7 @@ async function askMoveBack(pane, want = '') {
         sayHere('Put back as it was.');
       } catch (e) {
         go.disabled = false;
-        said.textContent = e?.status === 409 ? 'The settings changed on the hub meanwhile: close this and try again.' : e?.status === 403 ? 'Unlock every lock on this device first: putting the settings back could take one away.' : 'Not put back: ' + (e?.message || e);
+        said.textContent = e?.status === 409 && e.data?.root ? 'The settings changed on the hub meanwhile: close this and try again.' : e?.status === 403 ? 'Unlock every lock on this device first: putting the settings back could take one away.' : 'Not put back: ' + (e?.message || e);
         if (e?.status === 409 && e.data?.root) { config = ours(e.data); store.set(configSlot(), config); }
       }
     };
@@ -17011,11 +17669,20 @@ function orgTagsOf(ix, path) {
 // The sizes, from the hub, a folder at the top at a time (three at once; /api/files answers for a folder, not for the
 // whole): kept for this visit while the list of documents is the same. A file at the top, or in a folder served where
 // it is, has none ("—").
-const orgSizes = { at: null, got: new Map(), asked: new Set(), done: 0, total: 0 };
+const orgSizes = { at: null, got: new Map(), asked: new Set(), done: 0, total: 0, tops: null };
 function orgFetchSizes() {
-  if (orgSizes.at !== docs) { orgSizes.at = docs; orgSizes.got = new Map(); orgSizes.asked = new Set(); orgSizes.done = 0; }
+  if (orgSizes.at !== docs) { orgSizes.at = docs; orgSizes.got = new Map(); orgSizes.asked = new Set(); orgSizes.done = 0; orgSizes.tops = null; }
   if (!net.online || hub.url) return;
-  const served = new Set(config.served || []), tops = [...new Set(orgItems().map((it) => topOf(it.path)).filter((t) => t && !served.has(t)))];
+  // Every folder at the top, from the hub: one that holds nothing the reader lists (only a .txt, a .zip) is in no list
+  // of documents, and its files were in no table (MIGRATION-READINESS.md, G5). An older hub answers 400: as before.
+  if (!orgSizes.tops) {
+    const at = docs;
+    orgSizes.tops = [];
+    api('/api/files?tops=1').then((r) => { if (orgSizes.at === at && Array.isArray(r?.folders)) { orgSizes.tops = r.folders.filter((n) => typeof n === 'string' && n && !n.includes('/')); if (org) orgFetchSizes(); } }).catch(() => {});
+  }
+  // The top folder of what another program keeps (js/keptby.js) is asked for too, so its files are lines of the table
+  // even when nothing else of the user's is beside them (a hub with none answers 404, which is nothing).
+  const served = new Set(config.served || []), tops = [...new Set([...orgItems().map((it) => topOf(it.path)), ...orgSizes.tops, ...KEPT_PROGRAMS.map((k) => topOf(k.folder))].filter((t) => t && !served.has(t) && !gateOf(t + '/')))];
   const todo = tops.filter((t) => !orgSizes.asked.has(t));
   orgSizes.total = tops.length;
   let running = 0, i = 0, at = docs;
@@ -17071,7 +17738,8 @@ function orgFolderRows() {
   return orgFoldersCache = { report, rows: report.folders.map((f) => {
     const r = reviewed(f, review[f.name]), held = groups.filter((g) => g.items.some((it) => it.target === encPath(f.name) + '/')).map((g) => g.tag);
     const w = moveWrites({ folders: [f] }, { [f.name]: r }, { locks: locks() });
-    const missing = w.tags.some((t) => { const g = groups.find((x) => tagFold(x.tag) === tagFold(t.tag)); return !g || t.targets.some((tt) => !g.items.some((it) => it.target === tt)); });
+    // A tag there and shut on this device is not missing what it cannot show: the hub sends it without its items.
+    const missing = w.tags.some((t) => { const g = groups.find((x) => tagFold(x.tag) === tagFold(t.tag)); return !g || (!tagShut(g.tag) && t.targets.some((tt) => !g.items.some((it) => it.target === tt))); });
     return { f, r, confirmed: !!review[f.name], held, due: !!review[f.name] && !r.skip && !!r.tag && missing };
   }) };
 }
@@ -17234,7 +17902,8 @@ function orgFiles(host) {
   let patC = null, patT = null, patMatch = new Map();
   // Each file's parts by the pattern, with where it is ({folder}, {path}: its folders by the names the reader gives them).
   const placeOfRow = (r) => namePlace(r.path, givenName);
-  const patOf = (r) => { if (!patMatch.has(r.path)) { const parts = patC?.tokens ? nameParts(patC, r.path.split('/').pop()) : null; patMatch.set(r.path, parts && Object.assign(parts, placeOfRow(r))); } return patMatch.get(r.path); };
+  const patOf = (r) => { if (r.keptBy) return null;   // another program's file is given no name
+    if (!patMatch.has(r.path)) { const parts = patC?.tokens ? nameParts(patC, r.path.split('/').pop()) : null; patMatch.set(r.path, parts && Object.assign(parts, placeOfRow(r))); } return patMatch.get(r.path); };
   const newNameOf = (parts) => (parts && patT && !patT.error ? formatName(pat.to, parts, nameTail(parts, pat.tail)) : '');
   const patSay = el('p', 'sub orgPatSay'), patParts = el('p', 'sub orgPatParts');
   const readPattern = () => { patC = compileName(pat.match); patT = templateNames(pat.to); patMatch = new Map(); };
@@ -17301,16 +17970,17 @@ function orgFiles(host) {
   const ROW = () => (phone.matches ? 56 : 34);
   let shown = [], drawn = new Map(), last = -1;
   const sel = () => new Set(v.sel);
-  const setSel = (s) => { v.sel = [...s].slice(0, SELECTED_MOST); orgView(); };
+  const setSel = (s) => { v.sel = [...s].filter((p) => !keptBy(p)).slice(0, SELECTED_MOST); orgView(); };   // a file another program keeps is never picked
   const paintSel = () => {
-    const s = sel(), n = shown.filter((r) => s.has(r.path)).length;
-    allBox.checked = n > 0 && n === shown.length;
-    allBox.indeterminate = n > 0 && n < shown.length;
+    const s = sel(), n = shown.filter((r) => s.has(r.path)).length, pickable = shown.filter((r) => !r.keptBy).length;
+    allBox.checked = n > 0 && n === pickable;
+    allBox.indeterminate = n > 0 && n < pickable;
     selBar.replaceChildren();
     selBar.hidden = !s.size;
     if (!s.size) return;
     const paths = [...s];
-    selBar.append(el('b', '', `${s.size} picked`),
+    // Picking stops at SELECTED_MOST: said, where every line shown was asked for and not all could be (G7: 2434 files).
+    selBar.append(el('b', '', `${s.size} picked${s.size >= SELECTED_MOST && n < shown.length ? ' (the most at once: tag these, then pick the rest)' : ''}`),
       orgBtn('Tag…', '', () => orgAskTag(paths), 'Put the picked files under a tag (a colon nests: course:week-1)'),
       orgBtn('Untag…', '', () => orgAskUntag(paths), 'Take a tag off the picked files'),
       orgBtn('Details…', '', () => orgAskDetails(paths), 'Write the details of the picked files (title, artist, album…); the files themselves are never changed'),
@@ -17320,13 +17990,14 @@ function orgFiles(host) {
   allBox.onchange = () => { const s = sel(); if (allBox.checked) for (const r of shown) s.add(r.path); else for (const r of shown) s.delete(r.path); setSel(s); };
   const cell = (cls, text, title) => { const c = el('span', cls, text); if (title) c.title = title; return c; };
   const line = (r, i) => {
-    const row = el('div', 'orgRow' + (r.pending ? ' pending' : '') + (r.remove ? ' removing' : ''));
+    const row = el('div', 'orgRow' + (r.pending ? ' pending' : '') + (r.remove ? ' removing' : '') + (r.keptBy ? ' theirs' : ''));
     row.dataset.path = r.path;
     row.style.top = i * ROW() + 'px';
     const ck = el('input');
     ck.type = 'checkbox';
     ck.checked = sel().has(r.path);
     ck.setAttribute('aria-label', 'Pick ' + r.name);
+    if (r.keptBy) { ck.disabled = true; ck.checked = false; ck.title = `This file is ${r.keptBy}: nothing is changed on it here`; ck.setAttribute('aria-label', `${r.name}, ${r.keptBy}: not picked`); }
     ck.onclick = (e) => {
       e.stopPropagation();
       const s = sel();
@@ -17339,6 +18010,7 @@ function orgFiles(host) {
     c0.append(ck);
     const live = r.tags.filter((t) => !t.off);
     const tags = el('span', 'orgTags');
+    if (r.keptBy) tags.append(el('small', 'sub', r.keptBy));   // where its tags would be: whose it is
     for (const t of live.slice(0, 4)) tags.append(el('span', 'orgTag ' + t.how, '#' + t.tag));
     for (const t of r.adds.slice(0, 4)) tags.append(el('span', 'orgTag add', '+#' + t));
     for (const t of r.tags.filter((t) => t.off).slice(0, 2)) tags.append(el('span', 'orgTag off', '#' + t.tag));
@@ -17351,12 +18023,12 @@ function orgFiles(host) {
     let lastCell = tags;
     if (pat.on) {   // the new name the pattern would give, in the place of the tags
       const parts = patOf(r), to = newNameOf(parts);
-      lastCell = cell('orgNewName' + (to ? '' : ' none'), parts ? (to ? '→ ' + to : patT?.error ? 'matches' : '→') : 'no match', to || '');
+      lastCell = cell('orgNewName' + (to ? '' : ' none'), r.keptBy ? r.keptBy : parts ? (to ? '→ ' + to : patT?.error ? 'matches' : '→') : 'no match', to || '');
     }
     row.append(c0, name, cell('orgDir', r.folder ? r.folder + '/' : 'at the top', r.folder), cell('orgKind', kindText(r.kind)), cell('orgType', r.type), cell('orgSize', sizeText(r.size)), when(r.changed), when(r.added), when(r.opened), lastCell);
     // On a phone, one line under the name: the time ordered by first, when the order is by one.
     const byTime = ({ changed: 'changed', added: 'added', opened: 'opened' })[v.sort.col], first = byTime ? (r[byTime] ? `${byTime} ${whenText(r[byTime])}` : `not ${byTime === 'opened' ? 'opened here' : byTime === 'added' ? 'known when added' : 'dated'}`) : '';
-    row.append(cell('orgLine2', [first, kindText(r.kind), sizeText(r.size), r.folder ? r.folder + '/' : '', live.map((t) => '#' + t.tag).concat(r.adds.map((t) => '+#' + t)).join(' ')].filter(Boolean).join(' · ')));
+    row.append(cell('orgLine2', [first, kindText(r.kind), sizeText(r.size), r.folder ? r.folder + '/' : '', live.map((t) => '#' + t.tag).concat(r.adds.map((t) => '+#' + t)).join(' '), r.keptBy].filter(Boolean).join(' · ')));
     row.onclick = () => orgOpenSide(r.path);
     return row;
   };
@@ -17415,6 +18087,14 @@ function orgOpenSide(path, again = false) {
   const dates = el('p', 'sub orgDates');
   for (const [k, label] of [['changed', 'Changed'], ['added', 'Added'], ['opened', 'Opened here']]) if (r[k]) dates.append(el('span', '', `${label} ${new Date(r[k] * 1000).toLocaleString()}`));
   if (dates.childNodes.length) side.append(dates);
+  // A file another program keeps in the workspace (js/keptby.js; server-cpp/API.md, "A folder another program keeps"):
+  // said, and nothing offered on it. Taking it off, naming it or tagging it here would break that program's own record.
+  if (r.keptBy) {
+    side.append(el('h5', '', r.keptBy[0].toUpperCase() + r.keptBy.slice(1)),
+      el('p', 'sub', `This file is ${r.keptBy}, in its own folder of the workspace, so that it reaches your other computers through the hub. It is not one of your documents: it has no tags, name or details here, it is never counted as a copy of one of your files, and Organize never takes it off. ${keptBy(path)?.id === 'job-app' ? 'The job app takes its own files off when it brings its history together.' : ''}`.trim()));
+    side.scrollTop = keepAt;
+    return;
+  }
   // Tags.
   side.append(el('h5', '', 'Tags'));
   const chips = el('div', 'orgChips');
@@ -17717,7 +18397,9 @@ function orgTagsTab(host) {
       const name = orgBtn((depth ? '' : '#') + nd.name, 'qlink', () => { d.view.q = '#' + nd.path; d.view.show = 'all'; orgTab('files'); }, 'What carries #' + nd.path);
       const n = t ? tagCount(t) : 0;
       line.append(tick, name, el('small', 'sub', [n ? countOf(n, 'thing') : nd.made ? '' : 'only the tags under it', c ? `+${c.n} in the draft` : '', t && t.tag.toLowerCase() !== nd.path.toLowerCase() ? `was #${t.tag}` : ''].filter(Boolean).join(' · ')));
-      if (t) line.append(orgBtn('rename…', 'quiet', () => orgAskRename(t.tag, nd.path), 'Rename it, or put it under another tag with “parent:name”'));
+      // Under a lock not open on this device: the hub would keep it as it is (and the draft would say it was renamed).
+      if (t && tagShut(t.tag)) line.append(el('small', 'sub orgShut', 'locked: unlock it to rename it'));
+      else if (t) line.append(orgBtn('rename…', 'quiet', () => orgAskRename(t.tag, nd.path), 'Rename it, or put it under another tag with “parent:name”'));
       into.append(line);
       draw(nd.kids, into, depth + 1);
     }
@@ -17726,6 +18408,8 @@ function orgTagsTab(host) {
   if (!names.length) scroll.append(el('p', 'sub', 'No tag yet.'));
   host.append(scroll);
 }
+// A tag that is under a lock (its own, or one on a tag above it) this device has not opened.
+const tagShut = (tag) => Object.keys(tagLocks()).some((k) => tagLocks()[k]?.hash && !unlocked.has('#' + k.toLowerCase()) && isUnder(tag.toLowerCase(), k.toLowerCase()));
 function orgAskRename(tag, now) {
   showGate(`Rename #${now}`, (card) => {
     const [w, box] = field('Its new name (a colon puts it under a parent: course:week-1)'), said = el('p', 'sub'), ok = el('button', 'main', 'Rename in the draft'), no = el('button', '', 'Cancel');
@@ -17735,6 +18419,9 @@ function orgAskRename(tag, now) {
     ok.onclick = () => {
       const to = tagName(box.value);
       if (!to || tagFold(to) === tagFold(now)) return box.focus();
+      // A tag under it is under a lock not open here: the hub would leave that one where it is, apart from the rest.
+      const shut = tagsShown().filter((x) => isUnder(x.tag, tag) && tagShut(x.tag));
+      if (shut.length) { said.textContent = `${countOf(shut.length, 'tag')} under it ${shut.length === 1 ? 'is' : 'are'} locked on this device (#${shut[0].tag}): unlock ${shut.length === 1 ? 'it' : 'them'} first, so that everything under #${now} is renamed together.`; return; }
       if (!renameInDraft(orgDraft(), now, to)) return orgSay('The draft holds no more renames: apply, then go on.');
       closeGate();
       orgChanged();
@@ -17769,14 +18456,13 @@ function orgSameTab(host) {
     if (!net.online) scroll.append(el('p', 'sub', 'The hub is out of reach: checking waits until it answers.'));
   }
   const sets = exactSets(Object.fromEntries(rows.filter((r) => r.exact >= 0).map((r) => [r.path, d.hashes[r.path]])));
-  const kept = (p) => keptHere(p);
   for (const s of sets.slice(0, ORG_SETS_AT_ONCE)) {
-    const box = el('div', 'orgSet'), keeper = keeperOf(s.paths, (p) => ({ notes: ctx.notes(p), kept: kept(p) }));
+    const box = el('div', 'orgSet'), keeper = keeperOf(s.paths, (p) => ({ notes: ctx.notes(p), kept: keptHere(p) }));
     box.append(el('b', '', `${countOf(s.paths.length, 'copy', 'copies')} of ${sizeText(s.size)}`));
     const ul = el('ul', 'orgList');
     for (const p of s.paths) {
       const li = el('li'), n = ctx.notes(p), removing = d.remove.includes(p);
-      li.append(orgBtn(p, 'qlink', () => { orgTab('files'); orgOpenSide(p); }, 'Look at this one'), el('small', 'sub', [p === keeper ? 'kept' : '', n ? countOf(n, 'note') : '', kept(p) ? 'on this device' : '', removing ? 'taken off when applied' : ''].filter(Boolean).join(' · ')));
+      li.append(orgBtn(p, 'qlink', () => { orgTab('files'); orgOpenSide(p); }, 'Look at this one'), el('small', 'sub', [p === keeper ? 'kept' : '', n ? countOf(n, 'note') : '', keptHere(p) ? 'on this device' : '', removing ? 'taken off when applied' : ''].filter(Boolean).join(' · ')));
       if (p !== keeper || removing) {
         const b = orgBtn(removing ? 'keep it' : 'take it off', 'quiet', () => { markRemove(d, [p], !removing); orgChanged(); }, removing ? 'Keep this copy after all' : 'Take this copy off the hub when applied (kept aside seven days)');
         b.disabled = !removing && n > 0;
@@ -17808,7 +18494,7 @@ function orgSameTab(host) {
   }
   if (alike.length > ORG_SETS_AT_ONCE) scroll.append(el('p', 'sub', `And ${countOf(alike.length - ORG_SETS_AT_ONCE, 'set')} more.`));
 }
-const keptHere = (p) => kept.has(p) || (/\.epub$/i.test(p) && [...kept].some((k) => k.startsWith(p + '/')));
+const keptHere = (p) => kept.has(p) || (/\.epub$/i.test(p) && docs.some((d) => inBook(p, d.path) && kept.has(d.path)));   // a book: any page of it opens here
 // Checked by content: the hub's SHA-256 of each file, one at a time (it reads the whole file; a Raspberry Pi is slow at
 // it), kept in the draft as each is found, so leaving and coming back does not ask again. Stoppable.
 async function orgHash(paths) {
@@ -17833,13 +18519,14 @@ async function orgHash(paths) {
 function orgChangesTab(host) {
   const d = orgDraft(), lines = changeLines(d), { rows: folderRows } = orgFolderRows(), due = folderRows.filter((x) => x.due), scroll = el('div', 'orgScroll');
   host.append(scroll);
+  queueMicrotask(() => scroll.append(orgKeptBox()));   // last on the page, whatever is drawn above it
   if (d.last?.at && !lines.length && !due.length && !d.applying) {
     scroll.append(el('h4', '', `Applied ${new Date(d.last.at).toLocaleString()}`));
     const ul = el('ul', 'groupPlan');
     for (const t of d.last.said) ul.append(el('li', '', t));
     scroll.append(ul);
     if (d.last.copy) {
-      scroll.append(el('p', 'sub', 'The hub’s settings as they were before are kept. Putting them back undoes the tags, the collections and the versions said (with anything else changed in the settings since); details written stay (each can be written again), and copies taken off are in “removed folders…” in the settings for seven days.'));
+      scroll.append(el('p', 'sub', 'The hub’s settings as they were before are kept. Putting them back undoes the tags, the collections and the versions said (with anything else changed in the settings since); names and details written go back too if ticked there, and stay otherwise; copies taken off are in “removed folders…” in the settings for seven days.'));
       scroll.append(orgBtn('Put the settings back as they were…', 'danger', () => askMoveBack(state.active, d.last.copy)));
     }
   }
@@ -17881,18 +18568,24 @@ function orgChangesTab(host) {
   if (settings) notes.append(el('li', '', 'First, a copy of the hub’s settings as they are now is kept, to put back if wanted.'));
   notes.append(el('li', '', 'Nothing on the disk moves but the copies taken off, and no note is touched: every copy kept on a device stays kept.'));
   scroll.append(el('h4', '', 'Before it applies'), notes);
+  // A plan the hub would refuse part way, or cut without a word, is not begun (MIGRATION-READINESS.md, G7). One
+  // already begun goes on: what is left of it was measured when it began, and stopping it half done helps nothing.
+  const over = d.applying ? [] : orgOver(plan, due);
+  if (over.length) { const box = el('div', 'orgOver'); box.setAttribute('role', 'alert'); box.append(el('h5', '', 'Too much for the hub: nothing is applied'), ...over.map((t) => el('p', 'sub', t))); scroll.append(box); }
   const impact = el('div', 'sub');
   scroll.append(impact);
   moveImpact(orgOutcome(plan, due)).then((got) => { if (got && impact.isConnected) impact.replaceChildren(el('h5', '', 'Auto-download'), ...got.lines.map((t) => el('p', 'sub', t))); }).catch(() => {});
   const go = el('button', 'main', d.applying ? 'Apply: go on' : 'Apply'), said = el('p', 'sub orgApplying');
-  go.disabled = !net.online || org.busy;
+  go.disabled = !net.online || org.busy || over.length > 0;
   if (!net.online) said.textContent = 'The hub is out of reach: applying waits until it answers. The draft is kept here.';
-  if (d.applying) said.textContent = `Applying was begun and not finished (${d.applying.done.join(', ') || 'nothing'} done): “Apply” goes on from the next step.`;
+  // Why it stopped stays said when the tab is drawn again (it was written over at once by the line below it).
+  if (d.applying) said.textContent = `${org.stopped ? `Stopped: ${org.stopped}. ` : ''}Applying was begun and not finished (${d.applying.done.join(', ') || 'nothing'} done): “Apply” goes on from the next step.`;
   go.onclick = async () => {
     go.disabled = true;
     org.busy = true;
+    org.stopped = '';
     try { await orgApply((t) => { said.textContent = t; }); org.busy = false; orgTab('changes'); orgSay('Applied.'); }
-    catch (e) { org.busy = false; said.textContent = 'Stopped: ' + (e?.message || e) + '. What was done is kept; “Apply” goes on from there.'; go.disabled = false; orgPaintCount(); }
+    catch (e) { org.busy = false; org.stopped = String(e?.message || e); said.textContent = 'Stopped: ' + org.stopped + '. What was done is kept; “Apply” goes on from there.'; go.disabled = false; orgPaintCount(); }
   };
   const discard = orgBtn('Throw the draft away…', 'danger', () => showGate('Throw the draft away?', (card) => {
     card.append(el('p', '', 'Every change in the draft goes, and nothing is written to the hub. Folders confirmed stay confirmed (they are the Move over page’s too); take them back one by one above.'));
@@ -17906,6 +18599,69 @@ function orgChangesTab(host) {
   acts.append(go, discard);
   scroll.append(acts, said);
 }
+// What is kept from before (MIGRATION-READINESS.md, G4; 22 November 2026, asked: "Both"): the copies the hub keeps
+// until let go by hand (the first Apply makes one: the settings, the tags, the names and details), each to put back,
+// to download or to let go; and a backup of the hub as it is now, made on the hub and handed to the browser to save.
+function orgKeptBox() {
+  const box = el('div', 'orgKept');
+  const draw = async () => {
+    let copies;
+    try { copies = await api('/api/config/copies'); }
+    catch { box.replaceChildren(el('h4', '', 'Kept from before'), el('p', 'sub', 'The hub is out of reach: what it keeps from before is shown when it answers.')); return; }
+    const keptOnes = (Array.isArray(copies) ? copies : []).filter((c) => c.kept), list = el('ul', 'orgChanges');
+    box.replaceChildren(el('h4', '', 'Kept from before'));
+    if (!keptOnes.length) box.append(el('p', 'sub', 'Nothing yet. The next “Apply” keeps the hub’s settings, tags, names and details as they are then, on the hub, until you let them go here; later ones are among the last three copies only.'));
+    for (const c of keptOnes) {
+      const li = el('li');
+      li.dataset.copy = c.copy;
+      li.append(el('span', '', `The hub as it was ${new Date(c.at).toLocaleString()}`), el('small', 'sub', 'settings, tags' + (c.details ? ', names and details' : '') + '; kept on the hub until let go'));
+      li.append(orgBtn('put back…', 'quiet', () => askMoveBack(state.active, c.copy), 'The settings as they were then, and the names and details if ticked'));
+      li.append(orgBtn('download…', 'quiet', () => orgBackup(c), 'A file of this copy, to keep off the hub'));
+      li.append(orgBtn('let go…', 'quiet', () => showGate('Let this copy go?', (card) => {
+        card.append(el('p', '', `The hub as it was ${new Date(c.at).toLocaleString()} can then no longer be put back from here. Nothing else changes.`));
+        const yes = el('button', 'danger', 'Let it go'), no = el('button', '', 'Keep it');
+        yes.onclick = async () => { yes.disabled = true; try { await api('/api/config/copy?copy=' + encodeURIComponent(c.copy), 'DELETE'); } catch (e) { if (e?.status !== 404) { orgSay('Not let go: ' + (e?.message || e)); } } closeGate(); if (box.isConnected) draw(); else orgRepaint(); };   // the dialog drawn again meanwhile: its box asked the hub before this
+        no.onclick = closeGate;
+        card.append(yes, no);
+      }, true), 'No longer kept on the hub'));
+      list.append(li);
+    }
+    if (keptOnes.length) box.append(list);
+    const now = orgBtn('Download a backup of the hub as it is now…', '', async () => {
+      now.disabled = true;
+      try { await orgBackup(await api('/api/config/copy', 'POST')); }
+      catch (e) { orgSay(e?.refused ? 'No backup made: ' + e.message : 'The hub is out of reach: no backup made.'); }
+      now.disabled = false;
+    }, 'The settings, the tags, the names and details in one file, to keep off the hub');
+    now.classList.add('orgBackup');
+    box.append(now, el('p', 'sub', 'A backup is one file with the hub’s settings, tags, names and details (no document, no note). “npm run backup:files” in the hub’s folder writes them out of it again (hub/README.md).'));
+  };
+  draw();
+  return box;
+}
+// A copy the hub keeps, as one file handed to the browser to save: its settings, its tags and its details as the hub
+// has them on its disk. It holds what the locks keep, so the hub gives it only with every lock open on this device.
+// Not said to be saved: where a download goes is the browser's, and this page cannot read it back.
+async function orgBackup(copy) {
+  const part = async (name) => { try { return await api(`/api/config/copy/file?copy=${encodeURIComponent(copy.copy)}&part=${name}`); } catch (e) { if (e?.status === 404 && name !== 'settings') return null; throw e; } };
+  let settings, tags, details;
+  try { settings = await part('settings'); tags = await part('tags'); details = await part('details'); }
+  catch (e) { orgSay(e?.status === 403 ? 'Unlock every lock on this device first: a backup holds what the locks keep.' : e?.refused ? 'No backup made: ' + e.message : 'The hub is out of reach: no backup made.'); return false; }
+  const file = {
+    what: 'A backup of a hub’s settings, tags, names and details (no document, no note)', v: 1, root: config.root, copy: copy.copy, at: copy.at, made: new Date().toISOString(),
+    putBack: 'With the hub stopped: “cd hub && npm run backup:files -- <this file> <an empty folder>” writes hub.json, .hub.tags.json and .hub-meta.jsonl there; copy them over the ones at the top of the workspace, then start the hub.',
+    files: { 'hub.json': settings, '.hub.tags.json': typeof tags === 'string' ? tags : tags == null ? null : JSON.stringify(tags), '.hub-meta.jsonl': typeof details === 'string' ? details : details == null ? null : JSON.stringify(details) },
+  };
+  const name = `hub-backup-${String(copy.at || '').slice(0, 19).replace(/[^0-9T]/g, '') || 'now'}.json`, a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(file)], { type: 'application/json' }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  orgSay(`Handed to the browser to save as ${name}: look for it where downloads go.`);
+  return true;
+}
+// Why the plan cannot be applied: the hub's limits it would pass (none: it can).
+const orgOver = (plan, due) => overLimits(orgOutcome(plan, due), { shut: tagShut });
 // The tags and the collections as they would be once applied (for what auto-download would do).
 function orgOutcome(plan, due) {
   let g = groups, c = collections;
@@ -17917,19 +18673,45 @@ function orgOutcome(plan, due) {
   return { groups: tagsAfter(g, plan, { target: encPath, labelOf }), collections: [...c, ...collectionsOf(plan).filter((x) => !c.some((y) => y.id === x.id))] };
 }
 // Applying, in the steps of APPLY_STEPS, each kept as done in the draft as soon as it is.
+// Whatever happens in it (a step refused, the hub gone part way), what the tags and collections hold is worked out again
+// and auto-download looks again: a step done before the stop changed them (MIGRATION-READINESS.md, G5).
 async function orgApply(say) {
+  try { await orgApplySteps(say); } finally { forgetMembers(); autoRun(); }
+}
+async function orgApplySteps(say) {
   if (!net.online) throw new Error('the hub is out of reach');
-  const root = config.root, d = orgDraft(), said = [];
-  d.applying ||= { done: [], copy: '', at: Date.now() };
+  const root = config.root, d = orgDraft();
+  d.applying ||= { done: [], copy: '', at: Date.now(), said: [] };
+  // What was done is kept with the steps done, so a run stopped part way and gone on with says all of it at its end.
+  const said = (d.applying.said ||= []);
   orgChanged(true);
   const done = (s) => d.applying.done.includes(s);
   const mark = (s) => { if (!done(s)) d.applying.done.push(s); orgChanged(true); };
   const check = (what) => { if (root !== config.root) throw new Error('another workspace was opened'); if (store.get('groupsDue:' + root) || store.get('collectionsDue:' + root)) throw new Error(`the ${what} could not be sent to the hub`); };
   await moveSending?.catch(() => {});
+  // Tags or collections written on this device and not yet on the hub (a run stopped as it sent them: they are in this
+  // device's lists already, so the plan finds nothing left to write and would send nothing): sent first, and no step is
+  // marked done while they wait.
+  if (store.get('groupsDue:' + root)) { say('Sending the tags…'); await sendGroups(); }
+  if (store.get('collectionsDue:' + root)) { say('Sending the collections…'); await sendCollections(); await collSending; }
+  check('tags or collections written before');
   let due = orgFolderDue(), plan = planApply(d, orgPlanCtx());
+  // Not begun past the hub's limits, however Apply was reached (the button is off too).
+  if (!d.applying.done.length) { const over = orgOver(plan, due); if (over.length) { delete d.applying; orgChanged(true); throw new Error(over[0]); } }
   const settings = due.length || plan.renames.length || plan.put.length || plan.out.length || plan.colls.length || plan.alike.same.length || plan.alike.apart.length;
   if (!done('copy')) {
-    if (settings) { say('Keeping a copy of the hub’s settings…'); const c = await api('/api/config/copy', 'POST'); d.applying.copy = c.copy; }
+    // The hub as it was before the migration, kept until let go by hand (MIGRATION-READINESS.md, G4): the first copy
+    // an Apply makes while none is kept, with the names and details beside it. Later ones are among the three that
+    // roll. Made whenever anything is to be written, details and names too (they are in the copy).
+    if (settings || plan.meta.length || plan.names.length || plan.remove.length) {
+      say('Keeping a copy of the hub’s settings…');
+      let anyKept = true;
+      try { anyKept = (await api('/api/config/copies')).some((c) => c.kept); } catch { /* an older hub: a copy as before */ }
+      let c;
+      try { c = await api('/api/config/copy' + (anyKept ? '' : '?keep=1'), 'POST'); }
+      catch (e) { if (anyKept || e?.status !== 409) throw e; c = await api('/api/config/copy', 'POST'); }
+      d.applying.copy = c.copy;
+    }
     mark('copy');
   }
   if (!done('folders')) {
@@ -17949,7 +18731,7 @@ async function orgApply(say) {
         const at = Date.now(), fronts = (config.tagFronts || []).filter((x) => !writes.fronts.some((y) => tagFold(y.tag) === tagFold(x.tag)));
         const from = (config.tagFrom || []).filter((x) => !writes.from.some((y) => tagFold(y.tag) === tagFold(x.tag)));
         const patch = { tagFronts: [...fronts, ...writes.fronts.map((x) => ({ ...x, ts: at }))], tagFrom: [...from, ...writes.from] };
-        if (Object.keys(writes.tagLocks).length) patch.tagLocks = { ...tagLocks(), ...writes.tagLocks };
+        if (Object.keys(writes.tagLocks).length) { patch.tagLocks = { ...tagLocks(), ...writes.tagLocks }; openWithFolders(writes); }
         config = ours(await api('/api/config', 'PUT', patch));
         store.set(configSlot(), config);
         if (patch.tagLocks) applyLocks();
@@ -17959,17 +18741,26 @@ async function orgApply(say) {
     mark('folders');
   }
   if (!done('renames')) {
-    if (d.renames.length) {
+    if (d.renames.length || d.applying.renamed?.length) {
       say('Renaming the tags…');
-      for (const r of d.renames) { const g = groups.find((x) => tagFold(x.tag) === tagFold(r.from) || x.tag.toLowerCase() === r.from.toLowerCase()); renameTag(g?.tag || r.from, r.to); }
+      // One at a time, each taken out of the draft in the same turn as it is made here (the draft's own changes then
+      // name the tags as they are): a run stopped before the hub had them goes on with those left, and never renames
+      // one twice. Twice, "a" → "a:b" made "a:b:b": the tag was under its own old name (MIGRATION-READINESS.md, G5).
+      const made = (d.applying.renamed ||= []);
+      while (d.renames.length) {
+        const r = d.renames[0], g = groups.find((x) => tagFold(x.tag) === tagFold(r.from) || x.tag.toLowerCase() === r.from.toLowerCase());
+        renameTag(g?.tag || r.from, r.to);
+        const map = (t) => orgThrough(t, [r]);
+        for (const src of [d.add, d.drop]) for (const p of Object.keys(src)) src[p] = [...new Set(src[p].map(map))];
+        for (const c of d.colls) c.tags = [...new Set(c.tags.map(map))];
+        d.renames.shift();
+        made.push(`#${r.from} → #${r.to}`);
+        orgChanged(true);
+      }
       await sendGroups();
       check('tags');
-      said.push(`${countOf(d.renames.length, 'tag')} renamed: ${d.renames.map((r) => `#${r.from} → #${r.to}`).join(', ')}.`);
-      // The draft's own changes now name the tags as they are.
-      const map = (t) => orgThrough(t, d.renames);
-      for (const src of [d.add, d.drop]) for (const p of Object.keys(src)) src[p] = [...new Set(src[p].map(map))];
-      for (const c of d.colls) c.tags = [...new Set(c.tags.map(map))];
-      d.renames = [];
+      said.push(`${countOf(made.length, 'tag')} renamed: ${made.join(', ')}.`);
+      d.applying.renamed = [];
     }
     mark('renames');
   }
@@ -17979,11 +18770,14 @@ async function orgApply(say) {
       say('Writing the tags…');
       groups = tagsAfter(groups, plan, { target: encPath, labelOf });
       saveGroups();
-      await sendGroups();
-      check('tags');
+      // Said in the same turn as they are written here: gone on with after a stop, the plan finds them written and
+      // would say nothing of them (REVIEW.md 178).
       const on = plan.put.reduce((n, x) => n + x.paths.length, 0), off = plan.out.reduce((n, x) => n + x.paths.length, 0);
       if (on) said.push(`${countOf(plan.put.length, 'tag')} put on files (${on} in all).`);
       if (off) said.push(`${countOf(plan.out.length, 'tag')} taken off files (${off} in all).`);
+      orgChanged(true);
+      await sendGroups();
+      check('tags');
     }
     mark('tags');
   }
@@ -17993,16 +18787,20 @@ async function orgApply(say) {
       say('Making the collections…');
       collections = [...collections, ...make];
       saveCollections();
+      said.push(`${countOf(make.length, 'collection')} made: ${make.map((c) => `“${c.name}”`).join(', ')}.`);
+      orgChanged(true);
       await collSending;
       check('collections');
-      said.push(`${countOf(make.length, 'collection')} made: ${make.map((c) => `“${c.name}”`).join(', ')}.`);
     }
     mark('collections');
   }
   if (!done('alike')) {
     if (plan.alike.same.length || plan.alike.apart.length) {
       say('Saying which are versions…');
-      const was = config.alike || {}, next = { same: [...(was.same || []), ...plan.alike.same], apart: [...(was.apart || []), ...plan.alike.apart] };
+      // Against the hub's list as it is now, not this device's copy of it: a write the hub took whose answer never
+      // came (the run stopped there) is in it already, and is not said twice.
+      const was = (await api('/api/config')).alike || {}, isIn = (l, lists) => (lists || []).some((x) => l.every((p) => x.includes(p)));
+      const next = { same: [...(was.same || []), ...plan.alike.same.filter((l) => !isIn(l, was.same))], apart: [...(was.apart || []), ...plan.alike.apart.filter((l) => !isIn(l, was.apart))] };
       config = ours(await api('/api/config', 'PUT', { alike: next }));
       store.set(configSlot(), config);
       alikeIdx = null;
@@ -18027,21 +18825,22 @@ async function orgApply(say) {
     mark('names');
   }
   if (!done('remove')) {
-    let n = 0;
+    // Counted with the steps done: a run stopped among them and gone on with says all that were taken off.
+    let i = 0;
     for (const p of plan.remove) {
-      say(`Taking off copies… ${n + 1} of ${plan.remove.length}`);
-      try { await api('/api/file?path=' + encodeURIComponent(p), 'DELETE'); n++; } catch (e) { if (e?.status !== 404) throw e; }
+      say(`Taking off copies… ${++i} of ${plan.remove.length}`);
+      if (keptBy(p)) continue;   // never a file another program keeps (the plan holds none: js/organize.js)
+      try { await api('/api/file?path=' + encodeURIComponent(p), 'DELETE'); d.applying.removed = (d.applying.removed || 0) + 1; } catch (e) { if (e?.status !== 404) throw e; }
       d.remove = d.remove.filter((x) => x !== p);
       orgChanged(true);
     }
+    const n = d.applying.removed || 0;
     if (n) said.push(`${countOf(n, 'copy', 'copies')} taken off the hub (in “removed folders…” in the settings for seven days).`);
     mark('remove');
   }
   orgD = afterApply(d, said.length ? said : ['Nothing needed writing: the hub had it all already.'], d.applying.copy);
   orgRoot = root;
   orgChanged(true);
-  forgetMembers();
-  autoRun();
   say('Applied.');
 }
 // A list of the collections to choose one from, as a tree, each a button: `exclude` ids (and what is under them)
@@ -18190,7 +18989,8 @@ async function collectionSizes(entries) {
   let asked = 0;
   for (const e of withPath) {
     if (e.kind !== 'file' || all.has(e.path) || isPending(e.path)) continue;
-    if (kept.has(e.path)) { const n = await idb.size('docs', keyOf(e.path)).catch(() => 0); if (n) { all.set(e.path, { size: n, one: true }); continue; } }
+    const k = keptKey(e.path);
+    if (k?.store === 'docs') { const n = await idb.size('docs', k.key).catch(() => 0); if (n) { all.set(e.path, { size: n, one: true }); continue; } }
     // Not in a folder asked about (a file at the top of the workspace): its first byte is asked for, and the answer
     // says how long the whole is (Content-Range). COLL_ASKS of these at most, one at a time.
     if (!net.online || hub.url || gateOf(e.path) || asked++ >= COLL_ASKS) continue;
@@ -18699,7 +19499,7 @@ async function readClipWords(clips) {
   try {
     for (let i = 0; i < due.length && clipWordsSize < 4e6; i += 4) {
       await Promise.all(due.slice(i, i + 4).map(async (c) => {
-        const rec = await idb.get('docs', keyOf(c.path)).catch(() => null);
+        const rec = await readKept(c.path).catch(() => null);
         if (keepClipWords(c.path, typeof rec?.text === 'string' ? rec.text : '')) got++;   // '' when it has no text here: not read again this visit
       }));
     }
@@ -19063,7 +19863,7 @@ const clipTexts = new Map();
 async function clipTextOf(path) {
   if (clipTexts.has(path)) return clipTexts.get(path);
   let text = null, from = '';
-  if (kept.has(path)) { const rec = await idb.get('docs', keyOf(path)).catch(() => null); if (rec?.text != null) { text = rec.text; from = 'kept'; } }
+  if (kept.has(path)) { const rec = await readKept(path).catch(() => null); if (rec?.text != null) { text = rec.text; from = 'kept'; } }
   if (text == null && net.online) {
     try { const r = await call('/api/doc?path=' + encodeURIComponent(path), { wait: 6000 }); if (r.ok) { text = await r.text(); from = 'hub'; } } catch { /* out of reach */ }
   }
@@ -19653,7 +20453,9 @@ tagBtn.type = 'button';
 tagBtn.title = 'Put under a tag: type its name';
 tagBtn.setAttribute('aria-label', tagBtn.title);
 favBtn.after(tagBtn);
-tagBtn.onclick = () => { if (!tagAsk.hidden) return closeTagAsk(); askTag(favItem(), tagBtn.getBoundingClientRect()); };
+// With a highlight, its tags; with none, what is open, with "Add to a collection…" under it (tagThis, ⌘3's: 23 November
+// 2026, the phone plan, so the phone has ⌘3's way at the thumb; a locked page has nothing to tag, as the locks say).
+tagBtn.onclick = () => { if (!tagAsk.hidden) return closeTagAsk(); if (!hlNote()) return tagThis(tagBtn.getBoundingClientRect()); askTag(favItem(), tagBtn.getBoundingClientRect()); };
 // The link button: a link to another highlight or note (or a document, or a web page) where the cursor is, chosen in
 // the picker; the same as typing "//" (askLink).
 const linkBtn = el('button');
@@ -19665,6 +20467,159 @@ linkBtn.setAttribute('aria-label', linkBtn.title);
 tagBtn.after(linkBtn);
 linkBtn.after(musicBtn);   // the player's sheet, on a phone (openPlaySheet): last before "Save note"
 linkBtn.onclick = () => { if (picker.shown) return picker.close(); askLink({ at: input.selectionStart ?? input.value.length, len: 0 }); };
+// ---- the quick row: a phone's way to what has a key (23 November 2026, asked: "the quick items that have shortcuts on
+// their own quick button, in addition to the menus we already have - dont mess with the current context menus").
+// One line of buttons over the note box's idle line, a phone's alone, there while nothing is being written (with words
+// selected, "Highlight" is at the thumb instead: paintSend). It rides the keyboard with the note box, so it is there in
+// full screen too, where the top bar is away; scrolled on, it folds away, and comes back scrolling up or at an end.
+// Each button is a shortcut of keys.js (its data-key is the shortcut's id, run as runKey runs it), so the row, the keys
+// and "?" agree; one that would do nothing here is left out rather than greyed. The menus (⋯, a line's long press) are
+// as they were. ⌘3 is "#" on the idle line already (tagBtn), and the text size is in ◐ (showLook).
+const QUICK_ICON = {
+  find: SEEK_ICON,
+  themes: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>',
+  apps: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5"/><rect x="13.5" y="4" width="6.5" height="6.5"/><rect x="4" y="13.5" width="6.5" height="6.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5"/></svg>',
+  music: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>',
+  notes: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>',
+  prevTab: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg>',
+  nextTab: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 6l6 6-6 6"/></svg>',
+  closeTab: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  settings: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+};
+const QUICK_SAYS = { find: 'Find in this page', themes: 'Look: themes, high contrast, typefaces, text size', apps: 'Apps', music: 'Music', notes: 'Notes', prevTab: 'Tab before', nextTab: 'Next tab', closeTab: 'Close this tab', settings: 'Settings' };
+const quickRow = el('div');
+quickRow.id = 'quickRow';
+quickRow.setAttribute('role', 'toolbar');
+quickRow.setAttribute('aria-label', 'Quick actions');
+for (const id of Object.keys(QUICK_ICON)) {
+  const b = el('button');
+  b.type = 'button';
+  b.dataset.key = id;
+  b.innerHTML = QUICK_ICON[id];
+  const k = SHORTCUTS.find((x) => x.id === id);
+  b.title = QUICK_SAYS[id] + (k && !touch.matches ? ` (${keyLabel(k.keys[0], /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || ''))})` : '');   // a touch screen has no keys to name (REVIEW.md 66); MAC is set further down
+  b.setAttribute('aria-label', b.title);
+  quickRow.append(b);
+}
+const quickCount = el('small', 'n');
+quickRow.querySelector('[data-key="notes"]').append(quickCount);
+$('composer').querySelector('.inner').prepend(quickRow);
+quickRow.onclick = (e) => {
+  const b = e.target.closest('button[data-key]');
+  if (!b) return;
+  const id = b.dataset.key;
+  setQuickOpen(false);   // asked for over a document: used, it goes again
+  if (id === 'find') return void openFind();
+  if (id === 'prevTab' || id === 'nextTab') return void stepTab(id === 'nextTab' ? 1 : -1);
+  if (id === 'closeTab') return void quickClose();
+  runKey(id);
+};
+// The tabs of the pane in front, on a phone (one pane there: cycleTab's way through both is a computer's). False when
+// there is no other tab to go to.
+function stepTab(step) {
+  if (!phone.matches) return void cycleTab(step);
+  const pane = state.active, p = state.panes[pane];
+  if (!p || p.tabs.length < 2) { quickSay('Only one tab open.'); return false; }
+  const i = p.tabs.indexOf(p.active), to = p.tabs[(i + step + p.tabs.length) % p.tabs.length];
+  goToTab(pane, to).then(() => quickSay(`${tabName(to)} · ${p.tabs.indexOf(to) + 1}/${p.tabs.length}`));
+  return true;
+}
+// Closing a tab from the row: said, with Undo for a moment, which opens it again where it was in the order.
+async function quickClose() {
+  const pane = state.active, p = state.panes[pane], a = p?.active;
+  if (!a) return;
+  const at = p.tabs.indexOf(a), name = tabName(a), frontWas = p.tabs.includes(config.front);
+  await closeTab(pane, a);
+  const frontAdded = !frontWas && p.tabs.length === 1 && p.tabs[0] === config.front;   // the last tab closed: closeTab put the front page there
+  quickSay(`Closed “${name}”.`, 'Undo', async () => {
+    await openDoc(a, { pane, keep: true });
+    const t = state.panes[pane]?.tabs;
+    if (!t || !t.includes(a)) return;
+    if (frontAdded && t.includes(config.front) && state.panes[pane].active !== config.front) t.splice(t.indexOf(config.front), 1);
+    t.splice(t.indexOf(a), 1);
+    t.splice(Math.min(at, t.length), 0, a);
+    renderTabs(pane);
+    save();
+  });
+}
+// A passing line over the note box (not a dialog, as sayHere is on a phone): what was done, and its undo.
+const quickSayEl = el('div');
+quickSayEl.id = 'quickSay';
+quickSayEl.setAttribute('role', 'status');
+quickSayEl.hidden = true;
+$('composer').querySelector('.inner').append(quickSayEl);
+let quickSayTimer = 0;
+function quickSay(text, act = '', fn = null) {
+  clearTimeout(quickSayTimer);
+  quickSayEl.replaceChildren(el('span', '', text));
+  if (act && fn) { const b = el('button', 'quiet', act); b.type = 'button'; b.onclick = () => { clearTimeout(quickSayTimer); quickSayEl.hidden = true; fn(); }; quickSayEl.append(b); }
+  quickSayEl.hidden = false;
+  quickSayTimer = setTimeout(() => { quickSayEl.hidden = true; }, act ? 6000 : 2500);
+}
+// On a document (a phone's readingKey lets it through: body.fullable) the row is out only once asked for, by the button
+// over the page's top left (bareQuick), until a button of it is used, the page is scrolled, or another page comes in
+// front; on the pages the reader draws (the front page, Kinds, collections, Music…) it is there as before.
+let quickOpen = false;
+function setQuickOpen(on) {
+  quickOpen = !!on;
+  if (quickOpen) quickRow.classList.remove('folded');
+  paintQuickRow();
+}
+function paintQuickRow() {
+  if (!phone.matches) return;
+  const a = activeDoc() || '', tabs = state.panes[state.active]?.tabs || [];
+  const doc = document.body.classList.contains('fullable');
+  quickRow.classList.toggle('shut', doc && !quickOpen);
+  bareQuick.hidden = !doc;
+  bareQuick.setAttribute('aria-pressed', doc && quickOpen);
+  const show = { find: !!a && findable(a) && !!(isPdf(a) || views[state.active]?.surface), music: !!docOf(kindPath('music')), prevTab: tabs.length > 1, nextTab: tabs.length > 1, closeTab: !!a && !(tabs.length === 1 && a === config.front) };
+  for (const b of quickRow.children) if (b.dataset.key in show) b.hidden = !show[b.dataset.key];
+  quickRow.querySelector('[data-key="music"]').setAttribute('aria-pressed', musicPageOpen());
+  const n = ($('mNotes').textContent.match(/\((\d+)\)/) || [])[1] || '';
+  if (quickCount.textContent !== n) { quickCount.textContent = n; const nb = quickCount.parentElement; nb.setAttribute('aria-label', nb.title + (n ? `, ${n}` : '')); }
+  // What is in front changed: the row is out again (a page opened at its remembered place, or one too short to scroll,
+  // never folds it by itself: only the reader's own scrolling does).
+  const now = state.active + '\n' + a;
+  if (now !== quickFront) { quickFront = now; quickRow.classList.remove('folded'); if (quickOpen) { quickOpen = false; quickRow.classList.toggle('shut', doc); bareQuick.setAttribute('aria-pressed', 'false'); } }
+}
+let quickFront = '';
+// Folded away while the page is scrolled on by the reader's finger, back when scrolled up 24 px or more or near the
+// top. Only the page's own scroller counts (not a code block or a table scrolled sideways), only just after a touch
+// moved (not a place restored as a page opens), and not while the fold itself moves the page's end (--note-room
+// follows the note box's height, and a page at its end is pulled up as it shrinks: that is not the reader scrolling).
+const quickTop = new WeakMap();
+let quickMoved = 0, quickToggled = 0;
+document.addEventListener('touchmove', () => { quickMoved = Date.now(); }, { passive: true, capture: true });
+const quickFold = (on) => { if (quickRow.classList.contains('folded') !== on) { quickRow.classList.toggle('folded', on); quickToggled = Date.now(); } };
+document.addEventListener('scroll', (e) => {
+  const at = e.target;
+  if (!phone.matches || !(at?.classList?.contains('scroller') || at?.classList?.contains('pdfpages')) || !at.closest?.('#panes .pane')) return;
+  const was = quickTop.get(at), now = at.scrollTop, t = Date.now();
+  if (was === now) return;   // sideways
+  quickTop.set(at, now);
+  if (was == null || t - quickMoved > 1000 || t - quickToggled < 400) return;
+  if (quickOpen && Math.abs(now - was) > 8) return setQuickOpen(false);   // asked for over a document: reading on puts it away
+  if (now <= 48) quickFold(false);
+  else if (now > was) quickFold(true);
+  else if (was - now >= 24) quickFold(false);
+  else quickTop.set(at, was);   // a small step up: measured from where it was
+}, true);
+// The page's title swiped sideways (23 November 2026, asked): the next tab (swiped left) or the one before. A tap still
+// opens the contents; the title starts past the left edge's 24 px, so the drawers' swipes are not taken from it.
+{
+  const head = $('mHead');
+  let s0 = null;
+  head.addEventListener('touchstart', (e) => { s0 = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, at: Date.now() } : null; }, { passive: true });
+  head.addEventListener('touchend', (e) => {
+    const s = s0; s0 = null;
+    if (!s || !phone.matches) return;
+    const t = e.changedTouches[0], dx = t.clientX - s.x, dy = t.clientY - s.y;
+    if (Math.abs(dx) < 50 || Math.abs(dy) > Math.abs(dx) * 0.6 || Date.now() - s.at > 800) return;
+    e.preventDefault();   // no click after it: a swipe is not a tap on the title
+    head.swiped = Date.now();
+    if (!stepTab(dx < 0 ? 1 : -1)) { head.classList.add('nudge'); setTimeout(() => head.classList.remove('nudge'), 150); }
+  }, { passive: false });
+}
 // What "#fav" is pressed for: the highlight or note being worked on, or else the document that is open.
 function favItem() {
   const n = hlNote(), path = activeDoc(), d = docOf(path);
@@ -19939,6 +20894,9 @@ function renameTag(tag, typed) {
   const own = groups.some((x) => isUnder(x.tag, tag)), files = [...fileTagged().values()].some((e) => isUnder(e.tag, tag));
   if (!own && !files) return;
   renamesNow.push({ op: 'rename', from: tag, to: name, ts: Date.now() });
+  // A lock on it, or on a tag under it, follows it on the hub (move_tag_locks in hub.cpp; REVIEW.md 177), still open for
+  // this device: so it is here, until the settings come back with the lock under its new name.
+  for (const k of [...unlocked]) if (k.startsWith('#') && isUnder(k.slice(1), tag.toLowerCase())) unlocked.add('#' + (name + k.slice(1 + tag.length)).toLowerCase());
   const moved = groups.filter((x) => isUnder(x.tag, tag)).map((x) => x.tag);
   groups = renameUnder(groups, tag, name);
   for (const g of groups) if (g.tag.toLowerCase() === name.toLowerCase()) g.ts = Date.now();
@@ -20403,10 +21361,10 @@ function drawGroups(section, redraw = renderTree, subset = null) {
     if (isAutoOn('#' + g.tag)) foot.append(el('small', 'from-files', 'auto-downloads'));
     if (h.busy) foot.append(el('small', 'from-files', `keeping… ${keeping.done} of ${keeping.total}`));
     else {
-      if (h.all) foot.append(el('small', 'from-files', `all ${h.items.length} on this device`));
+      if (h.all) foot.append(el('small', 'from-files', `all ${h.itemsN} on this device`));
       if (keepIt) {
         const k = el('button', 'qlink keepTag', h.all ? 'remove the copies' : keepIt[0].toLowerCase());
-        k.title = h.all ? `Remove from this device the copies of what is under #${g.tag} (it stays on the hub)` : `Copies of the ${h.missing.length} file${h.missing.length === 1 ? '' : 's'} under #${g.tag} not here yet, to read with the hub out of reach; each counts as kept once read back from this device`;
+        k.title = h.all ? `Remove from this device the copies of what is under #${g.tag} (it stays on the hub)` : `Copies of the ${h.missingN} file${h.missingN === 1 ? '' : 's'} under #${g.tag} not here yet, to read with the hub out of reach; each counts as kept once read back from this device`;
         k.onclick = () => { if (keepIt[2] && k.dataset.sure !== '1') { k.dataset.sure = '1'; k.textContent = 'really remove the copies?'; return; } keepIt[1](); };
         foot.append(k);
       }
@@ -20943,17 +21901,17 @@ const isHeic = (f) => /^image\/hei[cf](-sequence)?$/i.test(f.type) || (!f.type &
 async function notePictures(files, word = 'pasted') {
   const pics = files.filter((f) => /^(image|video)\//.test(f.type) || isHeic(f));
   if (!pics.length) return false;
-  const when = new Date().toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '.'), kept = [];
+  const when = new Date().toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '.'), says = [];
   const fitted = [];
   for (const f of pics) {
     const { file, said } = await notePhoto(f, { crop: word === 'photo' });
-    if (said) kept.push(said);
+    if (said) says.push(said);
     if (file) fitted.push(file);   // none: its crop was cancelled
   }
   if (!fitted.length) { input.focus(); return true; }   // every crop cancelled: back to writing
   const named = fitted.map((f, i) => (/^image\.(png|jpe?g|gif|webp|hei[cf])$/i.test(f.name) || !f.name ? new File([f], `${word} ${when}${fitted.length > 1 ? ' ' + (i + 1) : ''}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: f.type }) : f));
   const paths = await addFiles(named);
-  if (kept.length && paths.length) { net.said = kept.join(' '); renderNet(); setTimeout(() => { net.said = ''; renderNet(); }, 12000); }
+  if (says.length && paths.length) { net.said = says.join(' '); renderNet(); setTimeout(() => { net.said = ''; renderNet(); }, 12000); }
   if (!paths.length) return true;
   putInNote(paths);
   return true;
@@ -20964,6 +21922,7 @@ function putInNote(paths) {
   input.focus();
   if (!document.execCommand('insertText', false, put)) { input.setRangeText(put, input.selectionStart, input.selectionEnd, 'end'); input.dispatchEvent(new Event('input')); }
   paintNotePics();
+  return put;
 }
 // A picture made fit to keep with a note: redrawn on this device as a JPEG at most PHOTO_EDGE pixels on its long side,
 // turned as the camera held it. That turns a HEIC (an iPhone's own format, which only Apple's browsers show) into
@@ -21119,9 +22078,15 @@ const noteMemo = recordLib && recordLib.recordControl({
       const { memoName } = await memoLib();
       const ext = memo.ext === 'webm' ? 'weba' : memo.ext;   // a WebM of sound alone: the hub lists ".weba" as sound, ".webm" as video
       const file = new File([memo.blob], memoName(new Date(memo.started), ext), { type: memo.type.split(';')[0] });
+      const on = { ...pendingNow(), doc: activeDoc(), edit: editingNote, reply: replyTo };   // what the memo was on as it stopped
       const paths = await addFiles([file], [], MEMO_DIR);   // not kept: addFiles has said why
       if (!paths.length) return;
-      putInNote(paths);
+      const put = putInNote(paths);
+      const still = !pickedSince(on) && activeHl === on.hl && activeDoc() === on.doc && editingNote === on.edit && replyTo === on.reply;   // nothing else chosen while it was kept
+      // A memo alone in the box is saved as it stops (23 November 2026, the phone plan: one press fewer, and nothing left
+      // as a link in a box not saved when the app is left). Never over an edit or a reply, and only on something a note
+      // can go on; with words written beside it, "Save note" saves as before. The memo was read back by addFiles already.
+      if (still && input.value.trim() === put && !editingNote && !replyTo && (hlNote() || pendingQuote || pendingTime)) $('composer').requestSubmit();
       const why = { time: 'it reached an hour', bytes: 'it reached the largest file the hub takes', room: 'this device has little room left (or it reached the largest file the hub takes)', hidden: 'the page was hidden', ended: 'the microphone went away', refused: 'it could not be kept' }[memo.why];
       if (why) memoSay(`The memo was ended and kept (${clockOf(memo.seconds)}): ${why}.`);
     },
@@ -21378,7 +22343,9 @@ let flyHl = null;   // the highlight the flyout was shown over, if any
 const flyActs = {
   type: (id) => pickType(id),
   // On a fresh selection, "note" highlights it first; the highlight is then the one being annotated: the box says so.
-  note: async () => { if (!flyHl) await highlightSelection(curType().id); input.focus(); },
+  // The box takes the focus first, inside the press, so a phone's keyboard comes up (iOS raises it only for a focus made
+  // in the press itself, not after an await: 23 November 2026, the phone plan); the highlight is made after.
+  note: async () => { input.focus(); if (!flyHl) await highlightSelection(curType().id); if (document.activeElement !== input) input.focus(); },
   newAnnotation: () => newAnnotation(flyHl),
   edit: (id) => editNote(id),
   remove: async (id) => { await noteOp({ kind: 'del', id }); activeHl = null; renderContext(); loadNotes(); },
@@ -22560,6 +23527,10 @@ addEventListener('keydown', shortcutKey, true);
 function runKey(id) {
   const a = activeDoc() || '';
   switch (id) {
+    case 'fullscreen':
+      if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+      else document.documentElement.requestFullscreen?.().catch(() => sayHere('The browser did not allow full screen.'));
+      return;
     case 'nav': return toggleNav();
     case 'searchMode': return setNav('search');
     case 'listMode': return setNav('list');
@@ -22570,7 +23541,7 @@ function runKey(id) {
     case 'zoomIn': return zoomKey(1);
     case 'zoomOut': return zoomKey(-1);
     case 'zoomReset': return zoomKey(0);
-    case 'themes': return showThemes();
+    case 'themes': return showLook();
     case 'music': return openDoc(kindPath('music'), { pane: 0 });
     case 'tags': return !tagAsk.hidden && tagAsk.querySelector('.tagColl') ? tagAsk.querySelector('.tagColl').click() : tagThis();   // pressed again: the collections
     case 'nextTab': return cycleTab(1);
@@ -22625,15 +23596,17 @@ function zoomKey(dir) {
   applyView();
 }
 // ⌘3: what is open, under a tag (the box of "Tag…"), and at its foot a collection ("Add to a collection…").
-function tagThis() {
-  const a = activeDoc() || '', at = { left: innerWidth / 2 - 170, right: innerWidth / 2 + 170, top: 72, bottom: 72 };
+function tagThis(at = { left: innerWidth / 2 - 170, right: innerWidth / 2 + 170, top: 72, bottom: 72 }) {
+  const a = activeDoc() || '';
   const target = isCollPath(a) ? 'collection:' + collIdOf(a) : docOf(a) && !docOf(a).gallery && !gateOf(a) ? encPath(a) : null;
   if (!target) return sayHere('Nothing here to tag: open a document, a file or a collection first.');
   const label = isCollPath(a) ? refLabel(docOf(a).title) : refLabel(isMedia(a) ? showName(a) : titleOf(docOf(a)) || a);
   const coll = el('button', 'quiet tagColl', 'Add to a collection…');
   coll.type = 'button';
   coll.title = `Put it in a collection (${keyLabel('mod+3', MAC)} again)`;
-  coll.onclick = () => { closeTagAsk(); chooseCollection([target], (c) => openDoc(collPath(c.id))); };
+  // On a phone the page stays where it is, and says where it went (23 November 2026, the phone plan: no trip to the
+  // collection and back); a computer opens the collection, as before.
+  coll.onclick = () => { closeTagAsk(); chooseCollection([target], (c) => (phone.matches ? quickSay(`Put in “${c?.name || 'the collection'}”.`) : openDoc(collPath(c.id)))); };
   askTag({ label, target }, at);
   tagAsk.append(coll);
 }
@@ -22719,16 +23692,84 @@ function pickList(title, items, { cards = false, at = 0, look, take, gone, sub }
   const x = gate.querySelector('.card > .x');
   if (x && gone) x.addEventListener('click', gone);
 }
-// ⌘8: the themes, each tried as the arrows go to it (not kept), the one Enter takes kept; Escape puts back the one there was.
-function showThemes() {
-  const sel = $('theme'), was = sel.value;
-  const items = [...sel.options].map((o) => ({ value: o.value, name: o.text, small: o.parentElement?.tagName === 'OPTGROUP' ? o.parentElement.label : '' }));
-  pickList('Theme', items, {
-    at: items.findIndex((t) => t.value === was),
-    look: (t) => setTheme(t.value, false),
-    take: (t) => setTheme(t.value),
-    gone: () => setTheme(was, false),
-  });
+// ⌘8: the look (23 November 2026, asked: "should have all the settings, per-panel themes, high contrast… font settings
+// and font size… in columns by sections"). Every theme as a line with its own colours, a column for each kind of theme
+// (the theme menu's groups), then the panes' themes, the switches over any theme (high contrast, soft edges, pages in
+// theme) and the text (typefaces, size, roomy, reading focus). Those last are the settings' own controls, lent while
+// the dialog is open and put back where they were when it goes (gateLeave), so there is one of each and no second
+// path to what they do. A theme moved onto with the arrows is tried; Enter or a press keeps it, the dialog staying
+// open; Escape or "close" puts back the theme last kept.
+function themeColours(v) {
+  if (v === 'plain') {   // the defaults, :root's own: a probe would take the theme in use
+    for (const sh of document.styleSheets) { let rules; try { rules = sh.cssRules; } catch { continue; }
+      for (const r of rules) if (r.selectorText === ':root' && r.style.getPropertyValue('--paper')) return ['--paper', '--ink', '--accent'].map((k) => r.style.getPropertyValue(k).trim()); }
+  }
+  const probe = el('span');
+  probe.dataset.theme = v;
+  probe.hidden = true;
+  document.body.append(probe);
+  const cs = getComputedStyle(probe), got = ['--paper', '--ink', '--accent'].map((k) => cs.getPropertyValue(k).trim());
+  probe.remove();
+  return got;
+}
+function showLook() {
+  const sel = $('theme');
+  let themeWas = sel.value;
+  const groups = [];
+  for (const o of sel.options) {
+    const g = o.parentElement?.tagName === 'OPTGROUP' ? o.parentElement.label : 'Themes';
+    if (groups.at(-1)?.name !== g) groups.push({ name: g, items: [] });
+    groups.at(-1).items.push({ value: o.value, name: o.text });
+  }
+  const lent = [];
+  const lend = (node, into) => { const mark = document.createComment('lent'); node.before(mark); lent.push([node, mark]); into.append(node); };
+  showGate('Look', (card) => {
+    card.classList.add('lookMenu');
+    const cols = el('div', 'lookCols'), btns = [];
+    const section = (name) => { const s = el('section', 'lookSec'); s.append(el('h3', '', name)); cols.append(s); return s; };
+    const mark = () => btns.forEach((b) => b.setAttribute('aria-checked', b.dataset.value === themeWas));
+    for (const g of groups) {
+      const list = el('div', 'lookList');
+      list.setAttribute('role', 'radiogroup');
+      list.setAttribute('aria-label', g.name);
+      for (const it of g.items) {
+        const b = el('button', 'pickLine');
+        b.type = 'button';
+        b.setAttribute('role', 'radio');
+        b.dataset.value = it.value;
+        const [paper, ink, accent] = themeColours(it.value), sw = el('span', 'lookSw', 'Aa');
+        Object.assign(sw.style, { background: paper, color: ink, borderColor: accent || ink });
+        b.append(sw, el('span', 'pickName', it.name));
+        b.onfocus = () => setTheme(it.value, false);
+        b.onclick = () => { themeWas = it.value; setTheme(themeWas); mark(); };
+        btns.push(b);
+        list.append(b);
+      }
+      section(g.name).append(list);
+    }
+    const panes = el('div', 'setGroup');
+    for (const id of ['themeMode', 'themeSide', 'themeMiddle', 'themeRight', 'themeFrame']) lend($(id), panes);
+    section('Panes and frame').append(panes);
+    const over = el('div', 'setGroup');
+    lend($('contrastToggle').parentElement, over);
+    section('Over any theme').append(over);
+    lend($('fontToggle').parentElement, section('Text'));
+    cols.addEventListener('focusout', (e) => { if (!touch.matches && e.target.closest?.('.lookList') && !e.relatedTarget?.closest?.('.lookList')) setTheme(themeWas, false); });   // with keys, a theme tried and left for another control: the one kept again (on a touch screen the one showing stays: gateLeave)
+    card.append(cols, el('p', 'sub keyFoot', touch.matches ? 'A theme pressed is kept, and so is the one showing when this closes' : '↑ ↓ to try each theme · Enter or a press keeps it · Esc puts back the one kept'));
+    card.addEventListener('keydown', (e) => {
+      const n = btns.indexOf(e.target);
+      if (n >= 0 && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+        e.preventDefault();
+        btns[(n + (e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1) + btns.length) % btns.length].focus();
+      } else if (n >= 0 && e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); btns[n].click(); }
+      else if (e.key === 'Escape') { e.preventDefault(); closeGate(); }
+    });
+    mark();
+    queueMicrotask(() => { const b = btns.find((x) => x.dataset.value === themeWas) || btns[0]; b?.focus(); b?.scrollIntoView({ block: 'nearest' }); });
+  }, true);
+  // On a touch screen the theme showing as it closes (swiped down, or "close") is kept (23 November 2026, asked: "keep
+  // the theme tried"); with keys, Escape puts back the one kept.
+  gateLeave = () => { for (const [node, mark] of lent) mark.replaceWith(node); if (touch.matches && sel.value !== themeWas) setTheme(sel.value); else setTheme(themeWas, false); };
 }
 // The apps, one list for the apps' cards (⌘⇧Space) and the search's "Apps" panel (drawNow): the hub's own, Music, the
 // Studio, the console, then the suite's and those added on this device (appList, as the file list's "Apps": outside
@@ -22775,6 +23816,12 @@ function showKeys() {
       }
       return t;
     };
+    // On a touch screen, first how each is done there with no keys (TOUCH in keys.js; the quick row, the title's swipe).
+    if (phone.matches && touch.matches) {
+      const t = el('table', 'keyTable');
+      for (const r of SHORTCUTS) { const tr = el('tr'), w = el('td'), how = el('td', 'keyKeys'); how.append(TOUCH[r.id] || ''); w.append(r.says); tr.append(w, how); t.append(tr); }
+      card.append(el('div', 'label', 'On this phone'), t);
+    }
     card.append(el('div', 'label', 'Anywhere'), table(SHORTCUTS));
     card.append(el('div', 'label', 'Over the flyout (words selected, or a highlight)'), table(FLYOUT_KEYS));
     const [lettersRow, letters] = switchRow('Show these letters over the flyout\'s buttons', store.get('flyKeys') !== false);
@@ -22835,14 +23882,15 @@ function showKeys() {
   loadAutoKeep();
   syncAffirmations();   // the list on the hub, and what was added or removed here out of reach
   pendingFiles = store.get('pending:' + config.root) || [];
-  kept = new Set(((await idb.keys('docs')) || []).filter((k) => k.startsWith(config.root + '|')).map((k) => k.slice(config.root.length + 1)));
-  if (kept.size || matchMedia('(display-mode: standalone)').matches) askDurable();
+  records = new Set(((await idb.keys('docs')) || []).filter((k) => k.startsWith(config.root + '|')).map((k) => k.slice(config.root.length + 1)));
+  loadHeld();   // which paths read another's record (one kept copy for each set of the same bytes)
+  if (records.size || matchMedia('(display-mode: standalone)').matches) askDurable();
   // PDFs kept before what draws them was kept with them (it was kept only once a PDF had been opened): kept now, behind the start.
   // Files of links kept before their galleries were kept with them: kept now, behind the start.
-  if (net.online && !hub.url) setTimeout(async () => { for (const p of [...kept]) if (net.online && docOf(p)?.links && !(await cardsKept(p))) await keepCards(p); }, 5000);
+  if (net.online && !hub.url) setTimeout(async () => { for (const p of [...records]) if (net.online && docOf(p)?.links && !(await cardsKept(p))) await keepCards(p); }, 5000);
   // Pages that run (runsItself) kept before their answer was kept too: caught up the same way.
-  if (net.online && !hub.url) setTimeout(async () => { for (const p of [...kept]) if (net.online && isHtml(p) && !isBookPage(p) && !(await pageKept(p)) && (await askPolicy(p))) await keepPage(p); }, 7000);
-  if (net.online && [...kept, ...pendingFiles.map((f) => f.path)].some(isPdf)) setTimeout(() => keepViewer().then((ok) => { if (ok !== true && !ok?.offline) noteRefusal(ok, 'what draws a PDF'); }), 3000);
+  if (net.online && !hub.url) setTimeout(async () => { for (const p of [...records]) if (net.online && isHtml(p) && !isBookPage(p) && !(await pageKept(p)) && (await askPolicy(p))) await keepPage(p); }, 7000);
+  if (net.online && [...records, ...pendingFiles.map((f) => f.path)].some(isPdf)) setTimeout(() => keepViewer().then((ok) => { if (ok !== true && !ok?.offline) noteRefusal(ok, 'what draws a PDF'); }), 3000);
   setTimeout(catchUpParts, 8000);
   setTimeout(() => catchUpArt().catch(() => {}), 6000);
   setTimeout(() => learnBookFronts().catch(() => {}).then(learnBookStarts), 5000);
@@ -22870,7 +23918,7 @@ function showKeys() {
   renderTree();
   await buildPanes();
 
-  const want = new URLSearchParams(location.search).get('doc');
+  const want = wrInitialQuery.get('doc');
   const hash = decodeURIComponent(location.hash.slice(1));
   const asked = !!want && !!docOf(want) && want !== activeDoc();   // opened at another document by its address, not a reload of where it was
   if (asked) await openDoc(want, { hash, starting: true });
@@ -22878,7 +23926,7 @@ function showKeys() {
   focusTree();   // the list starts short, at where you are
   // In Search mode the reader opens on the search (21 November 2026, asked: "Search mode … opens to search modal"),
   // unless it was opened at another document by its address. Not while the device is locked or a dialog is up.
-  if (seekOn() && !asked && gate.hidden) openSeek();
+  if (seekOn() && !asked && want !== 'app:writings' && gate.hidden) openSeek();
   renderNet();
   flush(); // anything left waiting from last time
   resumeHeard().catch(() => {});   // what was playing when the reader was last closed, ready again, paused

@@ -16,6 +16,7 @@ import { dirname, join, resolve } from 'node:path';
 import { pbkdf2Sync } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { barsOut } from './phone-bars.mjs';
+import Weave from '../js/weave.js';
 
 const here = dirname(fileURLToPath(import.meta.url)), hubDir = resolve(here, '..'), repo = resolve(hubDir, '..');
 const win = process.platform === 'win32';
@@ -63,7 +64,7 @@ function prepare() {
   // Twenty seconds of silence to put notes on, and, where ffmpeg is installed, six seconds of video.
   mkdirSync(join(ws, 'media'), { recursive: true });
   writeFileSync(join(ws, 'media', 'quiet.wav'), silence(20));
-  writeFileSync(join(ws, 'media', 'quiet2.wav'), silence(20));   // a second track, for the crossfade
+  writeFileSync(join(ws, 'media', 'quiet2.wav'), Buffer.concat([silence(20).subarray(0, 44), Buffer.from([129]), silence(20).subarray(45)]));   // a second track, for the crossfade: not the same bytes, which would be one track (step 8b)
   // A folder with one picture among other things (a paper that will not open, a sound file with no artwork, a note),
   // and an album (a picture and nothing else but sound): for "a file does not take its folder's picture".
   mkdirSync(join(ws, 'inbox', 'mixbox'), { recursive: true });
@@ -258,6 +259,213 @@ const savedLine = (p) => p.evaluate(() => document.getElementById('saved').textC
 
 // ---- the checks ---------------------------------------------------------------------------
 const checks = [
+  ['desktop full screen and close shortcuts', async (t) => {
+    const p = await page(t), doc = 'c-lessons-project/README.md';
+    await open(p, doc);
+    await p.evaluate(async (doc) => {
+      const { store } = await import('/local.js');
+      store.set('layout:' + store.get('hub:config').root, { panes: [{ tabs: [doc], active: doc }], active: 0 });
+    }, doc);
+    await p.reload();
+    await until(p, () => document.querySelectorAll('.pane.active .tab').length === 1);
+    await p.keyboard.press('Control+4');
+    await until(p, () => !!document.fullscreenElement);
+    check(t, await p.evaluate(() => !!document.fullscreenElement), 'Ctrl+4 enters full screen');
+    await p.keyboard.press('Control+4');
+    await until(p, () => !document.fullscreenElement);
+    check(t, await p.evaluate(() => !document.fullscreenElement), 'Ctrl+4 leaves full screen');
+    const prevented = await p.evaluate(() => {
+      const event = new KeyboardEvent('keydown', { code: 'KeyW', key: 'w', ctrlKey: true, bubbles: true, cancelable: true });
+      window.dispatchEvent(event); return event.defaultPrevented;
+    });
+    await until(p, (doc) => document.querySelector('.pane.active .tab.active')?.title !== doc, doc);
+    await until(p, () => !!document.querySelector('.pane.active .library.home'));   // the front page is drawn a moment after its tab (the pane is "loading" until then)
+    check(t, prevented && await p.evaluate(() => !!document.querySelector('.pane.active .library.home')), 'Ctrl+W is consumed and the last tab returns Home');
+    await open(p, 'app:writings');
+    const f = p.frameLocator('iframe.hubApp[data-app="writings"]');
+    await f.locator('#status').filter({ hasText: /./ }).waitFor();
+    await f.locator('#title').fill('Close shortcut draft');
+    await f.locator('#title').dispatchEvent('keydown', { code: 'KeyW', key: 'w', ctrlKey: true, bubbles: true, cancelable: true });
+    await until(p, () => !document.querySelector('iframe.hubApp[data-app="writings"]'));
+    const file = join(ws, 'Apps', 'Writings', 'writings.json');
+    for (let i = 0; i < 100 && !(existsSync(file) && readFileSync(file, 'utf8').includes('Close shortcut draft')); i++) await p.waitForTimeout(100);
+    check(t, existsSync(file) && readFileSync(file, 'utf8').includes('Close shortcut draft'), 'Ctrl+W inside Writings flushes the draft before closing its tab');
+
+  }],
+  ['Writings application prompts', async (t) => {
+    rmSync(join(ws, 'Apps', 'Writings'), { recursive: true, force: true });
+    const roundupPath = 'Funding/Research fellowship roundup.md';
+    mkdirSync(join(ws, 'Funding'), { recursive: true });
+    writeFileSync(join(ws, roundupPath), '# Research fellowship roundup\n\nA grant to pursue.\n');
+    const applicationUrl = 'https://notebook.example/?application=grant-1';
+    const payload = 'NOTEBOOK-PROMPTS/1\n' + JSON.stringify({ applicationId: 'grant-1', title: 'Research fellowship', roundupPath, applicationUrl, prompts: [{ field: 'details', label: 'Requirements', text: 'Describe your research.' }] });
+    for (const opts of [COMPUTER, PHONE]) {
+      const p = await page(t, opts); await open(p, 'app:writings');
+      const f = p.frameLocator('iframe.hubApp[data-app="writings"]');
+      await f.locator('#status').filter({ hasText: /./ }).waitFor();
+      await f.locator('#body').evaluate((body, text) => {
+        const data = new DataTransfer(); data.setData('text/plain', text);
+        body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+      }, payload);
+      const prompt = f.locator('.application-prompt').last();
+      await prompt.filter({ hasText: 'Describe your research' }).waitFor();
+      check(t, await prompt.locator('.t').evaluate(e => getComputedStyle(e).fontStyle) === 'italic' && await prompt.locator('input, textarea').count() === 0, 'an italic embed rather than a form field');
+      await prompt.locator('xpath=following-sibling::*[1]').click();
+      await p.keyboard.type('My research answer.');
+      const savedPath = join(ws, 'Apps', 'Writings', 'writings.json');
+      for (let i = 0; i < 100 && !(existsSync(savedPath) && readFileSync(savedPath, 'utf8').includes('My research answer.')); i++) await p.waitForTimeout(100);
+      check(t, existsSync(savedPath) && readFileSync(savedPath, 'utf8').includes('My research answer.'), 'the answer is written to the hub before reloading');
+      await p.reload();
+      await f.locator('.application-prompt').last().filter({ hasText: 'Describe your research' }).waitFor();
+      check(t, await f.locator('#body').textContent().then(text => text.includes('My research answer.')), 'prompt and answer survive save and reload');
+      // Pasted again with the requirement reworded: the prompt there is brought up to date, not put in a second time.
+      const before = await f.locator('.application-prompt').count(), reworded = `Describe your research for a ${opts === PHONE ? 'phone' : 'computer'}.`;
+      await f.locator('#body').evaluate((body, text) => {
+        const data = new DataTransfer(); data.setData('text/plain', text);
+        body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+      }, payload.replace('Describe your research.', reworded));
+      await f.locator('.application-prompt').filter({ hasText: reworded }).waitFor();
+      for (let i = 0; i < 100 && !readFileSync(savedPath, 'utf8').includes(reworded); i++) await p.waitForTimeout(100);
+      check(t, await f.locator('.application-prompt').count() === before && readFileSync(savedPath, 'utf8').includes(reworded) && await f.locator('#body').textContent().then(text => text.includes('My research answer.')), `pasted again, the prompt is brought up to date where it is, the answer kept (${before} before, ${await f.locator('.application-prompt').count()} after)`);
+      await f.getByRole('button', { name: /Open application in Notebook/ }).last().click();
+      await p.locator('.outAsk .outUrl').waitFor();
+      check(t, await p.locator('.outAsk .outUrl').textContent() === applicationUrl, 'the original application opens through the reader’s external-link confirmation');
+      await p.locator('.outAsk').getByRole('button', { name: 'Cancel' }).click();
+      await f.getByRole('button', { name: /Open source roundup/ }).last().click();
+      await p.waitForFunction(path => document.querySelector('.tab.active')?.title === path, roundupPath);
+      check(t, await p.locator('.tab[title="app:writings"]').count() === 1, 'the original roundup opens while the writing stays in its tab');
+    }
+    const saved = JSON.parse(readFileSync(join(ws, 'Apps', 'Writings', 'writings.json'), 'utf8'));
+    check(t, JSON.stringify(saved).includes('grant-1') && JSON.stringify(saved).includes('details'), 'the application and field references are kept');
+    rmSync(join(ws, 'Apps', 'Writings'), { recursive: true, force: true });
+  }],
+  ['Writings requirements pasted again shorter', async (t) => {
+    // Long requirements come as "details", "details-2", "details-3" (the Notebook's promptsOf). Pasted again shorter,
+    // a part with nothing under it goes, one with an answer stays and is marked (Weave.refreshPrompts).
+    rmSync(join(ws, 'Apps', 'Writings'), { recursive: true, force: true });
+    const pay = (parts) => 'NOTEBOOK-PROMPTS/1\n' + JSON.stringify({ applicationId: 'grant-2', title: 'Long fellowship',
+      prompts: parts.map((text, i) => ({ field: i ? `details-${i + 1}` : 'details', label: i ? `Requirements (${i + 1} of ${parts.length})` : 'Requirements', text })) });
+    const savedPath = join(ws, 'Apps', 'Writings', 'writings.json');
+    for (const opts of [COMPUTER, PHONE]) {
+      rmSync(join(ws, 'Apps', 'Writings'), { recursive: true, force: true });
+      const p = await page(t, opts); await open(p, 'app:writings');
+      const f = p.frameLocator('iframe.hubApp[data-app="writings"]'), where = opts === PHONE ? 'phone' : 'computer';
+      await f.locator('#status').filter({ hasText: /./ }).waitFor();
+      const paste = (text) => f.locator('#body').evaluate((body, text) => {
+        const data = new DataTransfer(); data.setData('text/plain', text);
+        body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+      }, text);
+      const prompts = () => f.locator('.application-prompt .t').allTextContents();
+      const saved = () => (existsSync(savedPath) ? readFileSync(savedPath, 'utf8') : '');
+      const shown = () => f.locator('#body').evaluate(() => { const W = Weave, pc = piece && W.tree(piece); return pc ? pc.map((b) => (b.kind === 'e' ? '[' + b.emb.field + (b.emb.stale ? ':' + b.emb.stale : '') + ']' : b.text)) : []; });
+      await paste(pay(['Part one.', 'Part two.', 'Part three.', 'Part four.']));
+      await f.locator('.application-prompt').nth(3).waitFor();
+      // An answer under the second part, nothing under the third and the fourth.
+      await f.locator('.application-prompt').nth(1).locator('xpath=following-sibling::*[1]').click();
+      await p.keyboard.type('Answer two.');
+      for (let i = 0; i < 100 && !saved().includes('Answer two.'); i++) await p.waitForTimeout(100);
+      // Shorter: one part, reworded. The second has an answer (kept, marked), the third and fourth go.
+      await paste(pay(['Part one, reworded.']));
+      await f.locator('.application-prompt.stale-earlier').waitFor();
+      check(t, JSON.stringify(await prompts()) === JSON.stringify(['Part one, reworded.', 'Part two.']), `${where}: the parts nothing was written under are taken out, the answered one stays (${JSON.stringify(await prompts())})`);
+      const toast = await f.locator('#toast span').first().textContent();
+      check(t, /1 updated/.test(toast) && /2 taken out/.test(toast) && /1 kept because answered/.test(toast), `${where}: the paste says what happened (${toast})`);
+      const stale = f.locator('.application-prompt.stale-earlier');
+      check(t, await stale.locator('.stale').textContent().then((x) => /earlier version of the requirements/.test(x)) && Number(await stale.locator('.t').evaluate((e) => getComputedStyle(e).opacity)) < 1, `${where}: the answered part is drawn faint, as from an earlier version of the requirements`);
+      check(t, await f.locator('#body').textContent().then((x) => x.includes('Answer two.')), `${where}: the answer under it is kept`);
+      check(t, JSON.stringify((await shown()).filter(Boolean)) === JSON.stringify(['[details]', '[details-2:earlier]', 'Answer two.']), `${where}: the piece holds what the page shows (${JSON.stringify(await shown())})`);
+      for (let i = 0; i < 100 && !(saved().includes('Part one, reworded.') && saved().includes('"drop"')); i++) await p.waitForTimeout(100);
+      await p.reload();
+      await f.locator('.application-prompt.stale-earlier').waitFor();
+      check(t, JSON.stringify(await prompts()) === JSON.stringify(['Part one, reworded.', 'Part two.']) && await f.locator('#body').textContent().then((x) => x.includes('Answer two.')), `${where}: the same after a reload from the hub (${JSON.stringify(await prompts())})`);
+      // An answer under the first part, then its words change: marked until dismissed.
+      await f.locator('.application-prompt').first().locator('xpath=following-sibling::*[1]').click();
+      await p.keyboard.type('Answer one.');
+      await paste(pay(['Part one, a third way.']));
+      await f.locator('.application-prompt.stale-changed').waitFor();
+      check(t, await f.locator('.application-prompt.stale-changed .t').textContent() === 'Part one, a third way.' && await f.locator('.application-prompt.stale-changed .stale').textContent().then((x) => /changed since this was answered/.test(x)), `${where}: a part whose words changed under an answer says so, with the new words`);
+      await f.locator('.application-prompt.stale-changed').getByRole('button', { name: 'Dismiss' }).click();
+      await f.locator('.application-prompt.stale-changed').waitFor({ state: 'detached' });
+      check(t, await f.locator('#body').textContent().then((x) => x.includes('Answer one.')), `${where}: dismissed, the answer untouched`);
+      // The stale part taken out by hand: the prompt alone goes.
+      await f.locator('.application-prompt.stale-earlier').getByRole('button', { name: /Take this prompt out/ }).click();
+      await f.locator('.application-prompt.stale-earlier').waitFor({ state: 'detached' });
+      check(t, JSON.stringify(await prompts()) === JSON.stringify(['Part one, a third way.']) && await f.locator('#body').textContent().then((x) => x.includes('Answer two.') && x.includes('Answer one.')), `${where}: taken out by hand, the prompt goes and both answers stay`);
+      const kept = () => Object.values(Weave.parse(saved()).pieces).flatMap((x) => Weave.tree(x)).filter((b) => b.kind === 'e').map((b) => b.emb.field + (b.emb.stale ? ':' + b.emb.stale : '')).join();
+      for (let i = 0; i < 100 && kept() !== 'details'; i++) await p.waitForTimeout(100);
+      await p.reload();
+      await f.locator('.application-prompt').first().waitFor();
+      check(t, JSON.stringify(await prompts()) === JSON.stringify(['Part one, a third way.']) && await f.locator('.application-prompt.stale-changed, .application-prompt.stale-earlier').count() === 0 && await f.locator('#body').textContent().then((x) => x.includes('Answer two.') && x.includes('Answer one.')), `${where}: and so it is kept on the hub`);
+      // The requirements grow back: the third part, taken out before, is the same block again where it was, not a
+      // second one; the second (taken out by hand) comes in anew.
+      const blocksOf = (field) => f.locator('#body').evaluate((x, field) => Object.values(piece.b).filter((b) => b.emb && b.emb[0] && b.emb[0].field === field).map((b) => ({ gone: !!(b.gone && b.gone[0]), drop: !!(b.drop && b.drop[0]) })), field);
+      const third = (await blocksOf('details-3')).length;
+      await f.locator('.application-prompt').first().locator('xpath=following-sibling::*[1]').click();
+      await paste(pay(['Part one, a third way.', 'Part two again.', 'Part three again.']));
+      await f.locator('.application-prompt').nth(2).waitFor();
+      const grown = await f.locator('#toast span').first().textContent();
+      check(t, third === 1 && (await blocksOf('details-3')).length === 1 && (await prompts()).includes('Part three again.') && /brought back/.test(grown), `${where}: a part taken out and pasted again is the same block brought back (${grown})`);
+      // Shorter again, undone, done again: the removal is still the paste's (by drop, never gone), so an answer typed
+      // on another device meanwhile would stand.
+      await paste(pay(['Part one, a third way.']));
+      const three = f.locator('.application-prompt', { hasText: 'Part three again.' });
+      await three.waitFor({ state: 'detached' });
+      await f.locator('#body').evaluate(() => undo());
+      await three.waitFor();
+      check(t, await three.evaluate((e) => e.classList.contains('stale-earlier')), `${where}: undone, the part stands again, marked as earlier`);
+      await f.locator('#body').evaluate(() => redo());
+      await three.waitFor({ state: 'detached' });
+      const again = await blocksOf('details-3');
+      check(t, again.length === 1 && again[0].drop && !again[0].gone, `${where}: done again, the part is out as the paste took it out, not for good (${JSON.stringify(again)})`);
+      // Written at the end of the piece afterwards: the part out of sight does not come back for it.
+      const before = JSON.stringify(await prompts());
+      await f.locator('#body > *').last().click();
+      await p.keyboard.press('End'); await p.keyboard.press('Enter');
+      await p.keyboard.type('A closing line.');
+      await f.locator('#body').evaluate(() => commit());
+      check(t, JSON.stringify(await prompts()) === before && (await shown()).includes('A closing line.') && !(await shown()).some((x) => /details-3/.test(x)), `${where}: words written after it do not bring it back (${JSON.stringify(await shown())})`);
+    }
+    rmSync(join(ws, 'Apps', 'Writings'), { recursive: true, force: true });
+  }],
+  ['Writings piece links', async (t) => {
+    const data = join(ws, 'Apps', 'Writings', 'writings.json');
+    const model = Weave.clean(null), st = '0001800000000000-0000-links';
+    Weave.newPiece(model, 'Linked fellowship', st, 'linked-piece');
+    Weave.newPiece(model, 'Another draft', st, 'other-piece');
+    mkdirSync(dirname(data), { recursive: true }); writeFileSync(data, JSON.stringify(model));
+    const { root, workspace: space } = await api('/api/config');
+    const link = (id, workspace = root) => base + '/?' + new URLSearchParams({ doc: 'app:writings', writing: id, workspace });
+    for (const opts of [COMPUTER, PHONE]) {
+      const p = await page(t, opts);
+      const frame = async () => { const f = p.frameLocator('iframe.hubApp[data-app="writings"]'); await f.locator('#status').filter({ hasText: /./ }).waitFor(); return f; };
+      await p.goto(link('linked-piece'));
+      let f = await frame();
+      await f.locator('#title').filter({ hasText: 'Linked fellowship' }).waitFor();
+      check(t, await f.locator('#title').textContent() === 'Linked fellowship', 'the linked piece opens rather than the most recent piece');
+      await f.locator('#pieceBtn').click();
+      await f.getByRole('button', { name: 'Link to this piece', exact: false }).click();
+      const copied = await f.getByLabel('Piece link').inputValue();
+      check(t, copied === link('linked-piece', space) && !copied.includes(encodeURIComponent(root)), `the selectable piece link carries the workspace's id, not its folder, and the piece's stable id (opened by a link of the older kind, with the folder: still read)`);
+      check(t, /this computer/.test(await f.locator('#sheet, .sheet, body').first().textContent()), 'made at this computer\u2019s own address, the sheet says the link opens nowhere else');
+      await p.goto(link('linked-piece', space)); f = await frame();
+      await f.locator('#title').filter({ hasText: 'Linked fellowship' }).waitFor();
+      check(t, await f.locator('#title').textContent() === 'Linked fellowship' && !/another workspace/.test(await f.locator('#status').textContent()), 'the link with the id opens the piece');
+      await p.goto(link('missing-piece')); f = await frame();
+      await f.locator('#status').filter({ hasText: 'not available' }).waitFor();
+      check(t, !(await f.locator('#title').textContent()).includes('Another draft'), 'a missing piece does not fall back to an unrelated draft');
+      // A piece the link asks for that comes with a later merge (another device had not sent it yet) is opened then.
+      const late = Weave.merge(model, Weave.clean(null)); Weave.newPiece(late, 'Arrived later', '0001800000000001-0000-links', 'late-piece');
+      await p.goto(link('late-piece', space)); f = await frame();
+      await f.locator('#status').filter({ hasText: 'not available' }).waitFor();
+      await p.evaluate((state) => document.querySelector('iframe.hubApp[data-app="writings"]').contentWindow.postMessage({ w: 'synced', state }, '*'), JSON.stringify(late));
+      await f.locator('#title').filter({ hasText: 'Arrived later' }).waitFor({ timeout: 5000 }).catch(() => {});
+      check(t, await f.locator('#title').textContent() === 'Arrived later' && !/not available/.test(await f.locator('#status').textContent()), 'a linked piece that arrives with a later merge is opened, and the notice goes');
+      await p.goto(link('linked-piece', 'another-workspace')); f = await frame();
+      await f.locator('#status').filter({ hasText: 'another workspace' }).waitFor();
+      check(t, !(await f.locator('#title').textContent()).includes('Linked fellowship'), 'a link from another workspace does not select a local piece');
+    }
+    rmSync(dirname(data), { recursive: true, force: true });
+  }],
   ['storage', async (t) => {
     const p = await page(t);
     let free = 2 ** 30, requests = 0;
@@ -1275,6 +1483,9 @@ const checks = [
     await selectWords(p, 2);
     await write(p, text);
     await until(p, () => /to send/.test(document.getElementById('saved').textContent));
+    // "to send" is painted in the turn the note is made; the outbox reaches the larger store a little later (local.js,
+    // spill), behind the writes before it. Reloaded before that, the note is gone and the line still comes to "saved".
+    await until(p, (text) => new Promise((done) => { const o = indexedDB.open('hub'); o.onerror = () => done(false); o.onsuccess = () => { const g = o.result.transaction('kv').objectStore('kv').getAll(); g.onerror = () => done(false); g.onsuccess = () => { o.result.close(); done(g.result.some((r) => String(r.key).startsWith('plain|outbox:') && String(r.json).includes(text))); }; }; }), text);
     await p.unroute('**/api/notes');
     await p.reload();
     await until(p, () => document.getElementById('saved').textContent === 'saved', null, 15000);
@@ -1501,6 +1712,22 @@ const checks = [
     await a.goto(base + '/');
     await until(a, () => document.getElementById('saved').textContent === 'saved', null, 15000);
     check(t, notesOnDisk().some((n) => n.text === text), 'and is sent into its own when that one is open again');
+  }],
+
+  ['kept folder', async (t) => {
+    // A folder another program keeps files in (js/keptby.js: the job app's Apps/JobAppApp/) is not removed whole, nor a
+    // folder that holds it: those files are in no list of the reader's. Not offered, and refused by the hub.
+    const put = (f, body) => fetch(base + '/api/upload?path=' + encodeURIComponent(f), { method: 'POST', body });
+    const SYNC = 'Apps/JobAppApp/sync/' + 'cd'.repeat(32) + '.bin';
+    await put(SYNC, 'history'); await put('Apps/FRONTPAGE.md', '# Apps\n'); await put('Besides/FRONTPAGE.md', '# Besides\n');
+    const p = await page(t);
+    // The folder's own page, not the one this device had in front before it (drawn first, with the same buttons).
+    const acts = async (doc) => { await open(p, doc); await until(p, (name) => document.querySelector('.pane.active article h1')?.textContent.trim() === name && [...document.querySelectorAll('.pane.active .editFront button')].some((b) => /update/.test(b.textContent)), doc.split('/')[0]); return p.evaluate(() => [...document.querySelectorAll('.pane.active .editFront button')].map((b) => b.textContent)); };
+    const theirs = await acts('Apps/FRONTPAGE.md'), mine = await acts('Besides/FRONTPAGE.md');
+    check(t, !theirs.some((a) => /remove folder/.test(a)) && mine.some((a) => /remove folder/.test(a)), `the folder that holds the job app's has no "remove folder…", one beside it has (${theirs.join(', ')} | ${mine.join(', ')})`);
+    const r = await fetch(base + '/api/folder?path=Apps', { method: 'DELETE' });
+    check(t, r.status === 409 && existsSync(join(ws, SYNC)), `asked of the hub all the same, it is refused and the files stay (${r.status})`);
+    rmSync(join(ws, 'Apps'), { recursive: true, force: true }); rmSync(join(ws, 'Besides'), { recursive: true, force: true });
   }],
 
   ['removal', async (t) => {
@@ -2371,6 +2598,8 @@ const checks = [
     const q = await searching(PHONE);
     await open(q, 'trips/pictures/photo-1.png');
     await until(q, () => document.querySelector('.viewer.lb .lbFiles'));
+    // TAATAP's word (the top right of every page) is put away over a picture full screen: it lay over this button on a phone.
+    check(t, await q.evaluate(() => { const b = document.querySelector('.viewer.lb .lbFiles'), r = b.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!e && (e === b || b.contains(e)) && getComputedStyle(document.getElementById('taatap')).display === 'none'; }), 'a phone\'s lightbox: nothing lies over its buttons (TAATAP\'s word is put away there)');
     await q.tap('.viewer.lb .lbFiles');
     check(t, (await q.evaluate(() => document.querySelector('.viewer.lb .lbFiles').getAttribute('aria-label'))) === 'Search' && await shown(q, '#seek'), 'with the search, a phone\'s lightbox has the search where the list was, and it opens');
   }],
@@ -2657,7 +2886,8 @@ const checks = [
   ['typefaces', async (t) => {
     const p = await page(t);
     const fonts = [];
-    p.on('request', (r) => { if (r.url().includes('/vendor/fonts/')) fonts.push(r.url()); });
+    // Pinyon Script is TAATAP's word at the top of every page (REVIEW.md 163), fetched with the page: not a reading typeface.
+    p.on('request', (r) => { if (r.url().includes('/vendor/fonts/') && !r.url().includes('pinyon-script')) fonts.push(r.url()); });
     await open(p, 'c-lessons-project/README.md');
     const before = fonts.length;
     await p.evaluate(() => document.getElementById('settingsBtn').click());
@@ -2674,14 +2904,23 @@ const checks = [
     const p = await page(t);
     await open(p, 'styled.html');
     await pressTag(p, 'fav');
-    const kinds = () => p.evaluate((sel) => [...document.querySelectorAll(sel)].map((r) => { const b = r.querySelector('.tthumb'); const i = b?.querySelector('img, video'); return [r.dataset.target, !b ? 'none' : i ? (i.tagName === 'IMG' ? (i.naturalWidth > 0 ? 'picture' : 'loading') : 'video') : b.querySelector('svg') ? 'sign' : b.textContent]; }), '#tree .sect.group .kids .file');
-    // Brought into sight each time: the list may be drawn again meanwhile (the hub's sets of the same bytes folding copies
-    // above into one line), and a line's picture is fetched only once it is in sight.
-    await until(p, () => { document.querySelector('#tree .sect.group .kids .file')?.scrollIntoView({ block: 'start' }); return [...document.querySelectorAll('#tree .sect.group .kids .file .tthumb img')].filter((i) => i.naturalWidth > 0).length >= 4; }, null, 15000).catch(() => {});
-    const got = await kinds();
-    const want = { 'trips/pictures/photo-1.png': 'picture', 'trips/': 'picture', 'fonts.pdf': 'picture', 'attack.md': 'picture' };
-    const drawn = await p.evaluate(() => !!document.querySelector('#tree .sect.group .kids .file[data-target="attack.md"] .tthumb img.page'));
-    check(t, got.length === 4 && got.every(([k, v]) => want[k] === v) && drawn, `in the file list: a picture, a folder's picture from inside, a PDF's first page, a document drawn small (${JSON.stringify(got)}, drawn: ${drawn})`);
+    // What the lines show is read in the same turn as it is waited for: the file list is drawn again by itself a few
+    // seconds after the page starts (and each line then shows its sign until its picture is put back), so pictures
+    // waited for in one call and read in the next were now and then read just after such a redraw (23 November 2026).
+    const lines = ([sel, must]) => {
+      const want = { 'trips/pictures/photo-1.png': 'picture', 'trips/': 'picture', 'fonts.pdf': 'picture', 'attack.md': 'picture' };
+      const got = [...document.querySelectorAll(sel)].map((r) => { const b = r.querySelector('.tthumb'); const i = b?.querySelector('img, video'); return [r.dataset.target, !b ? 'none' : i ? (i.tagName === 'IMG' ? (i.naturalWidth > 0 ? 'picture' : 'loading') : 'video') : b.querySelector('svg') ? 'sign' : b.textContent]; });
+      const drawn = !!document.querySelector(sel + '[data-target="attack.md"] .tthumb img.page');
+      const ok = got.length === 4 && got.every(([k, v]) => want[k] === v) && drawn;
+      return (ok || !must) && { got, drawn, ok };
+    };
+    const rows = '#tree .sect.group .kids .file';
+    // A line's picture is made only once the line is near the screen: after other checks the list is long, and the
+    // tag's lines may be under its foot (all four stayed signs, twice, in whole runs).
+    await until(p, (sel) => document.querySelector(sel), rows);
+    await p.evaluate((sel) => document.querySelector(sel).scrollIntoView({ block: 'center' }), rows);
+    const { got, drawn, ok } = await until(p, lines, [rows, true], 15000).then((h) => h.jsonValue(), () => p.evaluate(lines, [rows, false]));
+    check(t, ok, `in the file list: a picture, a folder's picture from inside, a PDF's first page, a document drawn small (${JSON.stringify(got)}, drawn: ${drawn}${ok ? '' : '; the first line at ' + await p.evaluate((sel) => { const r = document.querySelector(sel)?.getBoundingClientRect(); return r ? Math.round(r.top) + ' of ' + innerHeight : 'none'; }, rows)})`);
     await open(p, 'tag:fav/');
     await until(p, () => document.querySelectorAll('.pane.active .tagList .item .tthumb').length === 4);
     const big = await p.evaluate(() => Math.round(document.querySelector('.pane.active .tagList .item .tthumb').getBoundingClientRect().width));
@@ -2779,10 +3018,11 @@ const checks = [
     const during = await p.evaluate(() => ({ live: micsLive(), pressed: document.getElementById('noteMemoBtn').getAttribute('aria-pressed'), shown: document.getElementById('noteMemoBtn').getBoundingClientRect().width > 0, focus: document.activeElement?.id, ctx: document.getElementById('context').textContent }));
     check(t, during.live === 1 && during.pressed === 'true' && during.shown && during.focus === 'input' && during.ctx.includes(words), `pressed, it records at once, with the note box on those words and its microphone showing the time (${JSON.stringify(during)})`);
     await p.click('#noteMemoBtn');
-    await until(p, () => /\]\(Voice%20memos\/Voice%20memo%20[^)]+\.(m4a|ogg|weba)\)/.test(document.getElementById('input').value), null, 15000);
-    const after = await p.evaluate(() => ({ live: micsLive(), state: document.getElementById('noteMemoBtn').dataset.mgRecord, time: document.getElementById('noteMemoTime').textContent, under: !!document.querySelector('#notePics audio.noteSound') }));
-    check(t, after.live === 0 && after.state === 'idle' && after.time === '' && after.under, `pressed again: the microphone is let go, and the memo is written into the note and shown under the box as a player (${JSON.stringify(after)})`);
-    await p.press('#input', 'Control+Enter');
+    // A memo alone in the box is saved as it stops (23 November 2026, asked for a phone's fewer presses; REVIEW.md 177):
+    // the box is emptied by the save, the note holding the memo.
+    await until(p, () => document.getElementById('noteMemoBtn').dataset.mgRecord === 'idle' && document.getElementById('input').value === '' && [...document.querySelectorAll('#notes .note')].some((n) => n.querySelector('audio.noteSound')), null, 15000);
+    const after = await p.evaluate(() => ({ live: micsLive(), state: document.getElementById('noteMemoBtn').dataset.mgRecord, time: document.getElementById('noteMemoTime').textContent, box: document.getElementById('input').value }));
+    check(t, after.live === 0 && after.state === 'idle' && after.time === '' && after.box === '', `pressed again: the microphone is let go, and the memo, alone in the box, is saved as a note by itself (${JSON.stringify(after)})`);
     let made = [];
     for (let i = 0; i < 60 && !made.length; i++) { made = existsSync(dir) ? readdirSync(dir).filter((f) => f.startsWith('Voice memo ')) : []; if (!made.length) await p.waitForTimeout(250); }
     check(t, made.length === 1 && statSync(join(dir, made[0])).size > 1000, `the memo is on the hub, in "Voice memos" (${made.join()})`);
@@ -2798,6 +3038,10 @@ const checks = [
     });
     check(t, plays.ready >= 1 && plays.err === null, `in the note it is a player that loads the memo (${JSON.stringify(plays)})`);
     // The note box's own microphone, on a note being written: the same, without the flyout.
+    // The note box still has the focus from the note just saved, and the words selected next are below the screen: with
+    // the box focused the reader scrolls them into sight a frame after the box grows (passageInSight), and a scroll puts
+    // the flyout away, before or after the press below as the frames fall. A press in the page takes the focus first.
+    await p.evaluate(() => document.activeElement?.blur());
     await selectWords(p, 9);
     await p.evaluate(() => document.querySelector('#panes .pane.active article').dispatchEvent(new PointerEvent('pointerup', { bubbles: true })));   // the mouse let go: the flyout comes
     await p.click('#flyout .mg-fl-word:has-text("note")');
@@ -2939,7 +3183,8 @@ const checks = [
     // the reader's own themes' titles as before; a UI typeface fetched only once chosen, and used (REVIEW.md 80).
     const p = await page(t);
     const fonts = [];
-    p.on('request', (r) => { if (r.url().includes('/vendor/fonts/')) fonts.push(r.url().split('/').pop()); });
+    // Not Pinyon Script: TAATAP's word, on every page whatever the theme (REVIEW.md 163).
+    p.on('request', (r) => { if (r.url().includes('/vendor/fonts/') && !r.url().includes('pinyon-script')) fonts.push(r.url().split('/').pop()); });
     await open(p, 'c-lessons-project/README.md');
     await until(p, () => document.querySelector('.pane.active .md h1'));
     const theme = (v) => p.evaluate((x) => { const s = document.getElementById('theme'); s.value = x; s.dispatchEvent(new Event('change')); }, v);
@@ -3940,7 +4185,11 @@ const checks = [
     // copies above it into one line each), and a line's picture is fetched only once it is in sight.
     await until(p, () => { const r = document.querySelector('#tree .sect.group .kids .file[data-target="inbox/album/one.wav"]'); r?.scrollIntoView({ block: 'center' }); return r?.querySelector('.tthumb img')?.naturalWidth > 0; }, null, 15000).catch(() => {});
     await p.waitForTimeout(1500);
-    const lines = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#tree .sect.group .kids .file')].map((r) => [r.dataset.target, r.querySelector('.tthumb img') ? 'picture' : 'sign'])));
+    // The file list is drawn again by itself some seconds after the reader starts (its books looked into: learnBookFronts),
+    // every line with its sign first and its picture after. So the lines are read in the turn the track's picture is
+    // there: they fill one at a time, in order (coverSeen), and the paper's and the voice's have had theirs by then.
+    const under = (wait) => { const o = Object.fromEntries([...document.querySelectorAll('#tree .sect.group .kids .file')].map((r) => [r.dataset.target, r.querySelector('.tthumb img') ? 'picture' : 'sign'])); return wait && o['inbox/album/one.wav'] !== 'picture' ? null : o; };
+    const lines = await until(p, under, true, 15000).then((h) => h.jsonValue(), () => p.evaluate(under, false));
     check(t, lines['inbox/mixbox/paper.pdf'] === 'sign' && lines['inbox/mixbox/voice.wav'] === 'sign' && lines['inbox/album/one.wav'] === 'picture', `under a tag the same (${JSON.stringify(lines)})`);
     await api('/api/config', 'PUT', { tags: [] });
   }],
@@ -4246,6 +4495,51 @@ const checks = [
     await p.evaluate(() => document.querySelector('#gate button.x')?.click());
     for (const f of ['samebytes/notes alpha.md', 'samebytes/zebra crossing.md']) await fetch(base + '/api/file?path=' + encodeURIComponent(f), { method: 'DELETE' });
   }],
+  ['one item for the same bytes (step 8b)', async (t) => {
+    // Two files with the same bytes at two paths, under two tags: one card on their Kind's page (under each tag, the tags of
+    // both together), one line among the files found by name (it says where else it is), a line inside them found once,
+    // and the card's menu opens either path.
+    const p = await page(t);
+    const words = 'Folded once, though written twice: ' + Date.now() + ' quokkaline\n';
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('samefold/a/samefold one.md'), { method: 'POST', body: words });
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('samefold/b/samefold two.md'), { method: 'POST', body: words });
+    await api('/api/config', 'PUT', { tags: [{ tag: 'sfa', ts: 2, items: [{ target: 'samefold/a/samefold one.md' }] }, { tag: 'sfb', ts: 1, items: [{ target: 'samefold/b/samefold two.md' }] }] });
+    check(t, (await api('/api/same')).sets.some((x) => x.includes('samefold/a/samefold one.md') && x.includes('samefold/b/samefold two.md')), 'the hub has the two as one set');
+    await open(p, 'kind:document/');
+    // The sets reach the page a moment after the list: the Kind's page counts them as one once they have.
+    let cards = [];
+    for (let i = 0; i < 40; i++) {
+      await open(p, 'kind:document/');
+      await until(p, () => document.querySelector('.pane.active .kindPage > .panels > details > summary'), null, 15000);
+      await p.evaluate(() => { for (const d of document.querySelectorAll('.pane.active .kindPage > .panels > details')) if (/#sf[ab]/.test(d.querySelector('summary b')?.textContent || '')) d.open = true; });
+      await p.waitForTimeout(300);
+      cards = await p.evaluate(() => [...document.querySelectorAll('.pane.active .kindPage > .panels > details[open] .thumb')].map((c) => c.dataset.path).filter((x) => x.startsWith('samefold/')));
+      if (cards.length === 2 && cards[0] === cards[1]) break;
+      await p.waitForTimeout(500);
+    }
+    check(t, cards.length === 2 && cards[0] === cards[1], `one card for both paths, under each of their tags (${cards.join(', ')})`);
+    // Its menu opens it at the other path.
+    const other = cards[0] === 'samefold/a/samefold one.md' ? 'samefold/b/samefold two.md' : 'samefold/a/samefold one.md';
+    await p.evaluate(() => { const c = [...document.querySelectorAll('.pane.active .kindPage details[open] .thumb')].find((x) => x.dataset.path.startsWith('samefold/')); c.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 300, clientY: 300 })); });
+    await until(p, () => [...document.querySelectorAll('#itemMenu button')].some((b) => b.textContent.startsWith('Open at ')));
+    const menu = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
+    check(t, menu[0] === 'Open' && menu.includes(`Open at “${other.split('/').slice(0, -1).join('/')}/${other.split('/').pop()}”`), `its menu begins with Open, then "Open at" the other path (${menu.slice(0, 3).join(' | ')})`);
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent.startsWith('Open at ')).click());
+    await until(p, (x) => new URLSearchParams(location.search).get('doc') === x, other, 10000).then(() => check(t, true, '"Open at" opens that path'), () => check(t, false, '"Open at" opens that path'));
+    // Found by name: one line, saying it is at one other path too; a line inside: found once.
+    await p.fill('#find', 'samefold');
+    await until(p, () => document.querySelectorAll('#found .hit[data-path^="samefold/"]').length >= 1);
+    await p.waitForTimeout(300);
+    const byName = await p.evaluate(() => [...document.querySelectorAll('#found .hit[data-path^="samefold/"]')].map((h) => h.querySelector('small')?.textContent || ''));
+    check(t, byName.length === 1 && /also at 1 other path/.test(byName[0]), `found by name, the two are one line (${byName.join(' | ')})`);
+    await p.fill('#find', 'quokkaline');
+    await until(p, () => /line/.test(document.querySelector('#found .sub')?.textContent || '') && !/Looking inside/.test(document.querySelector('#found .sub')?.textContent || ''), null, 15000);
+    const inside = await p.evaluate(() => [...document.querySelectorAll('#found .hit[data-path^="samefold/"]')].length);
+    check(t, inside === 1, `a line inside both is found once (${inside})`);
+    await p.fill('#find', '');
+    await api('/api/config', 'PUT', { tags: [] });
+    for (const f of ['samefold/a/samefold one.md', 'samefold/b/samefold two.md']) await fetch(base + '/api/file?path=' + encodeURIComponent(f), { method: 'DELETE' });
+  }],
   ['tags and collections', async (t) => {
     // A collection under a tag: everything in it carries the tag. A tag in a collection: everything carrying it is a member.
     const p = await page(t);
@@ -4524,8 +4818,15 @@ const checks = [
     // closed and the page loaded again, with where it was; a folder confirmed, a tag renamed under a parent, exact
     // copies found by content and one taken off; nothing written to the hub until Apply; then each part on the hub.
     const put = (f, body) => fetch(base + '/api/upload?path=' + encodeURIComponent(f), { method: 'POST', body });
+    // "Added" is in whole seconds: run by itself, this check uploads in the second the scratch workspace was made in, and
+    // its files tied with the sample's (MIGRATION-READINESS.md, G1: a check that stands on its own).
+    await new Promise((r) => setTimeout(r, 1100));
     for (const [f, text] of [['Sorting/ch1/a.md', '# Sort A\n\nOne.\n'], ['Sorting/ch2/b.md', '# Sort B\n\nTwo.\n'], ['Sorting/dup one.txt', 'the same bytes here\n'], ['Elsewhere/dup two.txt', 'the same bytes here\n'], ['Elsewhere/about.md', '# About\n\nBeside the copy.\n']]) await put(f, text);
     await put('Tunes/01 song.wav', silence(1));
+    // A file another program keeps (js/keptby.js; 23 November 2026): the job app's attachment, with the very bytes of
+    // the two copies above. It is a line of the table and nothing else: never the third copy, never taken off.
+    const ATT = 'Apps/JobAppApp/attachments/' + 'ab'.repeat(32) + '.bin';
+    await put(ATT, 'the same bytes here\n');
     const before = await api('/api/config');
     await api('/api/config', 'PUT', { base: before.rev, tags: [...(before.tags || []).filter((g) => g.tag !== 'oldtag'), { tag: 'oldtag', ts: 1, items: [{ label: 'a', target: 'Sorting/ch1/a.md', ts: 1 }] }] });
     const was = await api('/api/config');
@@ -4554,7 +4855,7 @@ const checks = [
     await sortBy('added');
     const firstAdded = await p.evaluate(() => document.querySelector('#organize .orgSpace > .orgRow').dataset.path);
     if (process.env.HUB_SHOTS) await p.screenshot({ path: join(process.env.HUB_SHOTS, 'organize-by-added.png') });
-    check(t, !disk || ['Sorting/ch1/a.md', 'Sorting/ch2/b.md', 'Sorting/dup one.txt', 'Elsewhere/dup two.txt', 'Elsewhere/about.md', 'Tunes/01 song.wav'].includes(firstAdded), `by when added: one of the files just uploaded first (${disk ? firstAdded : 'this disk keeps no time a file was made'})`);
+    check(t, !disk || ['Sorting/ch1/a.md', 'Sorting/ch2/b.md', 'Sorting/dup one.txt', 'Elsewhere/dup two.txt', 'Elsewhere/about.md', 'Tunes/01 song.wav', ATT].includes(firstAdded), `by when added: one of the files just uploaded first (${disk ? firstAdded : 'this disk keeps no time a file was made'})`);
     await p.evaluate(() => document.querySelector('#organize .orgHead .orgSort[data-col="folder"]').click());
     await p.fill('#organize .orgBar input[type="search"]', 'Sorting');
     await until(p, () => [...document.querySelectorAll('#organize .orgSpace > .orgRow')].every((r) => r.dataset.path.startsWith('Sorting/')) && document.querySelectorAll('#organize .orgSpace > .orgRow').length === 3);
@@ -4572,6 +4873,22 @@ const checks = [
     await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length === 3);
     await until(p, () => /KB|B$/.test([...document.querySelectorAll('#organize .orgSpace > .orgRow .orgSize')].map((x) => x.textContent).join(' ')) && !/sizes:/.test(document.querySelector('#organize .orgCount').textContent), undefined, 10000);
     check(t, true, 'the sizes come from the hub, a folder at a time');
+    // The job app's file: a line saying whose, that cannot be picked; its side offers nothing.
+    await p.fill('#organize .orgBar input[type="search"]', 'JobAppApp');
+    await until(p, (a) => document.querySelector(`#organize .orgSpace > .orgRow[data-path="${CSS.escape(a)}"]`), ATT);
+    const theirs = await p.evaluate((a) => { const r = document.querySelector(`#organize .orgSpace > .orgRow[data-path="${CSS.escape(a)}"]`), ck = r.querySelector('input[type="checkbox"]'); return { cls: r.className, off: ck.disabled, says: r.querySelector('.orgTags').textContent, size: r.querySelector('.orgSize').textContent }; }, ATT);
+    check(t, /theirs/.test(theirs.cls) && theirs.off && theirs.says === 'kept by the job app' && /B$/.test(theirs.size), `a file the job app keeps is a line of the table saying so, not to be picked (${JSON.stringify(theirs)})`);
+    await p.evaluate(() => document.querySelector('#organize .orgHead input[type="checkbox"]').click());   // "pick every line shown"
+    await p.waitForTimeout(200);
+    check(t, await p.evaluate(() => document.querySelector('#organize .orgSelBar').hidden), 'picking every line shown picks none of them');
+    await p.evaluate((a) => document.querySelector(`#organize .orgSpace > .orgRow[data-path="${CSS.escape(a)}"]`).click(), ATT);
+    await until(p, () => document.querySelector('#organize .orgSide') && !document.querySelector('#organize .orgSide').hidden);
+    const side = await p.evaluate(() => { const s = document.querySelector('#organize .orgSide'); return { text: s.textContent, boxes: s.querySelectorAll('input, select, textarea').length, buttons: [...s.querySelectorAll('button')].map((b) => b.textContent) }; });
+    check(t, /Kept by the job app/.test(side.text) && /not one of your documents/.test(side.text) && side.boxes === 0 && side.buttons.join() === '×', `its side says whose it is and offers nothing: no tag, name, details, Open or removal (${JSON.stringify(side.buttons)})`);
+    if (process.env.HUB_SHOTS) await p.screenshot({ path: join(process.env.HUB_SHOTS, 'organize-kept-by.png') });
+    await p.evaluate(() => document.querySelector('#organize .orgSide .orgSideX').click());
+    await p.fill('#organize .orgBar input[type="search"]', 'Sorting');
+    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length === 3);
     // Pick the two lessons and tag them, nested.
     const pick = (path) => p.evaluate((x) => document.querySelector(`#organize .orgSpace > .orgRow[data-path="${CSS.escape(x)}"] input[type="checkbox"]`).click(), path);
     await pick('Sorting/ch1/a.md');
@@ -4636,12 +4953,15 @@ const checks = [
     await p.evaluate((n) => [...[...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes(n)).querySelectorAll('button')].find((b) => /Take off the/.test(b.textContent)).click(), dupSet);
     await until(p, (n) => /taken off when applied/.test([...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes(n))?.textContent || ''), dupSet);
     check(t, true, 'exact copies found by the hub’s SHA-256; the copy not kept is to be taken off');
+    const dupText = await p.evaluate((n) => [...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes(n)).textContent, dupSet);
+    check(t, /^2 copies/.test(dupText) && !/JobAppApp/.test(await p.evaluate(() => document.querySelector('#organize .orgBody').textContent)), `the job app's attachment with the same bytes is not a third copy, and is nowhere among the duplicates (${dupText.slice(0, 40)})`);
     // Changes: looked over, then applied.
     await p.evaluate(() => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith('Changes')).click());
     const lines = await p.evaluate(() => [...document.querySelectorAll('#organize .orgChanges li > span')].map((x) => x.textContent));
     check(t, lines.some((l) => /^Folder Sorting\/ becomes #Sorting/.test(l)) && lines.some((l) => /^Rename #oldtag → #papers:oldtag/.test(l)) && lines.some((l) => /^Put #course:week-1 on 2 files/.test(l)) && lines.some((l) => /^Album: “Blue” on 1 file/.test(l)) && lines.some((l) => /^New collection “Reading list”/.test(l)) && lines.some((l) => /^Take off the hub: /.test(l)), `the draft as lines (${lines.join(' | ')})`);
     await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
     await until(p, () => /^Applied/.test(document.querySelector('#organize .orgBody h4')?.textContent || ''), undefined, 20000);
+    check(t, (await fetch(base + '/raw/' + ATT.split('/').map(encodeURIComponent).join('/'))).status === 200, 'after Apply the job app’s file is on the hub as it was');
     const c = await api('/api/config'), tag = (n) => (c.tags || []).find((g) => g.tag.toLowerCase() === n.toLowerCase());
     check(t, tag('course:week-1')?.items.map((it) => it.target).sort().join() === 'Sorting/ch1/a.md,Sorting/ch2/b.md', `the tag put on both files, on the hub (${JSON.stringify(tag('course:week-1')?.items)})`);
     check(t, tag('papers:oldtag')?.items.some((it) => it.target === 'Sorting/ch1/a.md') && !tag('oldtag'), 'the tag renamed under its parent, what it held kept');
@@ -4672,6 +4992,407 @@ const checks = [
     if (process.env.HUB_SHOTS) await q.screenshot({ path: join(process.env.HUB_SHOTS, 'organize-phone.png') });
     const left = await api('/api/config');
     await api('/api/config', 'PUT', { base: left.rev, collections: (left.collections || []).filter((x) => x.name !== 'Reading list'), moveOver: null });
+  }],
+  ['organize: kept from before, and put back', async (t) => {
+    // MIGRATION-READINESS.md, G3 and G4 (22 November 2026, asked: "Both"). The first Apply keeps the hub as it was (the
+    // settings, the tags, the names and details) on the hub until let go by hand: later copies do not push it out. It
+    // can be downloaded as one file, which reads back as the hub's own files. "Put back": the tags and collections as
+    // before, the names and details staying unless ticked, then as before too; refused with a lock closed on the
+    // device, in words that say what to do; a copy taken off comes back from what the hub keeps aside; let go by hand.
+    const { readBackup } = await import(pathToFileURL(join(hubDir, 'backup.mjs')).href);
+    const put = (f, body) => fetch(base + '/api/upload?path=' + encodeURIComponent(f), { method: 'POST', body });
+    for (const [f, text] of [['Keep/one.md', '# One\n\nKept.\n'], ['Keep/two.md', '# Two\n\nKept too.\n'], ['Keep/copy a.txt', 'bytes kept twice over\n'], ['Other/copy b.txt', 'bytes kept twice over\n']]) await put(f, text);
+    for (const c of await api('/api/config/copies')) await api('/api/config/copy?copy=' + encodeURIComponent(c.copy), 'DELETE');
+    const c0 = await api('/api/config');
+    await api('/api/config', 'PUT', { base: c0.rev, tags: [...(c0.tags || []).filter((g) => g.tag !== 'keeptag'), { tag: 'keeptag', ts: 1, items: [{ label: 'one', target: 'Keep/one.md', ts: 1 }] }] });
+    await api('/api/meta', 'PUT', { items: [{ path: 'Keep/two.md', fields: { name: 'Two, named before.md' }, at: '0001760000000001-0000-test' }] });
+    const tagsOf = (c) => JSON.stringify((c.tags || []).map((g) => [g.tag, (g.items || []).map((i) => i.target).sort()]).sort());
+    const collsOf = (c) => JSON.stringify((c.collections || []).map((x) => [x.id, x.name, x.tags || null]).sort());
+    const mineOf = async (path) => (await api('/api/meta?since=0')).items.filter((e) => e.path === path).pop()?.mine || {};
+    const p = await page(t);
+    await open(p, 'attack.md');
+    const openOrg = async () => {
+      if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
+      await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+      await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+      await until(p, () => document.querySelector('#organize .orgTab.on'));
+    };
+    const tab = (name) => p.evaluate((n) => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith(n)).click(), name);
+    const find = async (words, n) => { await tab('Files'); await until(p, () => document.querySelector('#organize .orgBar input[type="search"]')); await p.fill('#organize .orgBar input[type="search"]', words); await until(p, ([k, has]) => { const rows = [...document.querySelectorAll('#organize .orgSpace > .orgRow')]; return rows.length === k && rows.every((r) => r.dataset.path.includes(has)); }, [n, words.split(',')[0]]); };
+    const pick = (path) => p.evaluate((x) => document.querySelector(`#organize .orgSpace > .orgRow[data-path="${CSS.escape(x)}"] input[type="checkbox"]`).click(), path);
+    const tagThem = async (name) => {
+      await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Tag…').click());
+      await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+      await p.fill('#gate input', name);
+      await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => b.textContent === 'Put on them').click());
+      await until(p, () => document.getElementById('gate').hidden);
+    };
+    const apply = async () => {
+      await tab('Changes');
+      await until(p, () => [...document.querySelectorAll('#organize .orgBody button.main')].some((b) => /^Apply/.test(b.textContent) && !b.disabled));
+      await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
+      await until(p, () => /^Applied/.test(document.querySelector('#organize .orgBody h4')?.textContent || ''), undefined, 20000);
+    };
+    // "Kept from before" is drawn again, empty until the hub answers, whenever the dialog is (the copies checked by
+    // content coming in, a name sent, the sizes): what is read of it or pressed in it is found and taken in one turn.
+    const keptLines = async () => (await until(p, () => { const l = [...document.querySelectorAll('#organize .orgKept li')].map((x) => x.textContent); return l.length ? l : null; })).jsonValue();
+    const keptBtn = (name) => until(p, (n) => { const b = [...document.querySelectorAll('#organize .orgKept li button')].find((x) => x.textContent === n); if (b) b.click(); return !!b; }, name);
+    await openOrg();
+    await find('Keep/, .md', 2);
+    await until(p, () => /B$/.test(document.querySelector('#organize .orgSpace > .orgRow .orgSize')?.textContent || '') && !/sizes:/.test(document.querySelector('#organize .orgCount').textContent), undefined, 15000);   // the sizes read: the copies are found by them
+    await pick('Keep/one.md');
+    await pick('Keep/two.md');
+    await until(p, () => /2 picked/.test(document.querySelector('#organize .orgSelBar')?.textContent || ''));
+    await tagThem('kept: later');
+    // A name by hand, at the file's side.
+    await find('Keep/two', 1);
+    await p.evaluate(() => document.querySelector('#organize .orgSpace > .orgRow .orgName').click());
+    await until(p, () => document.querySelector('#organize .orgSide:not([hidden]) input[data-key="sideName"]'));
+    check(t, await p.evaluate(() => document.querySelector('#organize .orgSide input[data-key="sideName"]').value === 'Two, named before.md'), 'the name given before is the one shown');
+    await p.fill('#organize .orgSide input[data-key="sideName"]', 'Two, renamed in the migration.md');
+    await p.locator('#organize .orgSide input[data-key="sideName"]').press('Tab');
+    // The exact copy, taken off.
+    await tab('Duplicates');
+    await until(p, () => [...document.querySelectorAll('#organize .orgBody button')].some((b) => /by content/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button')].find((b) => /by content/.test(b.textContent)).click());
+    await until(p, () => [...document.querySelectorAll('#organize .orgSet')].some((x) => x.querySelector('b') && x.textContent.includes('copy a.txt')), undefined, 15000);
+    await p.evaluate(() => [...[...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes('copy a.txt')).querySelectorAll('button')].find((b) => /Take off the/.test(b.textContent)).click());
+    await tab('Changes');
+    const none = await until(p, () => { const k = document.querySelector('#organize .orgKept'); return !!k && !k.querySelector('li') && /Nothing yet/.test(k.textContent); }).then(() => true, () => false);
+    check(t, none, 'before the first Apply: nothing kept from before, and the dialog says the next Apply keeps it');
+    const was = await api('/api/config');   // as the hub is before the first Apply (nothing is written before it)
+    await apply();
+    let copies = await api('/api/config/copies');
+    check(t, copies.length === 1 && copies[0].kept && copies[0].details, `the first Apply kept the hub as it was, with the details, until let go (${JSON.stringify(copies)})`);
+    const kept = copies[0].copy;
+    const after = await api('/api/config');
+    check(t, tagsOf(after) !== tagsOf(was) && (await mineOf('Keep/two.md')).name === 'Two, renamed in the migration.md', 'applied: the tag and the new name are on the hub');
+    const removed = (await api('/api/removed')).filter((r) => ['Keep/copy a.txt', 'Other/copy b.txt'].includes(r.from));
+    check(t, removed.length === 1, `one of the two copies was taken off, kept aside (${removed.map((r) => r.from)})`);
+    const listed = await keptLines();
+    check(t, listed.length === 1 && /settings, tags, names and details; kept on the hub until let go/.test(listed[0]), `Changes lists it under "Kept from before" (${listed})`);
+    // Downloaded: one file, which reads back as the hub's own files as they were before.
+    const [dl] = await Promise.all([p.waitForEvent('download'), keptBtn('download…')]);
+    let back = null;
+    try { back = readBackup(readFileSync(await dl.path(), 'utf8')); } catch (e) { back = { error: String(e.message) }; }
+    check(t, /^hub-backup-\d{8}T\d{6}\.json$/.test(dl.suggestedFilename()) && back.files && /"keeptag"/.test(back.files['.hub.tags.json'] || '') && !/kept:later/.test(back.files['.hub.tags.json'] || '') && /Two, named before\.md/.test(back.files['.hub-meta.jsonl'] || '') && !/renamed in the migration/.test(back.files['.hub-meta.jsonl'] || ''), `downloaded as one file (${dl.suggestedFilename()}) that reads back: the tags and the names as they were before (${back.error || Object.keys(back.files)})`);
+    // A second Apply, and three more copies: the one from before the migration is still there.
+    await find('Keep/one', 1);
+    await pick('Keep/one.md');
+    await tagThem('second pass');
+    await apply();
+    for (let i = 0; i < 3; i++) await api('/api/config/copy', 'POST');
+    copies = await api('/api/config/copies');
+    check(t, copies.filter((c) => c.kept).length === 1 && copies.find((c) => c.kept).copy === kept && copies.filter((c) => !c.kept).length === 3, `a second Apply and three more copies later: the one from before is kept, the others roll (${copies.map((c) => (c.kept ? 'kept' : 'rolling')).join()})`);
+    // With a lock closed on this device, putting back is refused, and the dialog says why and what to do.
+    const salt = Buffer.from('saltsaltsaltsalt').toString('base64'), hash = pbkdf2Sync('open sesame', Buffer.from(salt, 'base64'), 100000, 32, 'sha256').toString('base64');
+    await api('/api/config', 'PUT', { tagLocks: { keeptag: { salt, hash } } });
+    await api('/api/lock', 'POST', {});
+    const putBack = async (details) => {
+      await tab('Changes');
+      await keptBtn('put back…');
+      await until(p, () => [...document.querySelectorAll('#gate:not([hidden]) button.danger')].some((b) => b.textContent === 'Put it back'));
+      if (details) await p.evaluate(() => document.getElementById('backDetails').click());
+      await p.evaluate(() => [...document.querySelectorAll('#gate button.danger')].find((b) => b.textContent === 'Put it back').click());
+    };
+    await p.reload();
+    await p.waitForFunction(() => document.querySelector('#tree .file, #tree summary'));
+    await openOrg();
+    await putBack(false);
+    const saidOf = () => [...document.querySelectorAll('#gate p.sub')].map((x) => x.textContent).filter((x) => /Unlock|Not put back|meanwhile/.test(x)).pop() || '';
+    await until(p, saidOf);
+    const refusedWords = await p.evaluate(saidOf);
+    check(t, /Unlock every lock on this device first/.test(refusedWords) && tagsOf(await api('/api/config')) !== tagsOf(was), `with a lock closed on this device, putting back is refused and says what to do (“${refusedWords}”)`);
+    await p.keyboard.press('Escape');
+    await p.evaluate(() => { const g = document.getElementById('gate'); if (!g.hidden) [...g.querySelectorAll('button')].find((b) => /^(×|close|cancel)$/i.test(b.textContent.trim()))?.click(); });
+    await api('/api/unlock', 'POST', { target: '#keeptag', password: 'open sesame' });
+    await api('/api/config', 'PUT', { tagLocks: {} });
+    await p.reload();
+    await p.waitForFunction(() => document.querySelector('#tree .file, #tree summary'));
+    await openOrg();
+    // Put back, the names and details not ticked: the tags and the collections as before, the name staying, as it says.
+    await putBack(false);
+    await until(p, () => document.getElementById('gate').hidden, undefined, 15000);
+    let now = await api('/api/config');
+    check(t, tagsOf(now) === tagsOf(was) && collsOf(now) === collsOf(was) && JSON.stringify(now.moveOver || null) === JSON.stringify(was.moveOver || null) && JSON.stringify(now.tagLocks || null) === JSON.stringify(was.tagLocks || null), `put back: the tags, the collections, the locks and the Move over record as before (${tagsOf(now) === tagsOf(was)}, ${collsOf(now)} / ${collsOf(was)})`);
+    check(t, (await mineOf('Keep/two.md')).name === 'Two, renamed in the migration.md', 'the names and details stay when not ticked, as the dialog says');
+    // Again, ticked: the name as it was before, on the hub and in the reader.
+    await putBack(true);
+    await until(p, () => document.getElementById('gate').hidden, undefined, 15000);
+    check(t, (await mineOf('Keep/two.md')).name === 'Two, named before.md' && tagsOf(await api('/api/config')) === tagsOf(was), `ticked: the name as it was before the migration (${JSON.stringify(await mineOf('Keep/two.md'))})`);
+    await find('Keep/two', 1);
+    await until(p, () => document.querySelector('#organize .orgSpace > .orgRow .orgName')?.textContent.includes('Two, named before.md'), undefined, 10000).catch(() => {});
+    check(t, await p.evaluate(() => document.querySelector('#organize .orgSpace > .orgRow .orgName').textContent.includes('Two, named before.md')), 'and the reader shows it under that name again');
+    // The copy taken off comes back from what the hub keeps aside.
+    const got = await api('/api/folder/restore', 'POST', { undo: removed[0]?.undo });
+    check(t, got.restored === removed[0]?.from && existsSync(join(ws, got.restored)), `the copy taken off is put back from “removed folders…” (${JSON.stringify(got)})`);
+    // Let go by hand, and only then gone.
+    await tab('Changes');
+    await keptBtn('let go…');
+    await until(p, () => [...document.querySelectorAll('#gate:not([hidden]) button.danger')].some((b) => b.textContent === 'Let it go'));
+    await p.evaluate(() => [...document.querySelectorAll('#gate button.danger')].find((b) => b.textContent === 'Let it go').click());
+    await until(p, () => !document.querySelector('#organize .orgKept li') && /Nothing yet/.test(document.querySelector('#organize .orgKept').textContent));
+    check(t, !(await api('/api/config/copies')).some((c) => c.kept) && !readdirSync(ws).some((n) => n.startsWith('.hub.kept.')), 'let go by hand: no longer on the hub, none of its files left');
+    for (const c of await api('/api/config/copies')) await api('/api/config/copy?copy=' + encodeURIComponent(c.copy), 'DELETE');
+    const left = await api('/api/config');
+    await api('/api/config', 'PUT', { base: left.rev, tags: (left.tags || []).filter((g) => g.tag !== 'keeptag') });
+  }],
+  ['organize: Apply stopped part way, and gone on with', async (t) => {
+    // MIGRATION-READINESS.md, G5: "Apply stopped between any two steps and run again: nothing doubled, nothing lost".
+    // The hub refuses the tags as Apply sends them (a rename that puts a tag under its own old name, and a tag put on
+    // two files): Apply stops and says so, nothing is marked done that the hub does not have; gone on with, the tag is
+    // renamed once (twice, it was "nest:inner:inner"), the files tagged once, and the record says all that was done.
+    const put = (f, body) => fetch(base + '/api/upload?path=' + encodeURIComponent(f), { method: 'POST', body });
+    for (const [f, text] of [['Stop/a.md', '# Stop A\n\nOne.\n'], ['Stop/b.md', '# Stop B\n\nTwo.\n']]) await put(f, text);
+    const c0 = await api('/api/config');
+    await api('/api/config', 'PUT', { base: c0.rev, tags: [...(c0.tags || []).filter((g) => !/^nest/.test(g.tag)), { tag: 'nest', ts: 1, items: [{ label: 'a', target: 'Stop/a.md', ts: 1 }] }] });
+    const p = await page(t);
+    await open(p, 'attack.md');
+    if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
+    await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => document.querySelector('#organize .orgTab.on'));
+    const tab = (name) => p.evaluate((n) => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith(n)).click(), name);
+    await tab('Files');
+    await until(p, () => document.querySelector('#organize .orgBar input[type="search"]'));
+    await p.fill('#organize .orgBar input[type="search"]', 'Stop/');
+    await until(p, () => { const rows = [...document.querySelectorAll('#organize .orgSpace > .orgRow')]; return rows.length === 2 && rows.every((r) => r.dataset.path.startsWith('Stop/')); });
+    for (const f of ['Stop/a.md', 'Stop/b.md']) await p.evaluate((x) => document.querySelector(`#organize .orgSpace > .orgRow[data-path="${CSS.escape(x)}"] input[type="checkbox"]`).click(), f);
+    await until(p, () => /2 picked/.test(document.querySelector('#organize .orgSelBar')?.textContent || ''));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Tag…').click());
+    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await p.fill('#gate input', 'stopped');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => b.textContent === 'Put on them').click());
+    await until(p, () => document.getElementById('gate').hidden);
+    await tab('Tags');
+    await until(p, () => [...document.querySelectorAll('#organize .orgTagLine')].some((l) => /#nest/.test(l.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgTagLine')].find((l) => /#nest/.test(l.textContent)).querySelector('button.quiet').click());
+    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await p.fill('#gate input', 'nest:inner');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => /Rename/.test(b.textContent)).click());
+    await until(p, () => document.getElementById('gate').hidden);
+    await tab('Changes');
+    const applyBtn = () => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent));
+    await until(p, applyBtn);
+    // The hub refuses the tags, each time they are sent.
+    let refused = 0;
+    const refuse = (route) => { refused++; route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"could not save"}' }); };
+    await p.route('**/api/tags', refuse);
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
+    await until(p, () => /^Stopped: /.test(document.querySelector('#organize .orgApplying')?.textContent || ''), undefined, 20000);
+    await p.waitForTimeout(600);   // the tab is drawn again a moment later: why it stopped is still said then
+    const stopped = await p.evaluate(() => document.querySelector('#organize .orgApplying').textContent);
+    let c = await api('/api/config');
+    const names = () => (c.tags || []).map((g) => g.tag).filter((n) => /^(nest|stopped)/.test(n)).sort().join();
+    check(t, refused > 0 && /could not be sent/.test(stopped) && /goes on from (there|the next step)/.test(stopped) && names() === 'nest', `the hub refusing the tags, Apply stops and says so; the hub's tags are as they were (“${stopped}”; ${names()})`);
+    // Stopped again at the same place: still nothing doubled.
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
+    await until(p, (n) => new RegExp('^Stopped: ').test(document.querySelector('#organize .orgApplying')?.textContent || '') && !document.querySelector('#organize .orgBody button.main[disabled]'), undefined, 20000);
+    await p.unroute('**/api/tags', refuse);
+    // The page loaded again in between, as a run left for another day is.
+    await p.reload();
+    await p.waitForFunction(() => document.querySelector('#tree .file, #tree summary'));
+    if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
+    await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => document.querySelector('#organize .orgTab.on'));
+    await tab('Changes');
+    await until(p, () => [...document.querySelectorAll('#organize .orgBody button.main')].some((b) => /^Apply: go on/.test(b.textContent) && !b.disabled));
+    check(t, await p.evaluate(() => /begun and not finished/.test(document.querySelector('#organize .orgApplying').textContent)), 'the page loaded again: Organize says applying was begun and not finished, and offers to go on');
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
+    await until(p, () => /^Applied/.test(document.querySelector('#organize .orgBody h4')?.textContent || ''), undefined, 20000);
+    c = await api('/api/config');
+    const tag = (n) => (c.tags || []).find((g) => g.tag.toLowerCase() === n);
+    check(t, names() === 'nest:inner,stopped' && tag('nest:inner').items.map((i) => i.target).join() === 'Stop/a.md', `gone on with: the tag renamed once, what it held kept (${names()}; ${JSON.stringify(tag('nest:inner')?.items.map((i) => i.target))})`);
+    check(t, tag('stopped')?.items.map((i) => i.target).sort().join() === 'Stop/a.md,Stop/b.md', `the tag put on both files, each once (${JSON.stringify(tag('stopped')?.items.map((i) => i.target))})`);
+    const record = await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody ul.groupPlan li')].map((l) => l.textContent));
+    check(t, record.filter((l) => /renamed: #nest → #nest:inner/.test(l)).length === 1 && record.some((l) => /put on files \(2 in all\)/.test(l)), `the record says all that was done, once, though it was done over three presses (${record.join(' | ')})`);
+    check(t, (await api('/api/config/copies')).filter((x) => x.kept).length <= 1, 'and no more than one copy was kept for it');
+    for (const x of await api('/api/config/copies')) await api('/api/config/copy?copy=' + encodeURIComponent(x.copy), 'DELETE');
+    const left = await api('/api/config');
+    await api('/api/config', 'PUT', { base: left.rev, tags: (left.tags || []).filter((g) => !/^(nest|stopped)/.test(g.tag)) });
+  }],
+  ['organize: Apply stopped at the collections and among the removals', async (t) => {
+    // MIGRATION-READINESS.md, G5 (REVIEW.md 178): the hub refuses the collection, then the second of two copies to
+    // take off. Each time Apply stops and says so; gone on with, the collection is made once, both copies are taken
+    // off, and the record says each thing once, the tags written before the first stop among them.
+    const put = (f, body) => fetch(base + '/api/upload?path=' + encodeURIComponent(f), { method: 'POST', body });
+    for (const [f, text] of [['Halt/a.md', '# Halt A\n\nOne.\n'], ['Halt/b.md', '# Halt B\n\nTwo.\n'], ['Halt/c1.txt', 'the very same bytes, three times\n'], ['Halt/c2.txt', 'the very same bytes, three times\n'], ['Halt/c3.txt', 'the very same bytes, three times\n']]) await put(f, text);
+    const p = await page(t);
+    await open(p, 'attack.md');
+    if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
+    await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => document.querySelector('#organize .orgTab.on'));
+    const tab = (name) => p.evaluate((n) => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith(n)).click(), name);
+    await tab('Files');
+    await until(p, () => document.querySelector('#organize .orgBar input[type="search"]'));
+    await p.fill('#organize .orgBar input[type="search"]', 'Halt/');
+    await until(p, () => { const rows = [...document.querySelectorAll('#organize .orgSpace > .orgRow')]; return rows.length === 5 && rows.every((r) => r.dataset.path.startsWith('Halt/')); }, undefined, 10000);
+    for (const f of ['Halt/a.md', 'Halt/b.md']) await p.evaluate((x) => document.querySelector(`#organize .orgSpace > .orgRow[data-path="${CSS.escape(x)}"] input[type="checkbox"]`).click(), f);
+    await until(p, () => /2 picked/.test(document.querySelector('#organize .orgSelBar')?.textContent || ''));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Tag…').click());
+    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await p.fill('#gate input', 'halted');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => b.textContent === 'Put on them').click());
+    await until(p, () => document.getElementById('gate').hidden);
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Collection…').click());
+    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await p.fill('#gate input', 'Halt list');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => /Make it/.test(b.textContent)).click());
+    await until(p, () => document.getElementById('gate').hidden);
+    await tab('Duplicates');
+    await until(p, () => [...document.querySelectorAll('#organize .orgBody button')].some((b) => /by content/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button')].find((b) => /by content/.test(b.textContent)).click());
+    // All three in the set before its button is pressed: the hub checks them one at a time and the set is drawn as each
+    // comes, so with two checked it is a set of two, and "Take off the 1 other copy" would mark one copy, not two.
+    await until(p, () => [...document.querySelectorAll('#organize .orgSet')].some((x) => x.querySelector('b') && ['c1.txt', 'c2.txt', 'c3.txt'].every((f) => x.textContent.includes(f))), undefined, 15000);
+    await p.evaluate(() => [...[...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes('c1.txt')).querySelectorAll('button')].find((b) => /Take off the 2 other copies/.test(b.textContent)).click());
+    await until(p, () => ([...document.querySelectorAll('#organize .orgSet')].find((x) => x.querySelector('b') && x.textContent.includes('c1.txt'))?.textContent.match(/taken off when applied/g) || []).length === 2);
+    await tab('Changes');
+    const press = () => p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
+    const stoppedNow = async () => {
+      await until(p, () => /^Stopped: /.test(document.querySelector('#organize .orgApplying')?.textContent || '') && !document.querySelector('#organize .orgBody button.main[disabled]'), undefined, 20000);
+      await p.waitForTimeout(600);
+      return p.evaluate(() => document.querySelector('#organize .orgApplying').textContent);
+    };
+    await until(p, () => [...document.querySelectorAll('#organize .orgBody button.main')].some((b) => /^Apply/.test(b.textContent)));
+    // The hub refuses the collection.
+    const refuse = (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"could not save"}' });
+    await p.route('**/api/collections', refuse);
+    await press();
+    let why = await stoppedNow(), c = await api('/api/config');
+    const lists = () => (c.collections || []).filter((x) => x.name === 'Halt list').length, tagged = () => ((c.tags || []).find((g) => g.tag === 'halted')?.items || []).map((i) => i.target).sort().join();
+    const copies = async () => 3 - (await api('/api/removed')).filter((r) => /^Halt\/c\d\.txt$/.test(r.from)).length;
+    check(t, /collections could not be sent/.test(why) && lists() === 0 && tagged() === 'Halt/a.md,Halt/b.md' && await copies() === 3, `the hub refusing the collection, Apply stops there: the tags are on the hub, the collection is not, no copy is taken off (“${why}”)`);
+    await p.unroute('**/api/collections', refuse);
+    // The hub takes one copy off and refuses the next.
+    let dels = 0;
+    const second = (route) => { if (route.request().method() !== 'DELETE') return route.continue().catch(() => {}); if (++dels === 1) return route.continue().catch(() => {}); return refuse(route); };
+    await p.route('**/api/file?*', second);
+    await press();
+    why = await stoppedNow();
+    c = await api('/api/config');
+    check(t, dels === 2 && lists() === 1 && await copies() === 2, `gone on with, the collection is made, once; the hub refusing the second copy, Apply stops with one taken off (“${why}”; ${dels} asked)`);
+    await p.unroute('**/api/file?*', second);
+    await press();
+    await until(p, () => /^Applied/.test(document.querySelector('#organize .orgBody h4')?.textContent || ''), undefined, 20000);
+    c = await api('/api/config');
+    check(t, lists() === 1 && tagged() === 'Halt/a.md,Halt/b.md' && await copies() === 1, `gone on with again: one collection, the tag on both files, one copy of the three left (${lists()}, ${tagged()}, ${await copies()})`);
+    const record = await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody ul.groupPlan li')].map((l) => l.textContent));
+    const once = (re) => record.filter((l) => re.test(l)).length === 1;
+    check(t, once(/put on files/) && once(/1 collection made: “Halt list”/) && once(/^2 copies taken off/), `the record says the tags, the collection and both copies, each once (${record.join(' | ')})`);
+    for (const x of await api('/api/config/copies')) await api('/api/config/copy?copy=' + encodeURIComponent(x.copy), 'DELETE');
+  }],
+  ['organize: another device changes things while Apply runs', async (t) => {
+    // MIGRATION-READINESS.md, G6: between Apply's steps another device adds to a tag the draft also adds to, makes a
+    // tag of its own, and adds to a collection. The hub refuses this device's stale lists (409); the reader brings the
+    // two together and sends again: Apply finishes, nothing of either device is lost, and nothing is asked (no clash).
+    const put = (f, body) => fetch(base + '/api/upload?path=' + encodeURIComponent(f), { method: 'POST', body });
+    for (const [f, text] of [['Both/a.md', '# Both A\n\nOne.\n'], ['Both/b.md', '# Both B\n\nTwo.\n']]) await put(f, text);
+    const c0 = await api('/api/config');
+    await api('/api/config', 'PUT', { base: c0.rev, tags: [...(c0.tags || []).filter((g) => !/^(shared|theirs)$/.test(g.tag)), { tag: 'shared', ts: 1, items: [{ label: 'a', target: 'Both/a.md', ts: 1 }] }],
+      collections: [...(c0.collections || []).filter((x) => x.id !== 'bothcoll'), { id: 'bothcoll', name: 'Both had', ts: 1, items: [{ target: 'attack.md', ts: 1 }] }] });
+    const p = await page(t);
+    await open(p, 'attack.md');
+    if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
+    await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => document.querySelector('#organize .orgTab.on'));
+    const tab = (name) => p.evaluate((n) => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith(n)).click(), name);
+    await tab('Files');
+    await until(p, () => document.querySelector('#organize .orgBar input[type="search"]'));
+    await p.fill('#organize .orgBar input[type="search"]', 'Both/');
+    await until(p, () => { const rows = [...document.querySelectorAll('#organize .orgSpace > .orgRow')]; return rows.length === 2 && rows.every((r) => r.dataset.path.startsWith('Both/')); }, undefined, 10000);
+    for (const f of ['Both/a.md', 'Both/b.md']) await p.evaluate((x) => document.querySelector(`#organize .orgSpace > .orgRow[data-path="${CSS.escape(x)}"] input[type="checkbox"]`).click(), f);
+    await until(p, () => /2 picked/.test(document.querySelector('#organize .orgSelBar')?.textContent || ''));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Tag…').click());
+    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await p.fill('#gate input', 'shared');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => b.textContent === 'Put on them').click());
+    await until(p, () => document.getElementById('gate').hidden);
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Collection…').click());
+    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await p.fill('#gate input', 'Both made');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => /Make it/.test(b.textContent)).click());
+    await until(p, () => document.getElementById('gate').hidden);
+    await tab('Changes');
+    await until(p, () => [...document.querySelectorAll('#organize .orgBody button.main')].some((b) => /^Apply/.test(b.textContent) && !b.disabled));
+    // The other device, just before this one's tags arrive, and again just before its collections do.
+    let tagsSent = 0, collsSent = 0;
+    const otherTags = async (route) => {
+      if (!tagsSent++) { const c = await api('/api/config'); await api('/api/config', 'PUT', { base: c.rev, tags: [...(c.tags || []).map((g) => (g.tag === 'shared' ? { ...g, items: [...g.items, { label: 'attack', target: 'attack.md', ts: Date.now() }] } : g)), { tag: 'theirs', ts: Date.now(), items: [{ label: 'b', target: 'Both/b.md', ts: Date.now() }] }] }); }
+      route.continue().catch(() => {});
+    };
+    const otherColls = async (route) => {
+      if (!collsSent++) { const c = await api('/api/config'); await api('/api/config', 'PUT', { base: c.rev, collections: (c.collections || []).map((x) => (x.id === 'bothcoll' ? { ...x, items: [...x.items, { target: 'shelf/top.md', ts: Date.now() }] } : x)) }); }
+      route.continue().catch(() => {});
+    };
+    await p.route('**/api/tags', otherTags);
+    await p.route('**/api/collections', otherColls);
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
+    await until(p, () => /^Applied/.test(document.querySelector('#organize .orgBody h4')?.textContent || '') || /^Stopped/.test(document.querySelector('#organize .orgApplying')?.textContent || ''), undefined, 30000);
+    const ended = await p.evaluate(() => (document.querySelector('#organize .orgBody h4')?.textContent || '') + ' ' + (document.querySelector('#organize .orgApplying')?.textContent || ''));
+    await p.unroute('**/api/tags', otherTags);
+    await p.unroute('**/api/collections', otherColls);
+    check(t, tagsSent >= 2 && collsSent >= 1 && /^Applied/.test(ended), `the hub refused this device's tags once (the other device's had arrived), the two were brought together and sent again, and Apply finished (${tagsSent} sends of tags, ${collsSent} of collections; “${ended.trim().slice(0, 120)}”)`);
+    const c = await api('/api/config'), items = (n) => ((c.tags || []).find((g) => g.tag === n)?.items || []).map((i) => i.target).sort().join();
+    check(t, items('shared') === 'Both/a.md,Both/b.md,attack.md' && items('theirs') === 'Both/b.md', `the tag has what both devices put under it, and the other device's own tag is there (#shared: ${items('shared')}; #theirs: ${items('theirs')})`);
+    const had = (c.collections || []).find((x) => x.id === 'bothcoll'), made = (c.collections || []).filter((x) => x.name === 'Both made');
+    check(t, made.length === 1 && had?.items.map((i) => i.target).sort().join() === 'attack.md,shelf/top.md', `the collection made here is on the hub once, and the other device's addition to another is kept (${made.length}; ${JSON.stringify(had?.items.map((i) => i.target))})`);
+    const asks = await p.evaluate(() => Object.keys(localStorage).filter((k) => /syncAsk/.test(k)).map((k) => localStorage.getItem(k)).filter((v) => v && v !== '[]' && v !== 'null'));
+    check(t, !asks.length, `nothing is asked of the user: no clash (${asks.join(' ').slice(0, 200)})`);
+    for (const x of await api('/api/config/copies')) await api('/api/config/copy?copy=' + encodeURIComponent(x.copy), 'DELETE');
+    const left = await api('/api/config');
+    await api('/api/config', 'PUT', { base: left.rev, tags: (left.tags || []).filter((g) => !/^(shared|theirs)$/.test(g.tag)), collections: (left.collections || []).filter((x) => x.id !== 'bothcoll' && x.name !== 'Both made') });
+  }],
+  ['organize: two devices, each with a draft', async (t) => {
+    // MIGRATION-READINESS.md, G6: a draft is the device's. Two devices each open Organize and draft (both put one tag
+    // on a file of their own, each also a tag of its own); the first applies, then the second, whose lists are older
+    // than the hub's by then: both drafts are on the hub whole, and neither device saw the other's draft before.
+    const put = (f, body) => fetch(base + '/api/upload?path=' + encodeURIComponent(f), { method: 'POST', body });
+    for (const [f, text] of [['Two/a.md', '# Two A\n\nOne.\n'], ['Two/b.md', '# Two B\n\nTwo.\n']]) await put(f, text);
+    const drafted = async (file, tags) => {
+      const p = await page(t);
+      await open(p, 'attack.md');
+      if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
+      await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+      await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+      await until(p, () => document.querySelector('#organize .orgTab.on'));
+      await p.evaluate(() => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith('Files')).click());
+      await until(p, () => document.querySelector('#organize .orgBar input[type="search"]'));
+      await p.fill('#organize .orgBar input[type="search"]', file);
+      await until(p, (f) => { const rows = [...document.querySelectorAll('#organize .orgSpace > .orgRow')]; return rows.length === 1 && rows[0].dataset.path === f; }, file, 10000);
+      await p.evaluate(() => document.querySelector('#organize .orgSpace > .orgRow input[type="checkbox"]').click());
+      await until(p, () => /1 picked/.test(document.querySelector('#organize .orgSelBar')?.textContent || ''));
+      for (const tag of tags) {
+        await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Tag…').click());
+        await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+        await p.fill('#gate input', tag);
+        await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => b.textContent === 'Put on them').click());
+        await until(p, () => document.getElementById('gate').hidden);
+      }
+      await p.evaluate(() => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith('Changes')).click());
+      await until(p, () => [...document.querySelectorAll('#organize .orgBody button.main')].some((b) => /^Apply/.test(b.textContent) && !b.disabled));
+      return p;
+    };
+    const apply = async (p) => {
+      await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
+      await until(p, () => /^Applied/.test(document.querySelector('#organize .orgBody h4')?.textContent || '') || /^Stopped/.test(document.querySelector('#organize .orgApplying')?.textContent || ''), undefined, 30000);
+      return p.evaluate(() => (document.querySelector('#organize .orgBody h4')?.textContent || '') + ' ' + (document.querySelector('#organize .orgApplying')?.textContent || ''));
+    };
+    const one = await drafted('Two/a.md', ['two-both', 'two-first']), other = await drafted('Two/b.md', ['two-both', 'two-second']);
+    const before = ((await api('/api/config')).tags || []).filter((g) => /^two-/.test(g.tag)).length;
+    const otherSees = await other.evaluate(() => document.querySelector('#organize .orgBody').textContent);
+    check(t, before === 0 && !/two-first/.test(otherSees) && /two-second/.test(otherSees), 'two devices have a draft each: nothing of either is on the hub, and neither shows the other’s');
+    const a = await apply(one);
+    const b = await apply(other);
+    const c = await api('/api/config'), items = (n) => ((c.tags || []).find((g) => g.tag === n)?.items || []).map((i) => i.target).sort().join();
+    check(t, /^Applied/.test(a) && /^Applied/.test(b), `both applied, the second over lists the first had changed (“${a.trim().slice(0, 60)}”; “${b.trim().slice(0, 60)}”)`);
+    check(t, items('two-both') === 'Two/a.md,Two/b.md' && items('two-first') === 'Two/a.md' && items('two-second') === 'Two/b.md', `both drafts are on the hub whole (#two-both: ${items('two-both')}; #two-first: ${items('two-first')}; #two-second: ${items('two-second')})`);
+    for (const x of await api('/api/config/copies')) await api('/api/config/copy?copy=' + encodeURIComponent(x.copy), 'DELETE');
+    const left = await api('/api/config');
+    await api('/api/config', 'PUT', { base: left.rev, tags: (left.tags || []).filter((g) => !/^two-/.test(g.tag)) });
   }],
   ['names by pattern', async (t) => {
     // Organize's names by pattern (22 November 2026, asked): the names of downloaded books matched by a pattern with
@@ -4725,6 +5446,68 @@ const checks = [
     await p.selectOption('#organize .orgPattern select[aria-label="Folder at the end"]', 'folder');
     await until(p, () => [...document.querySelectorAll('#organize .orgSpace > .orgRow .orgNewName')].some((x) => x.textContent === '→ 2019 - THE ART OF SORTING - Downloads.pdf'));
     check(t, true, 'its folder\'s name put at the end of the new name, before its ending');
+  }],
+  ['the search: nothing drawn for other words', async (t) => {
+    // MIGRATION-READINESS.md, G5 ("a result drawn over a newer query"): the lines found inside documents for the words
+    // typed before are not shown under new words while the hub has not answered for them, nor counted as theirs.
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('stale/elect.md'), { method: 'POST', body: '# Elect\n\nThe quorum elects a leader here.\n' });
+    const p = await page(t);
+    await open(p, 'attack.md');
+    const inner = () => p.evaluate(() => ({ lines: [...document.querySelectorAll('#found .hit small')].filter((x) => /, line \d+/.test(x.textContent)).length, said: document.querySelector('#found .sub')?.textContent || '' }));
+    await p.fill('#find', 'quorum');
+    await until(p, () => [...document.querySelectorAll('#found .hit small')].some((x) => /, line \d+/.test(x.textContent)), undefined, 10000);
+    const first = await inner();
+    // The hub slow to answer for the next words.
+    let held = null;
+    const slow = (route) => { held = route; };
+    await p.route('**/api/search**', slow);
+    await p.fill('#find', 'quorum elects zebra');
+    await p.waitForTimeout(700);   // past the wait before it asks: the hub has been asked, and has not answered
+    const between = await inner();
+    check(t, first.lines > 0 && held && between.lines === 0 && /Looking inside/.test(between.said) && !/in documents/.test(between.said), `while the hub has not answered for the new words, the old words' lines are not shown as theirs (${first.lines} before; ${JSON.stringify(between)})`);
+    await held.continue().catch(() => {});
+    await p.unroute('**/api/search**', slow);
+    await until(p, () => /Nothing found|in documents/.test(document.querySelector('#found .sub')?.textContent || ''), undefined, 10000);
+    const after = await inner();
+    check(t, after.lines === 0 && /Nothing found|0 lines in documents/.test(after.said), `then the answer for the new words (${after.said})`);
+    await p.fill('#find', '');
+  }],
+  ['organize: a tag locked on this device', async (t) => {
+    // MIGRATION-READINESS.md, G5 ("anything locked shown or changed"): a tag under a lock this device has not opened is
+    // listed by its name, as everywhere, but cannot be renamed in the draft, nor its parent with it (the hub would
+    // keep the locked one where it is); its files are not in the table.
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('Shut/s.md'), { method: 'POST', body: '# Shut\n\nKept shut.\n' });
+    const salt = Buffer.from('saltsaltsaltsalt').toString('base64'), hash = pbkdf2Sync('open sesame', Buffer.from(salt, 'base64'), 100000, 32, 'sha256').toString('base64');
+    const c0 = await api('/api/config');
+    await api('/api/config', 'PUT', { base: c0.rev, tags: [...(c0.tags || []).filter((g) => !/^shelter/.test(g.tag)), { tag: 'shelter', ts: 1, items: [{ label: 'a', target: 'attack.md', ts: 1 }] }, { tag: 'shelter:shut', ts: 1, items: [{ label: 's', target: 'Shut/s.md', ts: 1 }] }] });
+    await api('/api/config', 'PUT', { tagLocks: { 'shelter:shut': { salt, hash } } });
+    await api('/api/lock', 'POST', {});
+    const p = await page(t);
+    await open(p, 'attack.md');
+    await p.locator('#settingsBtn').click();
+    await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => document.querySelector('#organize .orgBar input[type="search"]'));
+    await p.fill('#organize .orgBar input[type="search"]', 'Shut/');
+    await until(p, () => !/sizes:/.test(document.querySelector('#organize .orgCount').textContent) && [...document.querySelectorAll('#organize .orgSpace > .orgRow')].every((r) => r.dataset.path.startsWith('Shut/')), undefined, 15000);
+    await p.waitForTimeout(400);
+    check(t, await p.evaluate(() => document.querySelectorAll('#organize .orgSpace > .orgRow').length === 0), 'the file under the locked tag is not in the table');
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent === 'Tags').click());
+    await until(p, () => [...document.querySelectorAll('#organize .orgTagLine')].some((l) => /shut/.test(l.textContent)));
+    const lineOf = (name) => p.evaluate((n) => { const l = [...document.querySelectorAll('#organize .orgTagLine')].find((x) => x.querySelector('button.qlink')?.textContent === n); return l ? { rename: !!l.querySelector('button.quiet'), said: l.querySelector('.orgShut')?.textContent || '' } : null; }, name);
+    const shut = await lineOf('shut'), parent = await lineOf('#shelter');
+    check(t, shut && !shut.rename && /locked: unlock it to rename it/.test(shut.said) && parent?.rename, `the locked tag is listed with no "rename…", and says why; its parent has one (${JSON.stringify([shut, parent])})`);
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgTagLine')].find((x) => x.querySelector('button.qlink')?.textContent === '#shelter').querySelector('button.quiet').click());
+    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await p.fill('#gate input', 'refuge');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => /Rename/.test(b.textContent)).click());
+    await until(p, () => /locked on this device/.test(document.querySelector('#gate')?.textContent || ''));
+    check(t, await p.evaluate(() => !document.getElementById('gate').hidden && !/Changes \(/.test(document.querySelector('#organize .orgTab:last-child').textContent)), 'its parent is not renamed while it is locked here: the dialog says to unlock it first, and nothing goes in the draft');
+    await p.keyboard.press('Escape');
+    await api('/api/unlock', 'POST', { target: '#shelter:shut', password: 'open sesame' });
+    await api('/api/config', 'PUT', { tagLocks: {} });
+    const left = await api('/api/config');
+    await api('/api/config', 'PUT', { base: left.rev, tags: (left.tags || []).filter((g) => !/^shelter/.test(g.tag)) });
   }],
   ['search terms', async (t) => {
     // The search by terms between ", " (22 November 2026, asked), each found as a string or as keywords: every term
@@ -4925,7 +5708,8 @@ const checks = [
     await api('/api/config', 'PUT', { tags: [{ tag: 'alpha', ts: 1, items: [{ label: 'Attack', target: 'attack.md' }] }] });
     const m = await page(t, PHONE), tagOf = async (n) => (await api('/api/config')).tags.find((g) => g.tag === n);
     const waitTag = async (n, ok) => { let g; for (let i = 0; i < 50; i++) { g = await tagOf(n); if (g && ok(g)) break; await m.waitForTimeout(100); } return g; };
-    const hold = (sel) => m.evaluate((q) => { const e = [...document.querySelectorAll(q)].find((x) => x.offsetWidth), r = e.getBoundingClientRect(), at = { bubbles: true, cancelable: true, clientX: r.left + 30, clientY: r.top + 8, pointerType: 'touch', pointerId: 1 }; e.dispatchEvent(new PointerEvent('pointerdown', at)); return new Promise((ok) => setTimeout(() => { e.dispatchEvent(new PointerEvent('pointerup', at)); e.dispatchEvent(new MouseEvent('click', at)); ok(); }, 650)); }, sel);
+    // The line is waited for first: pressed before it was drawn, there was nothing to hold (a whole run, 23 November 2026).
+    const hold = async (sel) => (await until(m, (q) => [...document.querySelectorAll(q)].some((x) => x.offsetWidth), sel)) && m.evaluate((q) => { const e = [...document.querySelectorAll(q)].find((x) => x.offsetWidth), r = e.getBoundingClientRect(), at = { bubbles: true, cancelable: true, clientX: r.left + 30, clientY: r.top + 8, pointerType: 'touch', pointerId: 1 }; e.dispatchEvent(new PointerEvent('pointerdown', at)); return new Promise((ok) => setTimeout(() => { e.dispatchEvent(new PointerEvent('pointerup', at)); e.dispatchEvent(new MouseEvent('click', at)); ok(); }, 650)); }, sel);
     const press = (sel) => m.evaluate((q) => [...document.querySelectorAll(q)].find((x) => x.offsetWidth).click(), sel);
     const swipe = (sel, by) => m.evaluate(([q, dy]) => { const e = document.querySelector(q), r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + 6; const ev = (type, yy) => e.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [new Touch({ identifier: 1, target: e, clientX: x, clientY: yy })], changedTouches: [new Touch({ identifier: 1, target: e, clientX: x, clientY: yy })] })); ev('touchstart', y); ev('touchmove', y + dy / 2); ev('touchmove', y + dy); ev('touchend', y + dy); }, [sel, by]);
     await open(m, 'styled.html');
@@ -5307,6 +6091,157 @@ const checks = [
     await open(p, 'transcript/lecture.md');
     await until(p, () => [...document.querySelectorAll('article.md img.held')].some((m) => !m.classList.contains('away') && m.naturalWidth === 64));
     check(t, (await look()).held === N, 'opened again, it is drawn again');
+  }],
+  ['after organize', async (t) => {
+    // MIGRATION-READINESS.md, G2: a migration through Organize's own dialog, then every kind of page, counted before
+    // and after. Last of the suite, since it makes a tag of every top folder of the scratch workspace. The workspace
+    // is the suite's (folders three deep, a book's sample, PDFs, an album and loose sound, pictures, HTML pages, clips
+    // with tags in their front matter, a folder with a front page), with a locked folder, an old collection inside
+    // another, a tag to rename and made-up notes (a highlight, a timestamp on a track, a link to another note) added.
+    const put = (f, body) => fetch(base + '/api/upload?path=' + encodeURIComponent(f), { method: 'POST', body });
+    for (const [f, text] of [['Vault2/FRONTPAGE.md', '# Vault two\n\nThe locked front.\n'], ['Vault2/inner/hidden.md', '# Hidden\n\nKept from other devices.\n'], ['Fronted/FRONTPAGE.md', '# Fronted\n\nThis folder’s own front page.\n'], ['Fronted/deep/er/leaf.md', '# Leaf\n\nThree folders down.\n']]) await put(f, text);
+    const salt = Buffer.from('saltsaltsaltsalt').toString('base64'), hash = pbkdf2Sync('open sesame', Buffer.from(salt, 'base64'), 100000, 32, 'sha256').toString('base64');
+    let c = await api('/api/config');
+    await api('/api/config', 'PUT', { base: c.rev, locks: { ...(c.locks || {}), Vault2: { salt, hash } },
+      tags: [...(c.tags || []).filter((g) => g.tag !== 'aftertag'), { tag: 'aftertag', ts: 1, items: [{ label: 'top', target: 'shelf/top.md', ts: 1 }] }],
+      collections: [...(c.collections || []).filter((x) => !/^after/.test(x.id)), { id: 'afterout', name: 'After outer', ts: 1, items: [{ target: 'attack.md', ts: 1 }] }, { id: 'afterin', name: 'After inner', parent: 'afterout', ts: 1, items: [{ target: 'shelf/top.md', ts: 1 }] }] });
+    const n1 = await api('/api/notes', 'POST', { doc: 'shelf/top.md', quote: 'Some text to read', text: 'A made-up note on the top' });
+    await api('/api/notes', 'POST', { doc: 'media/quiet.wav', media: { t: 3, stamp: true }, text: 'a named moment' });
+    await api('/api/notes', 'POST', { doc: 'shelf/notes-a/one.md', quote: 'Some text', text: `see [the top](ann:${n1.id})` });
+    const notesBy = async () => { const by = {}; for (const n of await api('/api/notes')) by[n.doc] = (by[n.doc] || 0) + 1; return by; };
+    const notesWas = await notesBy(), docsWas = (await api('/api/docs')).map((d) => d.path).sort();
+    const p = await page(t);
+    const KINDS = ['book', 'document', 'music', 'recording', 'picture', 'video', 'clip', 'web', 'code'];
+    const kinds = async () => {
+      const out = {};
+      for (const k of KINDS) {
+        await open(p, `kind:${k}/`);
+        await until(p, () => document.querySelector('.pane.active article .kindSays, .pane.active article p.sub'));
+        out[k] = await p.evaluate(() => { const s = document.querySelector('.pane.active article .kindSays'); return s ? Number(/^([\d,]+)/.exec(s.textContent)?.[1].replace(/,/g, '')) : 0; });
+      }
+      return out;
+    };
+    // The hub's sets of the same bytes fold copies into one thing on a Kind's page (step 8b), and reach a new device a
+    // moment after its list: counted before they came, the pictures were 9, and 5 after (the joint merge, 24 November
+    // 2026). So the hub's pass is waited for, then this device's having its sets, before anything is counted.
+    // (The pass is paused for the check, so the sets stay as counted; let go on again once the Kinds are counted after.)
+    for (let i = 0; i < 150; i++) { const ix = await api('/api/index').catch(() => null); if (!ix || (ix.busy === false && ix.files > 0 && ix.known === ix.files)) break; await new Promise((r) => setTimeout(r, 200)); }
+    await api('/api/index', 'POST', { pause: true }).catch(() => {});
+    const sameNow = ((await api('/api/same').catch(() => null))?.sets || []).filter((x) => Array.isArray(x) && x.length > 1).length;
+    await open(p, 'attack.md');
+    await until(p, async (n) => { const { store } = await import('/local.js'); const had = store.get('copies:' + store.get('hub:config')?.root); return (Array.isArray(had) ? had.length : 0) === n; }, sameNow, 30000).catch(() => {});
+    const kindsWas = await kinds();
+    check(t, Object.values(kindsWas).reduce((a, b) => a + b, 0) > 20 && kindsWas.document > 5 && kindsWas.music > 2 && kindsWas.picture >= 1 && kindsWas.clip >= 2, `before: every Kind's page counted (${JSON.stringify(kindsWas)})`);
+    // The migration, through the dialog, in one visit: the locked folder opened on this device first, as the user's
+    // would be to migrate it (the counts before and after are both taken with it locked).
+    await open(p, 'Vault2/FRONTPAGE.md');
+    await until(p, () => document.querySelector('.pane.active .lockbox input[type=password]'));
+    await p.fill('.pane.active .lockbox input[type=password]', 'open sesame');
+    await p.click('.pane.active .lockbox button.main');
+    await until(p, () => !document.querySelector('.pane.active .lockbox'), undefined, 10000);
+    const organize = async () => {
+      if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
+      await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+      await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+      await until(p, () => document.querySelector('#organize .orgTab.on'));
+    };
+    const tab = (name) => p.evaluate((n) => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith(n)).click(), name);
+    await organize();
+    await tab('Folders');
+    await until(p, () => [...document.querySelectorAll('#organize .orgFolder b')].some((b) => b.textContent === 'shelf/'));
+    const folders = await p.evaluate(() => [...document.querySelectorAll('#organize .orgFolder b')].map((b) => b.textContent));
+    for (const f of folders) {
+      await p.evaluate((name) => { const row = [...document.querySelectorAll('#organize .orgFolder')].find((r) => r.querySelector('b').textContent === name); const box = [...row.querySelectorAll('label.checkRow')].find((l) => /confirmed/.test(l.textContent))?.querySelector('input'); if (box && !box.checked) box.click(); }, f);
+      // Confirmed (a folder an earlier check made a tag already is confirmed and has nothing waiting).
+      await until(p, (name) => { const row = [...document.querySelectorAll('#organize .orgFolder')].find((r) => r.querySelector('b').textContent === name); return [...row.querySelectorAll('label.checkRow')].find((l) => /confirmed/.test(l.textContent))?.querySelector('input').checked; }, f);
+    }
+    check(t, folders.includes('Vault2/') && folders.includes('Fronted/') && folders.length >= 8, `every top folder is in Organize's Folders, each confirmed as a tag (${folders.join(' ')})`);
+    await tab('Tags');
+    await until(p, () => [...document.querySelectorAll('#organize .orgTagLine')].some((l) => /#aftertag/.test(l.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgTagLine')].find((l) => /#aftertag/.test(l.textContent)).querySelector('button.quiet').click());
+    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await p.fill('#gate input', 'kept:aftertag');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => /Rename/.test(b.textContent)).click());
+    await until(p, () => document.getElementById('gate').hidden);
+    await tab('Files');
+    await until(p, () => document.querySelector('#organize .orgBar input[type="search"]'));
+    await p.fill('#organize .orgBar input[type="search"]', 'shelf/notes-b/');
+    await until(p, () => { const rows = [...document.querySelectorAll('#organize .orgSpace > .orgRow')]; return rows.length === 2 && rows.every((r) => r.dataset.path.startsWith('shelf/notes-b/')); }, undefined, 10000);
+    for (const f of ['shelf/notes-b/x.md', 'shelf/notes-b/y.md']) await p.evaluate((x) => document.querySelector(`#organize .orgSpace > .orgRow[data-path="${CSS.escape(x)}"] input[type="checkbox"]`).click(), f);
+    await until(p, () => /2 picked/.test(document.querySelector('#organize .orgSelBar')?.textContent || ''));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Collection…').click());
+    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await p.fill('#gate input', 'After reading');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => /Make it/.test(b.textContent)).click());
+    await until(p, () => document.getElementById('gate').hidden);
+    await tab('Changes');
+    await until(p, () => [...document.querySelectorAll('#organize .orgBody button.main')].some((b) => /^Apply/.test(b.textContent) && !b.disabled));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
+    await until(p, () => /^Applied/.test(document.querySelector('#organize .orgBody h4')?.textContent || '') || /^Stopped/.test(document.querySelector('#organize .orgApplying')?.textContent || ''), undefined, 40000);
+    const said = await p.evaluate(() => (document.querySelector('#organize .orgApplying')?.textContent || '') + [...document.querySelectorAll('#organize .orgBody ul.groupPlan li')].map((l) => l.textContent).join(' | '));
+    c = await api('/api/config');
+    const tag = (n) => (c.tags || []).find((g) => g.tag.toLowerCase() === n.toLowerCase());
+    check(t, /folders? made/.test(said) && /renamed: #aftertag → #kept:aftertag/.test(said) && /collection made: “After reading”/.test(said), `applied, through the dialog (${said.slice(0, 400)})`);
+    check(t, tag('Vault2')?.items.some((i) => i.target === 'Vault2/') && !!c.tagLocks?.Vault2, `the locked folder, open on this device, is a locked tag that is open on this device too: Apply finished with it (${JSON.stringify(tag('Vault2')?.items.map((i) => i.target))})`);
+    await api('/api/lock', 'POST', {});
+    check(t, tag('shelf')?.items.some((i) => i.target === 'shelf/') && tag('shelf:notes-a') && tag('Fronted') && tag('kept:aftertag')?.items.some((i) => i.target === 'shelf/top.md') && !tag('aftertag'), `on the hub: the folders are tags, inner folders nested; the tag renamed under its parent (${(c.tags || []).map((g) => g.tag).join(' ')})`);
+    // Nothing lost: the hub's documents, and every Kind's count.
+    const docsNow = (await api('/api/docs')).map((d) => d.path).sort();
+    check(t, JSON.stringify(docsNow) === JSON.stringify(docsWas), `the hub lists the documents it listed before (${docsWas.length}, ${docsNow.length})`);
+    const kindsNow = await kinds();
+    await api('/api/index', 'POST', { pause: false }).catch(() => {});
+    check(t, JSON.stringify(kindsNow) === JSON.stringify(kindsWas), `every Kind's page counts what it counted before: no thing lost (${JSON.stringify(kindsNow)})`);
+    await open(p, 'kind:document/');
+    await until(p, () => document.querySelector('.pane.active .kindPage details.inboxFolder'));
+    const panels = await p.evaluate(() => [...document.querySelectorAll('.pane.active .kindPage > .panels > details.inboxFolder > summary')].map((x) => x.textContent.trim().split(/\s/)[0]));
+    const has = (n) => panels.some((x) => new RegExp('^#' + n + '\\d').test(x));
+    check(t, has('shelf') && has('Fronted') && has('kept') && !has('Vault2') && /^Untagged/.test(panels.at(-1)), `the Documents page has its things under the new tags, the locked one's not shown, “Untagged” last (${panels.join(' ')})`);
+    // A tag's page: what it holds, its folder's front page at its top.
+    await open(p, 'tag:Fronted/');
+    await until(p, () => /own front page/.test(document.querySelector('.pane.active .tagFront')?.textContent || ''));
+    check(t, true, 'a tag made of a folder shows that folder’s front page at the top of its page');
+    await open(p, 'tag:shelf/');
+    await until(p, () => document.querySelector('.pane.active article h1'));
+    const shelf = await p.evaluate(() => document.querySelector('.pane.active article').textContent);
+    check(t, /shelf/.test(shelf) && /notes-a/.test(shelf), `the tag's page names what is under it (${shelf.slice(0, 160).replace(/\s+/g, ' ')})`);
+    // The file list: the tags as a tree.
+    const tree = await p.evaluate(() => document.getElementById('tree').textContent);
+    check(t, /shelf/.test(tree) && /kept/.test(tree) && /After reading/.test(tree), 'the file list has the tags and the new collection');
+    // The collections: the new one, and the old ones, now groups of tags, still holding what they held.
+    const coll = (n) => (c.collections || []).find((x) => x.name === n);
+    const made = coll('After reading');
+    await open(p, `collection:${made?.id}/`);
+    await until(p, () => document.querySelector('.pane.active article h1')?.textContent === 'After reading' && document.querySelectorAll('.pane.active .collItems .thumb').length >= 2, undefined, 10000);
+    const held = await p.evaluate(() => [...document.querySelectorAll('.pane.active .collItems .thumb')].map((x) => x.dataset.item || x.dataset.path).sort().join(' '));
+    check(t, /x\.md/.test(held) && /y\.md/.test(held), `the collection made in Organize has its two files on its page (${held})`);
+    for (const [id, name, file] of [['afterout', 'After outer', 'attack.md'], ['afterin', 'After inner', 'top.md']]) {
+      await open(p, `collection:${id}/`);
+      await until(p, (n) => document.querySelector('.pane.active article h1')?.textContent === n, name);
+      await until(p, (f) => [...document.querySelectorAll('.pane.active article .thumb')].some((x) => (x.dataset.item || x.dataset.path || '').endsWith(f)), file, 10000);
+    }
+    check(t, coll('After outer')?.v === 2 && coll('After inner')?.v === 2, `the old collections, one inside the other, are groups of tags and their pages show what they held (${JSON.stringify([coll('After outer'), coll('After inner')].map((x) => ({ v: x?.v, own: x?.own, tags: x?.tags })))})`);
+    // The search: by a new tag's name.
+    await open(p, 'attack.md');
+    await p.fill('#find', '#kept:aftertag');
+    await until(p, () => document.querySelector('#found')?.textContent.length > 10, undefined, 10000);
+    const found = await p.evaluate(() => document.getElementById('found').textContent);
+    check(t, /aftertag/.test(found), `the search finds the renamed tag by its new name (${found.slice(0, 120).replace(/\s+/g, ' ')})`);
+    // Notes: on their documents as before, the highlight drawn, the link between notes there.
+    check(t, JSON.stringify(await notesBy()) === JSON.stringify(notesWas), `every note is on its document: the count for each as before (${JSON.stringify(notesWas)})`);
+    await open(p, 'shelf/top.md');
+    await until(p, () => document.querySelector('.pane.active article mark, .pane.active article .hl, .pane.active article [data-note]'), undefined, 10000);
+    check(t, true, 'the highlight is drawn on its document');
+    // Locks: the locked folder's tag is locked, and its files are not served once this device's unlock is ended.
+    c = await api('/api/config');
+    const shut = (await fetch(base + '/raw/Vault2/inner/hidden.md')).status;
+    check(t, !!c.tagLocks?.Vault2 && !!c.locks?.Vault2 && shut === 404, `the locked folder's tag is locked too, and the hub answers ${shut} for what is in it to a device without the password (${Object.keys(c.tagLocks || {}).join(' ')})`);
+    check(t, !(await api('/api/docs')).some((d) => d.path.startsWith('Vault2/')) && !JSON.stringify((c.tags || []).filter((g) => /^vault2/i.test(g.tag)).map((g) => g.items)).includes('hidden'), '  and lists nothing of it, in the documents or under its tag');
+    // Organize itself, after a reload.
+    await open(p, 'attack.md');
+    await organize();
+    await tab('Changes');
+    await until(p, () => /Applied/.test(document.querySelector('#organize .orgBody')?.textContent || ''));
+    check(t, await p.evaluate(() => !/begun and not finished/.test(document.querySelector('#organize .orgBody').textContent) && !!document.querySelector('#organize .orgKept, #organize .orgBody')), 'Organize, opened again after a reload, says what was applied and has nothing left to do');
   }],
 ];
 

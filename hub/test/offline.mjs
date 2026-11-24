@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,music,copies,writings,keys,spread,room runs only those parts (the contents button is in `kept`).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,music,copies,held,writings,keys,quick,spread,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -21,7 +21,7 @@ const work = join(repo, 'server-cpp', 'build', 'offline-test'), ws = join(work, 
 const port = Number(process.env.HUB_TEST_PORT || 4431), base = `http://localhost:${port}`;
 const results = [];
 const shots = process.env.HUB_TEST_SHOTS || '';   // a folder to put pictures of some steps in (the player's sheet), when asked
-const check = (ok, what) => { results.push((ok ? 'ok    ' : 'FAIL  ') + label + what); };
+const check = (ok, what) => { results.push((ok ? 'ok    ' : 'FAIL  ') + label + what); if (process.env.HUB_TEST_LIVE) console.log(results.at(-1)); };
 let label = '';   // which run of the checks (see run)
 
 // A PDF of three pages, each saying its number.
@@ -1783,6 +1783,169 @@ async function copiesOff(name, userAgent) {
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
+// One kept copy for each set of the same bytes (step 8b; REVIEW.md 175), with the hub's process stopped, on a phone: a
+// PDF, a sound file and a book, each at two paths with the same bytes. The first path of each is kept; keeping the second
+// fetches nothing (no /raw/ or /api/doc for it) and stores nothing under its own key: it is held by the first's copy. With
+// the hub off, the second opens from that copy. Removing the first sheds it (its bytes stay for the second, and the
+// first reads as not here); removing the second then lets both go. Then, with copies of both kept before the hub knew
+// them the same (its pass paused), "free second copies" in "On this device" compares them here and keeps one, and both
+// still open with the hub off.
+async function heldOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  const dir = join(ws, 'Held test');
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(join(dir, 'a'), { recursive: true });
+  mkdirSync(join(dir, 'b'), { recursive: true });
+  writeFileSync(join(dir, 'a', 'paper.pdf'), pdf());
+  writeFileSync(join(dir, 'b', 'same paper.pdf'), pdf());
+  writeFileSync(join(dir, 'a', 'tone.wav'), silence(3));
+  writeFileSync(join(dir, 'b', 'tone again.wav'), silence(3));
+  cpSync(join(ws, 'cs-learning.epub'), join(dir, 'a', 'book.epub'));
+  cpSync(join(ws, 'cs-learning.epub'), join(dir, 'b', 'book again.epub'));
+  const A = { pdf: 'Held test/a/paper.pdf', wav: 'Held test/a/tone.wav', book: 'Held test/a/book.epub' };
+  const B = { pdf: 'Held test/b/same paper.pdf', wav: 'Held test/b/tone again.wav', book: 'Held test/b/book again.epub' };
+  // Kept twice before the hub knew them the same (for "free second copies"): two more, the index paused meanwhile.
+  writeFileSync(join(dir, 'a', 'early.wav'), silence(2));
+  writeFileSync(join(dir, 'b', 'early too.wav'), silence(2));
+  mkdirSync(join(ws, '.hub-index'), { recursive: true });
+  writeFileSync(join(ws, '.hub-index', 'paused'), '');
+  await startHub();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const asked = [];
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const keys = () => p.evaluate(async () => { const { idb } = await import('/local.js'); return ((await idb.keys('docs')) || []).map(String); });
+  const under = async (path) => (await keys()).filter((k) => k.endsWith('|' + path) || k.includes('|' + path + '/'));
+  // A file's page opened, and its own keep button pressed (a book's: the whole book); then waited on until it says kept.
+  const firstPage = async (book) => { const j = await (await fetch(base + '/api/docs')).json(); return (j.docs || j).map((d) => d.path).find((x) => x.startsWith(book + '/') && /\.x?html$/i.test(x)); };
+  let watching = false;   // what the hub is asked while a keep button is pressed, and only then (opening a file reads it too)
+  p.on('request', (r) => { if (watching) asked.push(decodeURIComponent(r.url())); });
+  const keepBy = async (path) => {
+    const at = path.endsWith('.epub') ? await firstPage(path) : path;
+    if (!at) throw new Error('no page of ' + path + ' listed');
+    await p.goto(base + '/?doc=' + encodeURIComponent(at));
+    await until((x) => new URLSearchParams(location.search).get('doc') === x && document.querySelector('.pane.active .tab .keepB'), at, 20000);
+    await p.waitForLoadState('networkidle').catch(() => {});
+    watching = true;
+    await p.evaluate(() => { const b = document.querySelector('.pane.active .tab .keepB'); if (!b.classList.contains('kept')) b.click(); });
+    await until(() => document.querySelector('.pane.active .tab .keepB.kept'), null, 30000);
+    watching = false;
+  };
+  // A track pressed in the player's list (the player holds what was heard before), and its length shown: it read the file.
+  const plays = async (path, len, what) => {
+    try {
+      await p.goto(base + '/?doc=' + encodeURIComponent(path));
+      await until(() => document.querySelector('.pane.active .track, .pane.active .pl-time'), null, 20000);
+      if (!(await p.evaluate((x) => !!document.querySelector(`.pane.active .track[data-path="${x}"]`), path))) await p.evaluate(() => [...document.querySelectorAll('.pane.active .qlink')].find((b) => b.textContent === 'show as a flat list')?.click());
+      await until((x) => document.querySelector(`.pane.active .track[data-path="${x}"]`), path, 10000).catch(() => {});
+      await p.evaluate((x) => document.querySelector(`.pane.active .track[data-path="${x}"]`)?.click(), path);
+      await until(([x, l]) => document.querySelector('.pane.active .now')?.textContent.includes(x.split('/').pop()) && document.querySelector('.pane.active .pl-time')?.textContent.endsWith(' / ' + l), [path, len], 15000);
+      check(true, what);
+    } catch { check(false, what + '  [' + ((await p.evaluate(() => ({ now: document.querySelector('.pane.active .now')?.textContent, time: document.querySelector('.pane.active .pl-time')?.textContent })).catch(() => ({}))) && JSON.stringify(await p.evaluate(() => ({ now: document.querySelector('.pane.active .now')?.textContent, time: document.querySelector('.pane.active .pl-time')?.textContent })).catch(() => ({})))) + ']'); }
+  };
+  const dropBy = async (path) => {
+    const at = path.endsWith('.epub') ? await firstPage(path) : path;
+    await p.goto(base + '/?doc=' + encodeURIComponent(at));
+    await until(() => document.querySelector('.pane.active .tab .keepB.kept'), null, 20000);
+    await p.evaluate(() => document.querySelector('.pane.active .tab .keepB').click());
+    await until(() => !document.querySelector('.pane.active .tab .keepB.kept'), null, 20000);
+  };
+  const opens = async (path, test, what) => {
+    try { await p.goto(base + '/?doc=' + encodeURIComponent(path)); await until(test, null, 20000); check(true, what); }
+    catch { check(false, what + '  [' + ((await p.evaluate(() => document.getElementById('panes')?.innerText.slice(0, 160)).catch(() => '')) || '').replace(/\s+/g, ' ') + ']'); }
+  };
+  const pdfDrawn = () => document.querySelector('.pdfpage canvas') && /Offline page 1/.test(document.querySelector('.pdftext')?.textContent || '');
+  const wavRead = () => /0:00 \/ 0:03/.test(document.getElementById('panes').innerText);
+  const bookShown = () => document.querySelector('#panes article p, #panes iframe') && !/not on this device|not reachable/.test(document.getElementById('panes').innerText);
+  try {
+    await p.goto(base + '/');
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) { await p.goto(base + '/'); await p.evaluate(() => navigator.serviceWorker.ready); }
+    // Both early tracks kept with the index paused: no set known, so each is fetched and kept as its own.
+    await keepBy('Held test/a/early.wav');
+    await keepBy('Held test/b/early too.wav');
+    check((await under('Held test/a/early.wav')).length === 1 && (await under('Held test/b/early too.wav')).length === 1, 'kept before the hub knew them the same, each has a copy of its own');
+    await fetch(base + '/api/index', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pause: false }) });
+    let sets = [];
+    for (let i = 0; i < 120; i++) {
+      const st = await (await fetch(base + '/api/index')).json();
+      sets = (await (await fetch(base + '/api/same')).json()).sets || [];
+      if (!st.busy && st.whole && sets.length >= 4) break;
+      await new Promise((ok) => setTimeout(ok, 500));
+    }
+    const pairs = [[A.pdf, B.pdf], [A.wav, B.wav], [A.book, B.book], ['Held test/a/early.wav', 'Held test/b/early too.wav']];
+    check(pairs.every(([a, b]) => sets.some((s) => s.includes(a) && s.includes(b))), `the hub's pass finds each pair the same (${sets.length} sets)`);
+    // The sets reach the page (asked after the list, at most every 20 s): a fresh start asks at once.
+    await p.goto(base + '/');
+    await p.waitForFunction(async () => { const { store } = await import('/local.js'); const root = (await (await fetch('/api/config')).json()).root; return (store.get('copies:' + root) || []).length >= 4; }, null, { timeout: 40000, polling: 500 });
+    // The first of each pair kept, then the second: the second fetches nothing and stores nothing of its own.
+    for (const k of ['pdf', 'wav', 'book']) await keepBy(A[k]);
+    asked.length = 0;
+    for (const k of ['pdf', 'wav', 'book']) await keepBy(B[k]);
+    const fetched = asked.filter((u) => /\/raw\/Held test\/b\/|\/api\/doc\?path=Held test\/b\//.test(u));
+    check(!fetched.length, `keeping the second path of each fetched none of it (${fetched.slice(0, 3).join(', ') || 'nothing'}; asked the hub's SHA-256: ${asked.filter((u) => /\/api\/sha256/.test(u)).length})`);
+    const own = [];
+    for (const k of ['pdf', 'wav', 'book']) own.push(...(await under(B[k])));
+    check(!own.length, `nothing is stored under the second paths' own keys (${own.length})`);
+    const marks = [];
+    for (const k of ['pdf', 'wav']) { await p.goto(base + '/?doc=' + encodeURIComponent(B[k])); marks.push(await until(() => document.querySelector('.pane.active .tab .keepB.kept')?.title || '', null, 15000).then((h) => h.jsonValue()).catch(() => '')); }
+    check(marks.every((t) => /^On this device \(the same file as “(paper\.pdf|tone\.wav)”, Held test\/a: kept once\)/.test(t)), `each held path says it is on this device, the same file as the first, kept once (${marks.map((t) => t.slice(0, 70)).join(' | ')})`);
+    const bPage = await firstPage(B.book);
+    await p.waitForTimeout(500);
+    await stopHub();
+    // With the hub off, the second paths open from the first's copies.
+    await opens(B.pdf, pdfDrawn, 'with the hub off, the held PDF opens, its text drawn');
+    await opens(B.wav, wavRead, 'the held sound file is loaded into the player');
+    await opens(bPage, bookShown, `a page of the held book shows (${bPage})`);
+    // Removing the first PDF: shed (its bytes stay for the second), the first reads as not here, the second still opens.
+    await dropBy(A.pdf);
+    check((await under(A.pdf)).length === 1, 'the first PDF removed by hand stays stored, for the path that holds it');
+    const said = await p.evaluate(() => document.body.textContent.match(/“paper\.pdf” is off this device[^)]*\)?[^:]*/)?.[0] || '');
+    check(/same paper\.pdf/.test(said) && /same bytes/.test(said), `the reader says so, naming the other path (${said.slice(0, 140)})`);
+    check(await p.evaluate(() => !document.querySelector('.pane.active .tab .keepB.kept')), 'the first PDF reads as not on this device');
+    await opens(B.pdf, pdfDrawn, 'the second still opens from it, the hub off');
+    // Removing the second: both go.
+    await dropBy(B.pdf);
+    check(!(await under(A.pdf)).length && !(await under(B.pdf)).length, 'removing the second lets the copy go: nothing of either is stored');
+    // The order the other way: the second removed first lets only its hold go.
+    await dropBy(B.wav);
+    check((await under(A.wav)).length === 1, 'removing a held path takes only its hold, never its holder\'s bytes');
+    await opens(A.wav, wavRead, 'and the first still plays');
+  } catch (e) { check(false, 'held: ' + e.message.split('\n')[0] + ' ' + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
+  // "free second copies": the two early tracks, each kept as its own, are made one with the hub in reach.
+  try {
+    await startHub();
+    await p.goto(base + '/');
+    await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000);
+    await p.click('#mFiles');
+    await p.click('#settingsBtn');
+    await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /everything on this device/.test(b.textContent))?.click());
+    await until(() => /Copies kept here/.test(document.getElementById('gate').innerText) && !/Measuring/.test(document.getElementById('gate').innerText), null, 20000);
+    const offer = await p.evaluate(() => [...document.querySelectorAll('#gate p')].find((x) => /second cop/.test(x.textContent))?.textContent || '');
+    check(/^1 copy here is a second copy/.test(offer), `"On this device" offers to free the one second copy, with its room as measured (${offer})`);
+    // A refusal to write which path reads which: nothing is let go of.
+    await p.evaluate(async () => { const { local } = await import('/local.js'); window.__saved = local.saved; local.saved = async () => false; });
+    const press = () => p.evaluate(() => { const b = [...document.querySelectorAll('#gate p button')].find((x) => /^free|free them\?/.test(x.textContent)); b?.click(); return b?.textContent; });
+    await press(); await press();
+    await until(() => /could not be written here/.test(document.getElementById('gate').innerText), null, 20000);
+    check((await under('Held test/a/early.wav')).length === 1 && (await under('Held test/b/early too.wav')).length === 1, 'the hold not written: both copies stay');
+    await p.evaluate(async () => { const { local } = await import('/local.js'); local.saved = window.__saved; });
+    await press(); await press();
+    await until(() => /second copy freed/.test(document.getElementById('gate').innerText), null, 20000);
+    const left = (await under('Held test/a/early.wav')).length + (await under('Held test/b/early too.wav')).length;
+    check(left === 1, `freed: one copy stays for both paths (${left} stored)`);
+    await stopHub();
+    await plays('Held test/a/early.wav', '0:02', 'with the hub off, the first early track plays');
+    await plays('Held test/b/early too.wav', '0:02', 'and the second, from the same copy');
+  } catch (e) { check(false, 'free second copies: ' + e.message.split('\n')[0] + ' ' + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
+  rmSync(dir, { recursive: true, force: true });
+  rmSync(join(ws, '.hub-index', 'paused'), { force: true });
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
 // Kinds and the short home (21 November 2026, asked; app.js, kindBody, shortHome, drawKinds; js/kinds.js), with the
 // hub's process stopped, on a phone: the front page is short (the inbox's line, a tile for each Kind, the collections
 // last added to, the apps) with the folders one press away; a Kind's page has what is of that Kind under its tags, the
@@ -2298,6 +2461,10 @@ async function organizeOff(name, userAgent) {
   ctx.setDefaultTimeout(15000);
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errors.push(e.message));
+  const away = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block', ...(userAgent ? { userAgent } : {}) });
+  away.setDefaultTimeout(15000);
+  const q = await away.newPage();
+  q.on('pageerror', (e) => errors.push(e.message));
   const until = (pg, fn, arg, timeout = 15000) => pg.waitForFunction(fn, arg, { timeout });
   const start = async () => { await p.goto(base + '/'); await until(p, () => document.querySelector('#tree .file, #tree summary'), null, 20000); };
   const openOrg = async () => {
@@ -2311,6 +2478,9 @@ async function organizeOff(name, userAgent) {
     await start();
     await p.evaluate(() => navigator.serviceWorker.ready);
     if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    // A second device opens the hub now, and is then away through all that follows (MIGRATION-READINESS.md, G6).
+    await q.goto(base + '/');
+    await until(q, () => document.querySelector('#tree .file, #tree summary'), null, 20000);
     await stopHub();
     await start();
     await openOrg();
@@ -2336,7 +2506,48 @@ async function organizeOff(name, userAgent) {
     await until(p, () => /^Applied/.test(document.querySelector('#organize .orgBody h4')?.textContent || ''), null, 20000);
     const c = await fetch(base + '/api/config').then((r) => r.json());
     check(c.tags?.some((g) => g.tag === 'sorted-offline' && g.items.some((it) => decodeURIComponent(it.target) === path)), `  the hub back: Apply is offered again and writes it (${(c.tags || []).map((g) => g.tag).join(', ')})`);
+    // The device that was away through the Apply comes back with a tag of its own, made while it was out of reach
+    // (written into its store as the reader writes a change it could not send): it arrives, and what Organize applied
+    // is not undone by the older lists that device held.
+    await q.evaluate(async () => {
+      const { store } = await import('/local.js');
+      const root = store.get('hub:config')?.root, at = Date.now();
+      store.set('groups:' + root, [...(store.get('groups:' + root) || []), { tag: 'away-through-it', ts: at, items: [{ label: 'paper', target: 'kept/paper.pdf', ts: at }] }]);
+      store.set('groupsDue:' + root, true);
+    });
+    await q.goto(base + '/');
+    await until(q, () => document.querySelector('#tree .file, #tree summary'), null, 20000);
+    let c2;
+    for (let i = 0; i < 80; i++) { c2 = await fetch(base + '/api/config').then((r) => r.json()); if (c2.tags?.some((g) => g.tag === 'away-through-it')) break; await q.waitForTimeout(250); }
+    check(c2.tags?.some((g) => g.tag === 'away-through-it' && g.items.some((it) => it.target === 'kept/paper.pdf')), `a device away through the Apply comes back: its own tag reaches the hub (${(c2.tags || []).map((g) => g.tag).join(', ')})`);
+    check(c2.tags?.some((g) => g.tag === 'sorted-offline' && g.items.some((it) => decodeURIComponent(it.target) === path)), '  and what Organize applied is not undone by it');
+    const due = await q.evaluate(async () => { const { store } = await import('/local.js'); return store.get('groupsDue:' + store.get('hub:config')?.root); });
+    check(due === false, '  nothing left to send from it');
+    // After the migration, on the phone (MIGRATION-READINESS.md, G2): the tag Organize wrote is set to auto-download;
+    // the phone fetches what is under it by itself, read back from its own store; then, the hub's process stopped, the
+    // file opens from that copy and Organize still says what was applied.
+    const kept = (f) => p.evaluate(async (f) => { const { store, idb } = await import('/local.js'); return (await idb.size('docs', store.get('hub:config')?.root + '|' + f)) || 0; }, f);
+    const had = await kept(path);
+    await json('/api/config', 'PUT', { base: c2.rev, autoKeep: [{ target: '#sorted-offline', on: true, ts: Date.now() }] });
+    await start();
+    for (let i = 0; i < 150 && !(await kept(path)); i++) await p.waitForTimeout(200);
+    check(await kept(path) > 0, `after the migration, a tag it wrote set to auto-download: the phone keeps what is under it, read back (${path}; ${had ? 'kept before too' : 'not kept before'})`);
+    await stopHub();
+    await p.goto(base + '/?doc=' + encodeURIComponent(path));
+    await until(p, () => document.querySelector('#tree .file, #tree summary'), null, 20000);
+    await until(p, () => document.querySelector('#panes .pane.active iframe, #panes .pane.active article, #panes .pane.active canvas, #panes .pane.active audio, #panes .pane.active img'), null, 20000);
+    check(await p.evaluate(() => !/not been kept on this device/.test(document.querySelector('#panes .pane.active').textContent)), '  with the hub stopped, it opens from that copy');
+    await start();
+    if (await p.evaluate(() => !document.getElementById('settings').hidden && ![...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)))) await p.evaluate(() => document.getElementById('settingsBtn').click());
+    if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.evaluate(() => document.getElementById('settingsBtn').click());
+    await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => document.querySelector('#organize .orgTab'));
+    await tab('Changes');
+    await until(p, () => /Applied/.test(document.querySelector('#organize .orgBody')?.textContent || ''));
+    check(true, '  and Organize, the hub still stopped, says what was applied');
   } catch (e) { check(false, 'organize: ' + e.message.split('\n')[0] + ' ' + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
+  await away.close();
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
@@ -2710,29 +2921,52 @@ async function keysOff(name) {
     await setTheme();
     const t0 = await theme();
     await p.keyboard.press('Control+8');
-    await until(() => document.querySelector('#gate:not([hidden]) .keyPick'));
+    await until(() => document.querySelector('#gate:not([hidden]) .lookMenu'));
     await settle(200);
-    const onIt = await p.evaluate(() => { const at = document.querySelector('#gate .pickLine[aria-selected="true"]'); return at === document.activeElement && at.querySelector('.pickName').textContent === document.getElementById('theme').selectedOptions[0].text; });
-    check(onIt && (await theme()) === t0, `Ctrl+8 opens on the theme in use (${t0}), nothing changed by opening it`);
+    const onIt = await p.evaluate(() => { const at = document.querySelector('#gate .lookList [aria-checked="true"]'); return at === document.activeElement && at.querySelector('.pickName').textContent === document.getElementById('theme').selectedOptions[0].text; });
+    check(onIt && (await theme()) === t0, `Ctrl+8 opens the look on the theme in use (${t0}), nothing changed by opening it`);
+    const holds = await p.evaluate(() => { const m = document.querySelector('#gate .lookMenu'); return { heads: [...m.querySelectorAll('.lookSec h3')].map((h) => h.textContent), has: ['contrastToggle', 'softToggle', 'themeMode', 'themeFrame', 'fontToggle', 'uiFont', 'bigger', 'smaller', 'roomyToggle'].filter((id) => m.contains(document.getElementById(id))).length, sw: m.querySelectorAll('.lookSw').length, themes: document.getElementById('theme').options.length, cols: new Set([...m.querySelectorAll('.lookSec')].map((s) => Math.round(s.getBoundingClientRect().left))).size }; });
+    check(holds.has === 9 && holds.sw === holds.themes && holds.heads.includes('Text') && holds.heads.includes('Panes and frame') && holds.heads.includes('Over any theme') && holds.cols >= 3, `  it holds every theme with its colours, the panes, high contrast and the rest, the typefaces and the size, in columns (${JSON.stringify(holds)})`);
+    if (process.env.HUB_TEST_SHOTS) await p.screenshot({ path: `${process.env.HUB_TEST_SHOTS}/look-desktop.png` });
+    const fsA = await fs();
+    await p.click('#gate .lookMenu #bigger');
+    check((await fs()) !== fsA, `  A+ in it makes the text larger (${fsA} → ${await fs()})`);
+    await p.click('#gate .lookMenu #smaller');
+    await p.focus('#gate .lookList [aria-checked="true"]');
     await p.keyboard.press('ArrowDown');
     const t1 = await theme();
     await p.keyboard.press('Shift+Slash');
-    check(await p.evaluate(() => !!document.querySelector('#gate:not([hidden]) .keyPick')), '  "?" over it does not close it (a dialog\'s keys are its own)');
+    check(await p.evaluate(() => !!document.querySelector('#gate:not([hidden]) .lookMenu')), '  "?" over it does not close it (a dialog\'s keys are its own)');
     await p.keyboard.press('Escape');
     check(t1 !== t0 && (await theme()) === t0 && await p.evaluate(() => document.getElementById('gate').hidden), `Ctrl+8: the arrows try a theme (${t1}), Escape puts back ${t0}`);
+    check(await p.evaluate(() => ['contrastToggle', 'themeMode', 'fontToggle', 'bigger'].every((id) => document.getElementById('sideTools').contains(document.getElementById(id)))), '  and the settings\' controls it lent are back in the settings');
     await p.keyboard.press('Control+8');
-    await until(() => document.querySelector('#gate:not([hidden]) .keyPick'));
+    await until(() => document.querySelector('#gate:not([hidden]) .lookMenu'));
     await settle(200);
     await p.keyboard.press('ArrowDown');
     await p.focus('#gate .card > .x');
     await p.keyboard.press('Enter');
     check((await theme()) === t0 && await p.evaluate(() => document.getElementById('gate').hidden), '  Enter on its "close" closes it, putting back the theme there was');
     await p.keyboard.press('Control+8');
-    await until(() => document.querySelector('#gate:not([hidden]) .keyPick'));
+    await until(() => document.querySelector('#gate:not([hidden]) .lookMenu'));
+    await settle(200);
     await p.keyboard.press('ArrowDown'); await p.keyboard.press('ArrowDown');
     const t2 = await theme();
     await p.keyboard.press('Enter');
-    check((await theme()) === t2 && await p.evaluate((t) => localStorage.getItem('theme')?.includes(t), t2), `  and Enter keeps one (${t2})`);
+    const stays = await p.evaluate(() => !document.getElementById('gate').hidden);
+    await p.keyboard.press('Escape');
+    check(stays && (await theme()) === t2 && await p.evaluate((t) => localStorage.getItem('theme')?.includes(t), t2), `  and Enter keeps one (${t2}), the look staying open; Escape then leaves it`);
+    await p.setViewportSize({ width: 390, height: 844 });
+    await settle(300);
+    await p.keyboard.press('Control+8');
+    await until(() => document.querySelector('#gate:not([hidden]) .lookMenu'));
+    await settle(300);
+    const sheet = await p.evaluate(() => { const c = document.querySelector('#gate .lookMenu'), r = c.getBoundingClientRect(); return { cols: new Set([...c.querySelectorAll('.lookSec')].map((s) => Math.round(s.getBoundingClientRect().left))).size, foot: Math.round(innerHeight - r.bottom), wide: Math.round(r.width), scrolls: c.scrollHeight > c.clientHeight, over: document.documentElement.scrollWidth > innerWidth }; });
+    if (process.env.HUB_TEST_SHOTS) await p.screenshot({ path: `${process.env.HUB_TEST_SHOTS}/look-phone.png` });
+    await p.keyboard.press('Escape');
+    await p.setViewportSize({ width: 1300, height: 860 });
+    await settle(300);
+    check(sheet.cols === 1 && sheet.foot <= 1 && sheet.wide === 390 && sheet.scrolls && !sheet.over, `  on a phone, the look is a sheet at the foot, one column that scrolls (${JSON.stringify(sheet)})`);
     await setTheme(tOrig);
 
     // ⌘3: the tag box on what is open, a collection at its foot.
@@ -2856,6 +3090,193 @@ async function keysOff(name) {
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
+// The phone's ways to what has a key (23 November 2026, asked; `TODO.md`, "Phone ways for the keyboard shortcuts"): the
+// quick row over the note box, "Highlight" for words selected, the title swiped for the tabs, close with Undo, the
+// look's theme kept as it closes, "#" with nothing highlighted, "?" saying the phone's ways, the row folding on scroll.
+// At a phone's size, touch, with the hub's process stopped.
+async function quickOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  writeFileSync(join(ws, 'kept', 'reading.md'), '# Reading with keys\n\nThe first paragraph has enough words in it to be selected for a highlight here.\n\nThe second paragraph also has enough words in it to be selected for a note.\n\n' + Array.from({ length: 60 }, (_, i) => `Paragraph ${i + 3} is here so that the page is long enough to be scrolled on a phone.`).join('\n\n') + '\n');
+  await startHub();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary, #seek'), null, 20000); };
+  const settle = (ms = 400) => p.waitForTimeout(ms);
+  const row = () => p.evaluate(() => { const r = document.getElementById('quickRow'); return { shown: !!r && getComputedStyle(r).display !== 'none' && !r.classList.contains('folded'), folded: !!r?.classList.contains('folded'), keys: r ? [...r.querySelectorAll('button')].filter((b) => !b.hidden).map((b) => b.dataset.key) : [] }; });
+  const tabsNow = () => p.evaluate(() => [...document.querySelectorAll('#panes .pane.active .tab')].map((t) => t.title));
+  const front = () => p.evaluate(() => document.querySelector('#panes .pane.active .tab.active')?.title || '');
+  // On a document the row is out only once ⚡ (#bareQuick) is pressed (24 November 2026, asked); elsewhere it is there.
+  const shut = () => p.evaluate(() => document.getElementById('quickRow').classList.contains('shut'));
+  const tapKey = async (k) => { if (await shut()) { await p.tap('#bareQuick'); await settle(300); } await p.tap(`#quickRow button[data-key="${k}"]`); };
+  const swipe = (sel, dx) => p.evaluate(({ sel, dx }) => {
+    const t = document.querySelector(sel), r = t.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    const touch = (cx) => new Touch({ identifier: 1, target: t, clientX: cx, clientY: y });
+    t.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [touch(x)], changedTouches: [touch(x)] }));
+    const end = new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [], changedTouches: [touch(x + dx)] });
+    t.dispatchEvent(end);
+    if (!end.defaultPrevented) t.click();   // a browser clicks after a touch it was not told to drop
+    return end.defaultPrevented;
+  }, { sel, dx });
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    await p.click('#mFiles');
+    await p.click('#settingsBtn');
+    const keep = p.locator('button', { hasText: 'keep all documents' });
+    if (await keep.count()) await keep.first().evaluate((x) => x.click());
+    await settle(200);
+    await until(() => { const line = [...document.querySelectorAll('#settings .sub')].find((d) => d.textContent.includes(' documents copied')); const m = line && /(\d+) of (\d+)/.exec(line.textContent); return m && m[1] === m[2]; }, null, 60000)
+      .catch(async () => { throw new Error('not all documents kept: ' + await p.evaluate(() => document.getElementById('settings').innerText.replace(/\s+/g, ' ').slice(0, 900))); });
+    await p.click('#mFiles').catch(() => {});
+    await settle(1000);
+    await stopHub();
+
+    await start('kept/reading.md');
+    await until(() => document.querySelectorAll('#panes .pane.active article p').length >= 2, null, 20000);
+    await settle(600);
+    const asked = await p.evaluate(() => ({ row: getComputedStyle(document.getElementById('quickRow')).display, quick: getComputedStyle(document.getElementById('bareQuick')).display }));
+    if (shots) await p.screenshot({ path: join(shots, 'quick-asked.png') });
+    await p.tap('#bareFull');   // full screen: ⚡ beside its toggle still
+    await settle(500);
+    const full = await p.evaluate(() => ({ bare: document.body.classList.contains('bare'), quick: getComputedStyle(document.getElementById('bareQuick')).display, row: getComputedStyle(document.getElementById('quickRow')).display }));
+    await p.tap('#bareQuick');
+    await settle(300);
+    const fullOut = await p.evaluate(() => getComputedStyle(document.getElementById('quickRow')).display);
+    if (shots) await p.screenshot({ path: join(shots, 'quick-full.png') });
+    await p.tap('#bareQuick');
+    await p.tap('#bareFull');
+    await settle(500);
+    check(full.bare && full.quick !== 'none' && full.row === 'none' && fullOut !== 'none', `  in full screen too: ⚡ beside its toggle, the row out once pressed (${JSON.stringify(full)}, ${fullOut})`);
+    await p.tap('#bareQuick');
+    await settle(300);
+    const r0 = await row();
+    check(asked.row === 'none' && asked.quick !== 'none', `on a document the row is not out until ⚡ at the page's top left is pressed (${JSON.stringify(asked)})`);
+    check(r0.shown && ['find', 'themes', 'apps', 'notes', 'closeTab', 'settings'].every((k) => r0.keys.includes(k)) && !r0.keys.includes('nextTab'), `the quick row is over the idle note box, its tab steps away with one tab (${r0.keys.join(' ')})`);
+    if (shots) await p.screenshot({ path: join(shots, 'quick-row.png') });
+
+    // Words selected: the row goes, "Save note" is "Highlight" and highlights.
+    const marks = () => p.evaluate(() => document.querySelectorAll('#panes .pane.active article mark').length);
+    const m0 = await marks();
+    await p.evaluate(() => {
+      const para = document.querySelectorAll('#panes .pane.active article p')[0], t0 = para.firstChild, r = document.createRange();
+      r.setStart(t0, 4); r.setEnd(t0, 30);
+      getSelection().removeAllRanges(); getSelection().addRange(r);
+      document.dispatchEvent(new Event('selectionchange'));
+      para.closest('article').dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    });
+    await until(() => document.getElementById('send').textContent === 'Highlight' && getComputedStyle(document.getElementById('send')).display !== 'none', null, 8000).catch(() => {});
+    const sel = await p.evaluate(() => ({ send: document.getElementById('send').textContent, row: getComputedStyle(document.getElementById('quickRow')).display }));
+    if (shots) await p.screenshot({ path: join(shots, 'quick-highlight.png') });
+    await p.evaluate(() => document.getElementById('flyout').hidden || document.dispatchEvent(new Event('noop')));
+    await p.tap('#send');
+    await until((m) => document.querySelectorAll('#panes .pane.active article mark').length > m, m0, 8000).catch(() => {});
+    const m1 = await marks();
+    check(sel.send === 'Highlight' && sel.row === 'none' && m1 > m0, `  words selected: the row makes way, "Save note" reads "Highlight" and highlights them (${JSON.stringify(sel)}, marks ${m0} → ${m1})`);
+    await p.evaluate(() => { document.getElementById('input').value = 'typed'; document.getElementById('input').dispatchEvent(new Event('input')); });
+    check(await p.evaluate(() => document.getElementById('send').textContent) === 'Save note', '  and with words typed it is "Save note" again');
+    await p.evaluate(() => { document.getElementById('input').value = ''; document.getElementById('input').dispatchEvent(new Event('input')); document.getElementById('input').blur(); });
+    await p.evaluate(() => { getSelection().removeAllRanges(); document.querySelector('#panes .pane.active article')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); });
+    await p.keyboard.press('Escape');
+    await settle(600);
+
+    // "#" with nothing highlighted: what is open, and a collection under it (⌘3's).
+    await p.evaluate(() => { document.activeElement?.blur?.(); });
+    await settle(400);
+    const tagNow = await p.evaluate(() => { const b = document.getElementById('tagBtn'); b.click(); const a = document.getElementById('tagAsk'); return { open: !a.hidden, coll: !!a.querySelector('.tagColl') }; });
+    await p.keyboard.press('Escape');
+    await p.evaluate(() => { const a = document.getElementById('tagAsk'); if (!a.hidden) a.querySelector('.x, button[aria-label="Close"]')?.click(); });
+    await settle(300);
+    check(tagNow.open, `  "#" on the idle line opens the tag box (${JSON.stringify(tagNow)})`);
+
+    // Apps from the row, Music opened: two tabs, the steps there.
+    await settle(400);
+    await tapKey('apps');
+    await until(() => document.querySelector('#gate:not([hidden]) .appCard'));
+    const cardName = await p.evaluate(() => { const c = [...document.querySelectorAll('#gate .appCard')].find((x) => /^Music$/.test(x.querySelector('.pickName')?.textContent || '')) || document.querySelector('#gate .appCard'); c.click(); return c.querySelector('.pickName').textContent; });
+    await until(() => document.querySelectorAll('#panes .pane.active .tab').length >= 2, null, 10000).catch(() => {});
+    await settle(800);
+    const t2 = await tabsNow(), f2 = await front();
+    const r2 = await row();
+    check(t2.length === 2 && r2.keys.includes('prevTab') && r2.keys.includes('nextTab'), `  ▦ opens the apps; ${cardName} opened makes two tabs, and ‹ › are in the row (${t2.join(', ')}; ${r2.keys.join(' ')})`);
+    await tapKey('prevTab');
+    await settle(800);
+    const f3 = await front(), said = await p.evaluate(() => { const s = document.getElementById('quickSay'); return s.hidden ? '' : s.textContent; });
+    check(f3 !== f2 && /1\/2|2\/2/.test(said), `  ‹ goes to the tab before (${f2} → ${f3}), and says which of how many ("${said}")`);
+
+    // The title swiped: the next tab; a tap still opens the contents, a swipe does not.
+    const prevented = await swipe('#mHead', -120);
+    await settle(800);
+    const f4 = await front(), dial = await p.evaluate(() => !document.getElementById('gate').hidden || !!document.querySelector('#tocPanel:not([hidden]), .tocPanel:not([hidden]), #dial[aria-expanded="true"]'));
+    check(prevented && f4 !== f3 && !dial, `  a swipe left on the title goes to the next tab (${f3} → ${f4}), with no tap after it`);
+    const back = await swipe('#mHead', 120);
+    await settle(800);
+    check(back && (await front()) === f3, '  and a swipe right, back');
+
+    // × closes the tab, Undo puts it back in its place.
+    const before = await tabsNow(), closing = await front();
+    await tapKey('closeTab');
+    await settle(800);
+    const after = await tabsNow(), undo = await p.evaluate(() => !!document.querySelector('#quickSay:not([hidden]) button'));
+    if (shots) await p.screenshot({ path: join(shots, 'quick-undo.png') });
+    await p.tap('#quickSay button').catch(() => {});
+    await settle(1200);
+    const again = await tabsNow();
+    check(after.length === before.length - 1 && undo && JSON.stringify(again) === JSON.stringify(before), `  × closes the tab in front (${closing}) and Undo puts it back where it was (${before.join(', ')} → ${after.join(', ')} → ${again.join(', ')})`);
+
+    // The look: a theme tried and closed is kept on a touch screen.
+    await p.evaluate(() => { const r = document.querySelector('#panes .pane.active .tab[title="kept/reading.md"]'); r?.click(); });
+    await settle(600);
+    const theme = () => p.evaluate(() => document.documentElement.dataset.theme);
+    const th0 = await theme();
+    await tapKey('themes');
+    await until(() => document.querySelector('#gate:not([hidden]) .lookMenu'));
+    await settle(300);
+    const other = await p.evaluate((t) => [...document.querySelectorAll('#gate .lookList button')].find((b) => b.dataset.value !== t).dataset.value, th0);
+    await p.focus(`#gate .lookList button[data-value="${other}"]`);
+    await settle(200);
+    await p.tap('#gate .card > .x');
+    await settle(300);
+    check((await theme()) === other && await p.evaluate((t) => (localStorage.getItem('theme') || '').includes(t), other), `  ◐: a theme tried, then the look closed, is kept on a touch screen (${th0} → ${other})`);
+    await p.evaluate((t) => { const s = document.getElementById('theme'); s.value = t; s.dispatchEvent(new Event('change')); }, th0);
+
+    // "?" says the phone's ways first.
+    await p.keyboard.press('Shift+Slash');
+    await until(() => document.querySelector('#gate:not([hidden]) .keysCard'));
+    const first = await p.evaluate(() => document.querySelector('#gate .keysCard .label')?.textContent);
+    await p.keyboard.press('Escape');
+    check(first === 'On this phone', `  "?" on a touch screen lists the phone's ways first ("${first}")`);
+
+    // On a document, asked for with ⚡: put away again by a finger scrolling on, and by another page coming in front.
+    await settle(300);
+    const scrollTo = (y, finger) => p.evaluate(({ y, finger }) => { const s = document.querySelector('#panes .pane.active .scroller'); if (finger) document.dispatchEvent(new Event('touchmove')); s.scrollTop = y; }, { y, finger });
+    await scrollTo(200, false);
+    await settle(500);
+    await p.tap('#bareQuick');
+    await settle(500);
+    const out = !(await shut());
+    await scrollTo(260, false);
+    await settle(500);
+    const restoredKeeps = !(await shut());
+    await scrollTo(600, true);
+    await settle(500);
+    const scrolledAway = await shut();
+    await p.tap('#bareQuick');
+    await settle(500);
+    await p.evaluate(() => { const r = document.querySelector('#panes .pane.active .tab:not(.active)'); r?.click(); });
+    await settle(900);
+    await p.evaluate(() => { const r = document.querySelector('#panes .pane.active .tab:not(.active)'); r?.click(); });
+    await settle(900);
+    const movedAway = await shut();
+    check(out && restoredKeeps && scrolledAway && movedAway, `  ⚡'s row is put away by a finger scrolling on (not by a place set without one) and by another page in front (${[out, restoredKeeps, scrolledAway, movedAway].join(', ')})`);
+  } catch (e) { check(false, 'quick: ' + e.message.split('\n')[0] + ' ' + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
 const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => !only.length || only.includes(what);
 try {
   if (runs('scanned')) await scanned('[scanned] ', null);
@@ -2902,9 +3323,13 @@ try {
   if (runs('music')) await musicOff('[music, as an iPhone] ', IPHONE);
   if (runs('copies')) await copiesOff('[the same bytes] ', null);
   if (runs('copies')) await copiesOff('[the same bytes, as an iPhone] ', IPHONE);
+  if (runs('held')) await heldOff('[one copy for the same bytes] ', null);
+  if (runs('held')) await heldOff('[one copy for the same bytes, as an iPhone] ', IPHONE);
   if (runs('writings')) await writingsOff('[writings] ', null);
   if (runs('writings')) await writingsOff('[writings, as an iPhone] ', IPHONE);
   if (runs('keys')) await keysOff('[keys] ');
+  if (runs('quick')) await quickOff('[quick, a phone] ', null);
+  if (runs('quick')) await quickOff('[quick, as an iPhone] ', IPHONE);
   if (runs('spread')) await spreadOff('[across pages, a computer] ', null, false);
   if (runs('spread')) await spreadOff('[across pages, a phone] ', null, true);
   if (runs('spread')) await spreadOff('[across pages, as an iPhone] ', IPHONE, true);

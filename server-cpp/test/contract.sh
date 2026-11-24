@@ -430,6 +430,7 @@ run() { # run <port> <root> <log>: the request script
   req "locked: its blocks"    body "$B/api/blocks?path=gone/deep/x.md"
   req "locked: its sha256"    body "$B/api/sha256?path=gone/deep/x.md"
   req "locked: its files"     body "$B/api/files?path=gone"
+  echo "## locked: not among the folders at the top"; curl -s -b "$JAR" "$B/api/files?tops=1" | "$PY" -c 'import sys,json; print("gone" in json.load(sys.stdin)["folders"])'
   docs_under "locked: not in the list" gone/
   req "locked: a note on it"  body -X POST "${J[@]}" -d '{"doc":"gone/deep/x.md","text":"planted"}' "$B/api/notes"
   req "locked: an upload into it" body -X POST --data-binary 'x' "$B/api/upload?path=gone/new.md"
@@ -568,11 +569,45 @@ for l in open(sys.argv[1]):
   echo "## origin of a file of the pass"; curl -s -b "$JAR" "$B/api/origin?path=mg/by%20hand.md" | "$PY" -c 'import sys,json; o=json.load(sys.stdin); print(o["path"], o.get("sha256","")[:12], "at" in o, "from" in o)'
   rm -f "$R/mg/by hand.md"
   kill $EV 2>/dev/null; wait $EV 2>/dev/null
+  # A folder another program keeps (API.md, "A folder another program keeps: Apps/JobAppApp/"; 23 November 2026): the job
+  # app's companion sends its files as any upload, reads them back, lists them and takes them off; they are never the
+  # user's documents: not listed, not searched, in no set of the same bytes, and no upload is merged into one, or out of
+  # its folder into the user's.
+  CV_SHA=$(printf '# My CV, the same bytes' | sha256sum | cut -c1-64)
+  LETTER_SHA=$(printf '# A letter of mine' | sha256sum | cut -c1-64)
+  req "another program's file, sent"       body -X POST -H 'Content-Type: application/octet-stream' --data-binary '# My CV, the same bytes' "$B/api/upload?path=Apps/JobAppApp/attachments/$CV_SHA.bin"
+  req "its file read back"                 body "$B/raw/Apps/JobAppApp/attachments/$CV_SHA.bin"
+  req "its bytes are not 'here already'"   body "$B/api/have?sha256=$CV_SHA&size=23"
+  req "my file, merging: written"          body -X POST --data-binary '# My CV, the same bytes' "$B/api/upload?path=mg/cv.md&merge=1"
+  req "my file is there"                   status-only "$B/raw/mg/cv.md"
+  req "its bytes are here now, as mine"    body "$B/api/have?sha256=$CV_SHA&size=23"
+  req "my copy, merging: into mine"        body -X POST --data-binary '# My CV, the same bytes' "$B/api/upload?path=mg/cv%20again.md&merge=1"
+  req "my letter"                          body -X POST --data-binary '# A letter of mine' "$B/api/upload?path=mg/letter.md"
+  req "its file with my bytes, merging"    body -X POST --data-binary '# A letter of mine' "$B/api/upload?path=Apps/JobAppApp/attachments/$LETTER_SHA.bin&merge=1"
+  req "that one is written too"            status-only "$B/raw/Apps/JobAppApp/attachments/$LETTER_SHA.bin"
+  req "a page in its folder, sent"         body -X POST --data-binary '# zzkeptword in its folder' "$B/api/upload?path=Apps/JobAppApp/sync/readme.md"
+  echo "## its folder, listed as files"; curl -s -b "$JAR" "$B/api/files?path=Apps/JobAppApp/attachments" | "$PY" -c 'import sys,json; L=json.load(sys.stdin); print(sorted((e["path"].split("/")[-1][:8], e["size"]) for e in L))'
+  echo "## its folder, never documents"; curl -s -b "$JAR" "$B/api/docs" | "$PY" -c 'import sys,json; print([d["path"] for d in json.load(sys.stdin) if d["path"].lower().startswith("apps/jobappapp")])'
+  req "its folder, never searched"         body "$B/api/search?q=zzkeptword"
+  echo "## its files, in no set of the same bytes"; curl -s -b "$JAR" "$B/api/same" | "$PY" -c 'import sys,json; o=json.load(sys.stdin); print([s for s in o["sets"] if any("JobAppApp" in p for p in s)], [s for s in o["sets"] if "mg/cv.md" in s or "mg/letter.md" in s])'
+  # Its folder is not removed as a folder of the user's, nor a folder that holds it; one beside it is, as ever. No
+  # details (so no name in the hub) are taken for a file of its.
+  req "its folder, removed as a folder: no" body -X DELETE "$B/api/folder?path=Apps/JobAppApp"
+  req "nor the folder that holds it"       body -X DELETE "$B/api/folder?path=Apps"
+  req "nor a part of it"                   body -X DELETE "$B/api/folder?path=Apps/JobAppApp/sync"
+  req "its file is still there"            status-only "$B/raw/Apps/JobAppApp/attachments/$CV_SHA.bin"
+  mkdir -p "$R/Apps/Beside"; echo '# beside' > "$R/Apps/Beside/a.md"
+  req "a folder beside it is removed"      status-only -X DELETE "$B/api/folder?path=Apps/Beside"
+  echo "## details for its file: none taken"; curl -s -b "$JAR" -X PUT -H 'Content-Type: application/json' -d "{\"items\":[{\"path\":\"Apps/JobAppApp/attachments/$CV_SHA.bin\",\"fields\":{\"name\":\"Mine\"},\"at\":\"0001760000000000-0000-test\"}]}" "$B/api/meta" | "$PY" -c 'import sys,json; o=json.load(sys.stdin); print(o.get("items"))'; test -e "$R/.hub-meta.jsonl" && echo "an entry was written" || echo "nothing written"
+  req "its file taken off by it"           body -X DELETE "$B/api/file?path=Apps/JobAppApp/sync/readme.md"
+  req "and gone"                           status-only "$B/raw/Apps/JobAppApp/sync/readme.md"
+  rm -rf "$R/Apps/JobAppApp" "$R/mg/cv.md" "$R/mg/letter.md"; rmdir "$R/Apps" 2>/dev/null
   printf 'x' > "$R/mg/.x"
   req "origin, hidden in a folder"    status-only "$B/api/origin?path=mg/.x"
   rm -f "$R/mg/.x"
   echo "## origin of an upload"; curl -s -b "$JAR" "$B/api/origin?path=mg/other.md" | "$PY" -c 'import sys,json; o=json.load(sys.stdin); f=o.get("from",{}); print(o["path"], o.get("sha256","")[:12], bool(o.get("at")), sorted(f), f.get("label"))'
   echo "## origin of a file of the index"; curl -s -b "$JAR" "$B/api/origin?path=up/fresh.md" | "$PY" -c 'import sys,json; o=json.load(sys.stdin); f=o.get("from",{}); print(o["path"], o.get("sha256","")[:12], bool(o.get("at")), sorted(f), f.get("label"))'
+  echo "## sha256 from the index"; curl -s -b "$JAR" "$B/api/sha256?path=up/fresh.md" | "$PY" -c "import sys,json; o=json.load(sys.stdin); print(o['path'], o['size'], o['sha256'] == '$FRESH_SHA')"
   req "origin, hidden"                status-only "$B/api/origin?path=.hub-index/same.txt"
   req "origin, no such file"          status-only "$B/api/origin?path=mg/nope.md"
   req "origin, escape"                status-only "$B/api/origin?path=../x"
@@ -580,6 +615,10 @@ for l in open(sys.argv[1]):
   echo "## index going on"; curl -s -b "$JAR" -X POST "${J[@]}" -d '{"pause":false}' "$B/api/index" | "$PY" -c 'import sys,json; o=json.load(sys.stdin); print(sorted(o), o["paused"])'
   req "index, a bad pause"            status-only -X POST "${J[@]}" -d '{"pause":"yes"}' "$B/api/index"
   req "files, no such folder" body "$B/api/files?path=nope"
+  # Every folder at the top by name, also one with nothing the reader lists in it (Organize asks for the files of each).
+  mkdir -p "$R/only-text" "$R/.hidden-top"; printf 'plain\n' > "$R/only-text/readme.txt"
+  req "files: the folders at the top" body "$B/api/files?tops=1"
+  rm -rf "$R/only-text" "$R/.hidden-top"
   req "files, a file"         body "$B/api/files?path=code.c"
   req "files, escape"         body "$B/api/files?path=../.."
   req "module, none such"     status-only "$B/js/nope.js"
@@ -719,10 +758,44 @@ for l in open(sys.argv[1]):
   curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"base":1e15,"drop":["private","private:pics"]}' "$B/api/tags"
   curl -s -o /dev/null -b "$JAR" -X DELETE "$B/api/notes/vault-note-1"
   rm -rf "$R/vault" "$R/open"
+  # A lock on a tag follows the tag when it is renamed (REVIEW.md 177): renamed under a parent by a device that has it
+  # open, the lock is kept under the new name, the device's grant with it; locked again, the tag is shut and its file
+  # not there, as before the rename. A lock on a tag under it follows too. A record sent again moves nothing.
+  mkdir -p "$R/hush"; printf '# Hushed\n\nNot for every device.\n' > "$R/hush/h.md"
+  TL='{"salt":"c2FsdHNhbHQ=","hash":"C2XsGnpPFt4dDVbzq0Mr5sL2rxCrW0nBAdq1GYuTles="}'
+  lockstate() { curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; c=json.load(sys.stdin); print(sorted((c.get("tagLocks") or {}).keys()), sorted([t["tag"], bool(t.get("locked")), len(t.get("items") or [])] for t in c.get("tags") or [] if "quiet" in t["tag"]))'; }
+  curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"base":1e15,"set":[{"tag":"quiet","ts":1,"items":[{"target":"hush/h.md","label":"h","ts":1}]},{"tag":"quiet:inner","ts":1,"items":[{"target":"a/2-doc.md","label":"2","ts":1}]}],"drop":[],"log":[]}' "$B/api/tags"
+  curl -s -o /dev/null -b "$JAR" -X PUT "${J[@]}" -d "{\"tagLocks\":{\"quiet\":$TL,\"quiet:inner\":$TL}}" "$B/api/config"
+  curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"target":"#quiet","password":"open sesame"}' "$B/api/unlock"
+  curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"target":"#quiet:inner","password":"open sesame"}' "$B/api/unlock"
+  RENAME='{"base":1e15,"set":[{"tag":"vault:quiet","ts":2,"items":[{"target":"hush/h.md","label":"h","ts":1}]},{"tag":"vault:quiet:inner","ts":2,"items":[{"target":"a/2-doc.md","label":"2","ts":1}]}],"drop":["quiet","quiet:inner"],"log":[{"op":"rename","from":"quiet","to":"vault:quiet","ts":2}]}'
+  curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d "$RENAME" "$B/api/tags"
+  echo "## a locked tag renamed: its lock under the new name, still open for the device that renamed it"; lockstate
+  req "a locked tag renamed: its file, open" status-only "$B/api/doc?path=hush/h.md"
+  curl -s -o /dev/null -b "$JAR" -X POST "$B/api/lock"
+  echo "## a locked tag renamed: locked again, shut under the new name"; lockstate
+  req "a locked tag renamed: its file, locked" status-only "$B/api/doc?path=hush/h.md"
+  req "a locked tag renamed: the old name opens nothing" body -X POST "${J[@]}" -d '{"target":"#quiet","password":"open sesame"}' "$B/api/unlock"
+  curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"target":"#vault:quiet","password":"open sesame"}' "$B/api/unlock"
+  curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"target":"#vault:quiet:inner","password":"open sesame"}' "$B/api/unlock"
+  curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"base":1e15,"set":[],"drop":[],"log":[{"op":"rename","from":"quiet","to":"vault:quiet","ts":2}]}' "$B/api/tags"
+  echo "## a locked tag renamed: the record sent again moves nothing"; lockstate
+  # A new lock set by a device that gave the password lately is open for it (REVIEW.md 179); set with none given, shut.
+  curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"base":1e15,"set":[{"tag":"quiet2","ts":1,"items":[{"target":"b/1-doc.md","label":"1","ts":1}]}],"drop":[],"log":[]}' "$B/api/tags"
+  curl -s -o /dev/null -b "$JAR" -X PUT "${J[@]}" -d "{\"tagLocks\":{\"vault:quiet\":$TL,\"vault:quiet:inner\":$TL,\"quiet2\":$TL}}" "$B/api/config"
+  echo "## a new lock, the password given lately: open for the device that set it"; lockstate
+  curl -s -o /dev/null -b "$JAR" -X POST "$B/api/lock"
+  curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"base":1e15,"set":[{"tag":"quiet3","ts":1,"items":[{"target":"b/1-doc.md","label":"1","ts":1}]}],"drop":[],"log":[]}' "$B/api/tags"
+  curl -s -o /dev/null -b "$JAR" -X PUT "${J[@]}" -d "{\"tagLocks\":{\"quiet3\":$TL}}" "$B/api/config"
+  echo "## a new lock, no password given: shut for the device that set it, the others kept"; lockstate
+  for T in vault:quiet vault:quiet:inner quiet2 quiet3; do curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d "{\"target\":\"#$T\",\"password\":\"open sesame\"}" "$B/api/unlock"; done
+  curl -s -o /dev/null -b "$JAR" -X PUT "${J[@]}" -d '{"tagLocks":{}}' "$B/api/config"
+  curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d '{"base":1e15,"set":[],"drop":["vault:quiet","vault:quiet:inner","quiet2","quiet3"],"log":[]}' "$B/api/tags"
+  rm -rf "$R/hush"
   # The Move over page's record, a tag's front page and where a tag came from (ORGANIZATION.md, step 5), cleaned.
   echo "## move over record, cleaned"; curl -s -b "$JAR" -X PUT "${J[@]}" -d '{"moveOver":{"state":"odd","at":5,"by":"phone","copy":"../hub.json","done":["copy","tags",7],"folders":{"Rosen":{"tag":"rosen","inner":["week 1",3],"nested":true},"x\u0001":{"tag":"bad"},"Music":{"skip":true,"tag":7}}},"tagFronts":[{"tag":"rosen","path":"Rosen/FRONTPAGE.md","ts":3},{"tag":"Rosen","path":"Rosen/other.md"},{"tag":"up","path":"../x.md"}],"tagFrom":[{"tag":"rosen","folder":"Rosen"},{"tag":"bad","folder":".hidden"}]}' "$B/api/config" | "$PY" -c 'import sys,json; c=json.load(sys.stdin); print(json.dumps([c.get("moveOver"), c.get("tagFronts"), c.get("tagFrom")], sort_keys=True))'
   # A named copy of the settings, and putting it back.
-  masked() { "$PY" -c 'import sys,re; print(re.sub(r"\.hub\.moveover\.\d{8}T\d{6}-[0-9a-f]{4}\.json", "<copy>", re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", "<at>", sys.stdin.read())))'; }
+  masked() { "$PY" -c 'import sys,re; print(re.sub(r"\.hub\.(moveover|kept)\.\d{8}T\d{6}-[0-9a-f]{4}\.json", r"<\1 copy>", re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", "<at>", sys.stdin.read())))'; }
   echo "## copy settings"; curl -s -b "$JAR" -X POST "$B/api/config/copy" | masked
   COPY="$(curl -s -b "$JAR" "$B/api/config/copies" | "$PY" -c 'import sys,json; print(json.load(sys.stdin)[-1]["copy"])')"
   echo "## the copy is hidden, not served"; curl -s -o /dev/null -w '%{http_code}\n' -b "$JAR" "$B/raw/$COPY"
@@ -789,6 +862,35 @@ open(p,"a").write(last*8000)' "$R/.hub-meta.jsonl"
   req "meta: too many at once"  body -X PUT "${J[@]}" -d "{\"items\":[$("$PY" -c 'print(",".join(["{\"path\":\"a/1-doc.md\"}"]*501))')]}" "$B/api/meta"
   echo "## meta: the file is not written"; [ "$(cksum < "$R/a/1-doc.md")" = "$SUM0" ] && echo same
   echo "## meta: not served"; curl -s -o /dev/null -w '%{http_code}\n' -b "$JAR" "$B/raw/.hub-meta.jsonl"
+  # A copy kept until let go (MIGRATION-READINESS.md, G4): never let go by the three that roll, the details beside it,
+  # and put back with them: what was said of each file since is said again as it was, as new lines with new revs.
+  mines() { "$PY" -c 'import sys,json; d=json.load(sys.stdin); print(json.dumps([[e["path"], e.get("mine"), sorted((e.get("at") or {}).keys()), "read" in e] for e in d["items"]], sort_keys=True))'; }
+  echo "## kept copy"; curl -s -b "$JAR" -X POST "$B/api/config/copy?keep=1" | masked
+  KEPT="$(curl -s -b "$JAR" "$B/api/config/copies" | "$PY" -c 'import sys,json; print([c for c in json.load(sys.stdin) if c["kept"]][-1]["copy"])')"
+  echo "## kept copy: its parts hidden, not served"; for e in .json .tags.json .meta.jsonl; do curl -s -o /dev/null -w '%{http_code} ' -b "$JAR" "$B/raw/${KEPT%.json}$e"; done; echo
+  MREV="$(curl -s -b "$JAR" "$B/api/meta?since=999999" | "$PY" -c 'import sys,json; print(json.load(sys.stdin)["rev"])')"
+  curl -s -o /dev/null -b "$JAR" -X PUT "${J[@]}" -d '{"items":[{"path":"a/2-doc.md","fields":{"name":"Renamed in the migration.md","artist":"Added"},"at":"0001760000000020-0000-dev3"},{"path":"b/pic.png","fields":{"title":"New in the migration"},"at":"0001760000000020-0000-dev3"},{"path":"a/1-doc.md","read":{"title":"From the file"}}]}' "$B/api/meta"
+  curl -s -o /dev/null -b "$JAR" -X PUT "${J[@]}" -d '{"moveOver":{"state":"applied","folders":{}}}' "$B/api/config"
+  REV="$(curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; print(json.load(sys.stdin)["rev"])')"
+  for i in 1 2 3 4; do curl -s -o /dev/null -b "$JAR" -X POST "$B/api/config/copy"; done
+  echo "## kept copy: not let go by the three that roll"; curl -s -b "$JAR" "$B/api/config/copies" | "$PY" -c 'import sys,json; l=json.load(sys.stdin); print(len(l), sum(c["kept"] for c in l), all(c["details"] for c in l))'; ls -A "$R" | grep -c '^\.hub\.\(moveover\|kept\)\..*\.meta\.jsonl$'
+  req "kept copy: an odd part"   body "$B/api/config/copy/file?copy=$KEPT&part=odd"
+  echo "## kept copy: its details as a file"; curl -s -b "$JAR" "$B/api/config/copy/file?copy=$KEPT&part=details" | "$PY" -c 'import sys,json; l=[json.loads(x) for x in sys.stdin if x.strip()]; print(sorted(set(e["path"] for e in l)))'
+  echo "## kept copy: its settings as a file"; curl -s -b "$JAR" "$B/api/config/copy/file?copy=$KEPT" | "$PY" -c 'import sys,json; print(type(json.load(sys.stdin)).__name__)'
+  req "kept copy: no such copy's file" body "$B/api/config/copy/file?copy=.hub.kept.20260101T000000-abcd.json"
+  REV="$(curl -s -b "$JAR" "$B/api/config" | "$PY" -c 'import sys,json; print(json.load(sys.stdin)["rev"])')"
+  echo "## kept copy: put back with the details"; curl -s -b "$JAR" -X POST "${J[@]}" -d "{\"copy\":\"$KEPT\",\"base\":$REV,\"details\":true}" "$B/api/config/restore" | "$PY" -c 'import sys,json; c=json.load(sys.stdin); print((c.get("moveOver") or {}).get("state"), c["rev"] > '"$REV"')'
+  echo "## kept copy: the details as they were, as new lines"; curl -s -b "$JAR" "$B/api/meta?since=$((MREV + 3))" | mines
+  echo "## kept copy: put back twice, nothing more written"; curl -s -o /dev/null -b "$JAR" -X POST "${J[@]}" -d "{\"copy\":\"$KEPT\",\"base\":1e15,\"details\":true}" "$B/api/config/restore"; curl -s -b "$JAR" "$B/api/meta?since=$((MREV + 5))" | mines
+  for i in 1 2 3 4; do curl -s -o /dev/null -b "$JAR" -X POST "$B/api/config/copy?keep=1"; done
+  req "kept copy: a sixth"      body -X POST "$B/api/config/copy?keep=1"
+  rm -f "$R/${KEPT%.json}.meta.jsonl"
+  req "kept copy: one made without details" body -X POST "${J[@]}" -d "{\"copy\":\"$KEPT\",\"base\":1e15,\"details\":true}" "$B/api/config/restore"
+  echo "## kept copy: let go"; curl -s -b "$JAR" -X DELETE "$B/api/config/copy?copy=$KEPT" | masked; ls -A "$R" | grep -c "^${KEPT%.json}"
+  req "kept copy: let go twice" body -X DELETE "$B/api/config/copy?copy=$KEPT"
+  req "kept copy: let go a path" body -X DELETE "$B/api/config/copy?copy=../hub.json"
+  curl -s -o /dev/null -b "$JAR" -X PUT "${J[@]}" -d '{"moveOver":null}' "$B/api/config"
+  rm -f "$R"/.hub.moveover.* "$R"/.hub.kept.*
   rm -f "$R/.hub-meta.jsonl"
   # A damaged notes file is left alone, and says so.
   cp "$R/notes/notes.json" "$WORK/notes.keep"; printf '[{"id":"broken' > "$R/notes/notes.json"

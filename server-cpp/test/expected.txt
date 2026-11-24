@@ -1482,6 +1482,8 @@ About this folder.
 404 {"error": "no such file"}
 ## locked: its files
 404 {"error": "no such file"}
+## locked: not among the folders at the top
+False
 ## locked: not in the list
 []
 ## locked: a note on it
@@ -1654,12 +1656,61 @@ mg/other.md 7 5b31751d7ad9 old drive True
 [['mg/by hand.md', 'mg/plain.md', 'up/fresh.md']]
 ## origin of a file of the pass
 mg/by hand.md 65a18cf9a07a False False
+## another program's file, sent
+200 {"root": "<root>", "saved": true, "sha256": "4a01fb4b816349cf607dbf9f120c8b8761d165371e058b0f5fee1ab8e542e4c9"}
+## its file read back
+200 # My CV, the same bytes
+## its bytes are not 'here already'
+200 {}
+## my file, merging: written
+200 {"root": "<root>", "saved": true, "sha256": "4a01fb4b816349cf607dbf9f120c8b8761d165371e058b0f5fee1ab8e542e4c9"}
+## my file is there
+200 
+## its bytes are here now, as mine
+200 {"same": "mg/cv.md"}
+## my copy, merging: into mine
+200 {"root": "<root>", "same": "mg/cv.md", "sha256": "4a01fb4b816349cf607dbf9f120c8b8761d165371e058b0f5fee1ab8e542e4c9"}
+## my letter
+200 {"root": "<root>", "saved": true, "sha256": "f47e2feeccbabeea6c6f15fe005a0b71660f1049d3fddc8e49c0d53d85e2bf11"}
+## its file with my bytes, merging
+200 {"root": "<root>", "saved": true, "sha256": "f47e2feeccbabeea6c6f15fe005a0b71660f1049d3fddc8e49c0d53d85e2bf11"}
+## that one is written too
+200 
+## a page in its folder, sent
+200 {"root": "<root>", "saved": true, "sha256": "34846c00b4ce427cdfe28ead5c56a1cb200291c9bc96d8cbf4ab3d8491896b0c"}
+## its folder, listed as files
+[('4a01fb4b', 23), ('f47e2fee', 18)]
+## its folder, never documents
+[]
+## its folder, never searched
+200 []
+## its files, in no set of the same bytes
+[] []
+## its folder, removed as a folder: no
+409 {"error": "another program keeps files in this folder"}
+## nor the folder that holds it
+409 {"error": "another program keeps files in this folder"}
+## nor a part of it
+409 {"error": "another program keeps files in this folder"}
+## its file is still there
+200 
+## a folder beside it is removed
+200 
+## details for its file: none taken
+[]
+nothing written
+## its file taken off by it
+200 {"removed": "Apps/JobAppApp/sync/readme.md", "undo": "<undo>"}
+## and gone
+404 
 ## origin, hidden in a folder
 404 
 ## origin of an upload
 mg/other.md 5b31751d7ad9 True ['device', 'label'] old drive
 ## origin of a file of the index
 up/fresh.md 65a18cf9a07a True ['device'] None
+## sha256 from the index
+up/fresh.md 7 True
 ## origin, hidden
 404 
 ## origin, no such file
@@ -1674,6 +1725,8 @@ up/fresh.md 65a18cf9a07a True ['device'] None
 400 
 ## files, no such folder
 404 {"error": "no such folder"}
+## files: the folders at the top
+200 {"folders": ["a", "b", "fm", "long", "mg", "only-text", "up"]}
 ## files, a file
 404 {"error": "no such folder"}
 ## files, escape
@@ -1895,10 +1948,26 @@ Cache-Control: no-store
 200 
 ## unlock, too many wrong
 429 {"error": "too many wrong passwords: try again in ten minutes"}
+## a locked tag renamed: its lock under the new name, still open for the device that renamed it
+['vault:quiet', 'vault:quiet:inner'] [['vault:quiet', False, 1], ['vault:quiet:inner', False, 1]]
+## a locked tag renamed: its file, open
+200 
+## a locked tag renamed: locked again, shut under the new name
+['vault:quiet', 'vault:quiet:inner'] [['vault:quiet', True, 0], ['vault:quiet:inner', True, 0]]
+## a locked tag renamed: its file, locked
+404 
+## a locked tag renamed: the old name opens nothing
+404 {"error": "no such lock"}
+## a locked tag renamed: the record sent again moves nothing
+['vault:quiet', 'vault:quiet:inner'] [['vault:quiet', False, 1], ['vault:quiet:inner', False, 1]]
+## a new lock, the password given lately: open for the device that set it
+['quiet2', 'vault:quiet', 'vault:quiet:inner'] [['quiet2', False, 1], ['vault:quiet', False, 1], ['vault:quiet:inner', False, 1]]
+## a new lock, no password given: shut for the device that set it, the others kept
+['quiet2', 'quiet3', 'vault:quiet', 'vault:quiet:inner'] [['quiet2', True, 0], ['quiet3', True, 0], ['vault:quiet', True, 0], ['vault:quiet:inner', True, 0]]
 ## move over record, cleaned
 [{"at": 5, "by": "phone", "done": ["copy", "tags"], "folders": {"Music": {"inner": [], "nested": false, "skip": true, "tag": ""}, "Rosen": {"inner": ["week 1"], "nested": true, "skip": false, "tag": "rosen"}}, "state": "report"}, [{"path": "Rosen/other.md", "tag": "Rosen"}], [{"folder": "Rosen", "tag": "rosen"}]]
 ## copy settings
-{"copy":"<copy>","at":"<at>"}
+{"copy":"<moveover copy>","at":"<at>","kept":false,"details":true}
 ## the copy is hidden, not served
 404
 ## restore a name that is not a copy
@@ -1966,6 +2035,38 @@ None []
 same
 ## meta: not served
 404
+## kept copy
+{"copy":"<kept copy>","at":"<at>","kept":true,"details":true}
+## kept copy: its parts hidden, not served
+404 404 404 
+## kept copy: not let go by the three that roll
+4 1 True
+4
+## kept copy: an odd part
+400 {"error": "part: settings, tags or details"}
+## kept copy: its details as a file
+['a/1-doc.md', 'a/2-doc.md', 'a/tune.mp3', 'b/pic.png']
+## kept copy: its settings as a file
+dict
+## kept copy: no such copy's file
+404 {"error": "no such copy"}
+## kept copy: put back with the details
+None True
+## kept copy: the details as they were, as new lines
+[["a/2-doc.md", {"album": "Edited first", "name": "Smith - Second (2019).md"}, ["album", "name"], true], ["b/pic.png", {}, [], true]]
+## kept copy: put back twice, nothing more written
+[]
+## kept copy: a sixth
+409 {"error": "five copies are kept already: let one go first"}
+## kept copy: one made without details
+409 {"error": "this copy was made without the details: put the settings back without them"}
+## kept copy: let go
+{"copy":"<kept copy>","letGo":true}
+0
+## kept copy: let go twice
+404 {"error": "no such copy"}
+## kept copy: let go a path
+404 {"error": "no such copy"}
 ## note onto a damaged file
 500 {"error": "notes.json is damaged and was left as it is; repair or remove it"}
 ## notes from a damaged file
@@ -2035,7 +2136,7 @@ the open one
 ## notes at home
 200 
 ## config at home
-200 {"alike": {"apart": [["a/1-doc.md", "b/page.html"]], "same": [["a/1-doc.md", "a/2-doc.md"]]}, "collections": [{"id": "<id>", "items": [{"target": "a/1-doc.md", "ts": "<ts>"}, {"target": "b/"}, {"target": "#t1"}, {"target": "collection:c2"}], "name": " Maths ", "rev": 25, "ts": "<ts>"}, {"id": "<id>", "items": [], "name": "Inside", "parent": "c1", "rev": 25}, {"id": "<id>", "items": [], "name": "Orphan", "rev": 25}, {"id": "<id>", "items": [], "name": "Self", "rev": 25}, {"id": "<id>", "items": [], "name": "Loop a", "rev": 25}, {"id": "<id>", "items": [], "name": "Loop b", "parent": "c5", "rev": 25}, {"id": "<id>", "items": [], "name": "No items", "rev": 25}], "front": "FRONTPAGE.md", "frontPics": ["p/1.png", "p/2.jpg", "p/3.png", "p/4.png", "p/5.png"], "highlights": [{"color": "#AABBCC", "id": "<id>", "name": "Alpha"}, {"color": "#112233", "id": "<id>", "name": "Untitled"}], "ignore": ["CLAUDE.md"], "locks": {"a": {}}, "look": {"font": "sans", "fs": 20, "roomy": true, "theme": "lime-dark", "themeSide": ""}, "rev": 62, "revs": {"collections": 59, "sheets": 59, "tags": 59}, "root": "<root>", "scripts": ["b/app.html", "page.html"], "served": [], "side": ["references.md"], "tagLog": [{"from": "wk1", "op": "rename", "to": "course:week-one", "ts": "<ts>"}, {"op": "out", "tag": "course", "target": "a/1-doc.md", "ts": "<ts>"}, {"op": "delete", "tag": "course:week-one", "ts": "<ts>"}], "tags": [], "title": "Edited", "trustedScripts": ["sha256-sFM30xwVvDLYZ0ET2YyEEZf9R2MwM/+82ad9UFRa1og=", "sha256-bad"], "workspace": "<workspace>"}
+200 {"alike": {"apart": [["a/1-doc.md", "b/page.html"]], "same": [["a/1-doc.md", "a/2-doc.md"]]}, "collections": [{"id": "<id>", "items": [{"target": "a/1-doc.md", "ts": "<ts>"}, {"target": "b/"}, {"target": "#t1"}, {"target": "collection:c2"}], "name": " Maths ", "rev": 25, "ts": "<ts>"}, {"id": "<id>", "items": [], "name": "Inside", "parent": "c1", "rev": 25}, {"id": "<id>", "items": [], "name": "Orphan", "rev": 25}, {"id": "<id>", "items": [], "name": "Self", "rev": 25}, {"id": "<id>", "items": [], "name": "Loop a", "rev": 25}, {"id": "<id>", "items": [], "name": "Loop b", "parent": "c5", "rev": 25}, {"id": "<id>", "items": [], "name": "No items", "rev": 25}], "front": "FRONTPAGE.md", "frontPics": ["p/1.png", "p/2.jpg", "p/3.png", "p/4.png", "p/5.png"], "highlights": [{"color": "#AABBCC", "id": "<id>", "name": "Alpha"}, {"color": "#112233", "id": "<id>", "name": "Untitled"}], "ignore": ["CLAUDE.md"], "locks": {"a": {}}, "look": {"font": "sans", "fs": 20, "roomy": true, "theme": "lime-dark", "themeSide": ""}, "rev": 76, "revs": {"collections": 75, "sheets": 75, "tags": 75}, "root": "<root>", "scripts": ["b/app.html", "page.html"], "served": [], "side": ["references.md"], "tagLog": [{"from": "wk1", "op": "rename", "to": "course:week-one", "ts": "<ts>"}, {"op": "out", "tag": "course", "target": "a/1-doc.md", "ts": "<ts>"}, {"op": "delete", "tag": "course:week-one", "ts": "<ts>"}, {"from": "quiet", "op": "rename", "to": "vault:quiet", "ts": "<ts>"}], "tags": [], "title": "Edited", "trustedScripts": ["sha256-sFM30xwVvDLYZ0ET2YyEEZf9R2MwM/+82ad9UFRa1og=", "sha256-bad"], "workspace": "<workspace>"}
 ## sound: tone.aiff
 206
 accept-ranges: bytes
