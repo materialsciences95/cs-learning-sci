@@ -26,7 +26,8 @@ export const REMOVE_MOST = 500;          // exact copies to take off the hub
 export const HASHES_MOST = 5000;         // what "check by content" found, kept so it is not asked again
 export const SELECTED_MOST = 2000;       // the rows picked, kept for picking up
 export const PATTERNS_KEPT = 10;         // name patterns used lately, offered again
-export const TABS = ['files', 'folders', 'tags', 'same', 'changes'];
+export const TABS = ['files', 'folders', 'colls', 'tags', 'same', 'changes'];
+export const EDITS_MOST = 500;           // collections already on the hub a draft may change (the hub keeps 500)
 export const SHOWS = ['all', 'untagged', 'changed', 'exact', 'similar'];
 export const COLUMNS = ['name', 'folder', 'kind', 'type', 'size', 'changed', 'added', 'opened', 'tags'];
 // The columns whose value may be unknown (no size, no time): those go last whichever way the order runs.
@@ -51,6 +52,7 @@ function shed(d) {
   d.remove = ours(d.remove);
   for (const p of own(d.carry || {})) if (theirs(p) || theirs(d.carry[p])) delete d.carry[p];
   for (const c of d.colls) c.paths = ours(c.paths);
+  for (const id of own(d.edits || {})) d.edits[id].paths = ours(d.edits[id].paths);
   d.alike.same = d.alike.same.map(ours).filter((l) => l.length >= 2);
   d.alike.apart = d.alike.apart.filter((l) => !l.some(theirs));
   if (Array.isArray(d.view?.sel)) d.view.sel = ours(d.view.sel);
@@ -58,7 +60,7 @@ function shed(d) {
 }
 
 export function emptyDraft(now = Date.now()) {
-  return { v: 1, at: now, add: dict(), drop: dict(), meta: dict(), names: dict(), renames: [], colls: [], alike: { same: [], apart: [] }, remove: [], carry: dict(), hashes: dict(), view: {} };
+  return { v: 1, at: now, add: dict(), drop: dict(), meta: dict(), names: dict(), renames: [], colls: [], edits: dict(), alike: { same: [], apart: [] }, remove: [], carry: dict(), hashes: dict(), view: {} };
 }
 
 // A draft as it was kept (on this device, maybe by an older reader, maybe damaged): only what a draft may hold, each
@@ -98,6 +100,15 @@ export function validDraft(raw, now = Date.now()) {
     for (const t of Array.isArray(c.tags) ? c.tags : []) { const n = typeof t === 'string' ? cleanName(t) : ''; if (n && !tags.some((x) => sameTag(x, n)) && tags.length < COLL_TAGS_MOST) tags.push(n); }
     const paths = [...new Set((Array.isArray(c.paths) ? c.paths : []).filter((p) => plain(p)))].slice(0, COLL_PATHS_MOST);
     out.colls.push({ id: c.id, name, tags, paths });
+  }
+  // Collections already on the hub, changed: tags it is to gather (`add`), tags it is to stop gathering (`drop`), files
+  // put in it (under its own tag). By id; the collection itself is looked up only when the plan is made.
+  for (const id of own(obj(d.edits))) {
+    if (!ID.test(id) || own(out.edits).length >= EDITS_MOST) continue;
+    const e = obj(d.edits[id]), add = [], drop = [];
+    for (const [src, into] of [[e.add, add], [e.drop, drop]]) for (const t of Array.isArray(src) ? src : []) { const n = typeof t === 'string' ? cleanName(t) : ''; if (n && !add.some((x) => sameTag(x, n)) && !drop.some((x) => sameTag(x, n)) && into.length < COLL_TAGS_MOST) into.push(n); }
+    const paths = [...new Set((Array.isArray(e.paths) ? e.paths : []).filter((p) => plain(p)))].slice(0, COLL_PATHS_MOST);
+    if (add.length || drop.length || paths.length) out.edits[id] = { add, drop, paths };
   }
   const a = obj(d.alike);
   out.alike.same = (Array.isArray(a.same) ? a.same : []).map((l) => [...new Set((Array.isArray(l) ? l : []).filter((p) => plain(p)))]).filter((l) => l.length >= 2).slice(0, ALIKE_MOST);
@@ -243,6 +254,27 @@ export function addToNew(d, id, paths) {
   const had = new Set(c.paths);
   let n = 0;
   for (const p of ours(paths)) if (plain(p) && !had.has(p) && c.paths.length < COLL_PATHS_MOST) { c.paths.push(p); had.add(p); n++; }
+  return n;
+}
+// A collection already on the hub, changed in the draft (the collection maker in Organize, 24 November 2026, asked):
+// tags it is to gather (`add`), tags it is to stop gathering (`drop`), files put in it (`paths`, under its own tag
+// when applied). A tag added takes back the same tag dropped, and the other way. Returns how many were new.
+export function editCollection(d, id, { add = [], drop = [], paths = [] } = {}) {
+  if (!ID.test(String(id || ''))) return 0;
+  d.edits ||= dict();
+  if (!d.edits[id] && own(d.edits).length >= EDITS_MOST) return 0;
+  const e = d.edits[id] || { add: [], drop: [], paths: [] };
+  let n = 0;
+  for (const [list, into, other] of [[add, e.add, e.drop], [drop, e.drop, e.add]]) for (const t of list) {
+    const name = cleanName(String(t || '').replace(/^#+/, ''));
+    if (!name) continue;
+    const was = other.findIndex((x) => sameTag(x, name));
+    if (was >= 0) { other.splice(was, 1); n++; continue; }
+    if (!into.some((x) => sameTag(x, name)) && into.length < COLL_TAGS_MOST) { into.push(name); n++; }
+  }
+  const had = new Set(e.paths);
+  for (const p of ours(paths)) if (plain(p) && !had.has(p) && e.paths.length < COLL_PATHS_MOST) { e.paths.push(p); had.add(p); n++; }
+  if (e.add.length || e.drop.length || e.paths.length) d.edits[id] = e; else delete d.edits[id];
   return n;
 }
 // Versions of one document (`same`), or two files that are not (`apart`): what the reader keeps as hub.json's "alike".
@@ -487,6 +519,8 @@ export function pickLines(order, st = {}, act = {}, { can = () => true, most = S
 //   notes(path)    how many notes are on it  alike         hub.json's "alike" now ({ same, apart })
 // → { renames, put: [{ tag, paths }], out: [{ tag, paths }], notOut: [{ tag, paths }] (carried by a folder or the file
 //    itself: cannot be taken off one file), colls: [{ id, name, own, tags, paths }], meta: [{ fields, paths }],
+//    edits: [{ id, name, own, add, drop, paths }] (collections on the hub changed: `ctx.coll(id)` gives one as
+//    { name, own, tags, v, locked }; one gone, locked or of the old shape is in `editsLeft` by name instead),
 //    alike: { same, apart } (only what is new), remove: [paths], keepNotes: [paths] (copies with notes: not removed),
 //    gone: [paths] (no longer on the hub: left out), count }
 export function planApply(d, ctx = {}) {
@@ -512,6 +546,19 @@ export function planApply(d, ctx = {}) {
     const paths = c.paths.filter((p) => { if (exists(p)) return true; gone.add(p); return false; });
     return { id: c.id, name: c.name, own: ownTag, tags: [...new Set([ownTag, ...c.tags.map((t) => through(t, renames))])], paths };
   });
+  // Collections on the hub, changed: only what would change, against the collection as it is now.
+  const edits = [], editsLeft = [];
+  for (const id of own(d.edits || {})) {
+    const e = d.edits[id], c = ctx.coll?.(id);
+    if (!c || c.locked || c.v !== 2) { editsLeft.push({ id, name: c?.name || '', why: !c ? 'gone' : c.locked ? 'locked' : 'old' }); continue; }
+    const now = (c.tags || []).map((t) => through(t, renames)), has = (t) => now.some((x) => sameTag(x, t));
+    const ownTag = c.own ? through(c.own, renames) : (asTag(c.name) || 'collection');
+    const paths = e.paths.filter((p) => { if (exists(p)) return true; gone.add(p); return false; });
+    const add = [...new Set(e.add.map((t) => through(t, renames)))].filter((t) => !has(t));
+    if (paths.length && !has(ownTag) && !add.some((t) => sameTag(t, ownTag))) add.unshift(ownTag);
+    const drop = e.drop.map((t) => through(t, renames)).filter((t) => has(t) && !(paths.length && sameTag(t, ownTag)));
+    if (add.length || drop.length || paths.length) edits.push({ id, name: c.name, own: ownTag, add, drop, paths });
+  }
   // Details: only fields that differ from what the hub has; files given the same fields are one write.
   const byFields = new Map();
   for (const p of own(d.meta)) {
@@ -542,10 +589,10 @@ export function planApply(d, ctx = {}) {
     } else remove.push(p);
   }
   const plan = {
-    renames, put: [...put.values()], out: [...out.values()], notOut: [...notOut.values()], colls, meta: [...byFields.values()], names, alike, remove, carry, keepNotes, gone: [...gone].sort(natural),
+    renames, put: [...put.values()], out: [...out.values()], notOut: [...notOut.values()], colls, edits, editsLeft, meta: [...byFields.values()], names, alike, remove, carry, keepNotes, gone: [...gone].sort(natural),
   };
   plan.count = plan.renames.length + plan.put.reduce((n, x) => n + x.paths.length, 0) + plan.out.reduce((n, x) => n + x.paths.length, 0) + plan.colls.length
-    + plan.meta.reduce((n, x) => n + x.paths.length, 0) + plan.names.length + plan.alike.same.length + plan.alike.apart.length + plan.remove.length;
+    + plan.edits.reduce((n, x) => n + x.add.length + x.drop.length + x.paths.length, 0) + plan.meta.reduce((n, x) => n + x.paths.length, 0) + plan.names.length + plan.alike.same.length + plan.alike.apart.length + plan.remove.length;
   return plan;
 }
 // The tags with the plan's renames, tags put on and tags taken off, and the collections' own tags holding their files:
@@ -564,6 +611,7 @@ export function tagsAfter(groups, plan, { target = (p) => p, labelOf = (t) => t,
   };
   for (const { tag, paths } of plan.put) putIn(tag, paths);
   for (const c of plan.colls) if (c.paths.length) putIn(c.own, c.paths);
+  for (const e of plan.edits || []) if (e.paths.length) putIn(e.own, e.paths);
   for (const { tag, paths } of plan.out) {
     const g = find(tag);
     if (!g) continue;
@@ -576,6 +624,22 @@ export function tagsAfter(groups, plan, { target = (p) => p, labelOf = (t) => t,
 }
 // The collections the plan makes, as the hub keeps a group of tags (server-cpp/API.md, "A collection as a group of tags").
 export const collectionsOf = (plan, now = Date.now()) => plan.colls.map((c) => ({ id: c.id, name: c.name, ts: now, v: 2, own: c.own, tags: c.tags, items: [] }));
+// The collections with the plan's changes to those already on the hub: a new list, `collections` left as it is. Only a
+// group of tags is changed (one of the old shape, or locked here, is left as it is); its own tag set where it had none
+// and files are put in it; a tag it stops gathering that was its own leaves it with none (as takeOutOfGroup does).
+export function collectionsEdited(collections, plan, now = Date.now()) {
+  const by = new Map((plan.edits || []).map((e) => [e.id, e]));
+  return collections.map((c) => {
+    const e = by.get(c.id);
+    if (!e || c.v !== 2 || c.locked) return c;
+    const next = { ...c, tags: [...(c.tags || [])], ts: now };
+    for (const t of e.add) if (!next.tags.some((x) => sameTag(x, t))) next.tags.push(t);
+    next.tags = next.tags.filter((t) => !e.drop.some((x) => sameTag(x, t)));
+    if (e.paths.length && !next.own) next.own = next.tags.find((t) => sameTag(t, e.own)) || e.own;
+    if (next.own && !next.tags.some((t) => sameTag(t, next.own))) delete next.own;
+    return next;
+  });
+}
 
 // What the hub holds at most (hub.cpp: COLLS_MOST; server-cpp/API.md): past it the hub refuses the write (413) part way
 // through an Apply, so a plan is measured before anything is written (MIGRATION-READINESS.md, G7). The tags have no
@@ -611,6 +675,7 @@ export function draftCount(d) {
   let n = d.renames.length + d.colls.length + d.alike.same.length + d.alike.apart.length + d.remove.length + own(d.meta).length + own(d.names).length;
   for (const p of own(d.add)) n += d.add[p].length;
   for (const p of own(d.drop)) n += d.drop[p].length;
+  for (const id of own(d.edits || {})) { const e = d.edits[id]; n += e.add.length + e.drop.length + e.paths.length; }
   return n;
 }
 
@@ -631,6 +696,7 @@ export function changeLines(d) {
   for (const e of [...fields.values()].sort((a, b) => FIELDS.indexOf(a.field) - FIELDS.indexOf(b.field) || natural(a.value, b.value))) lines.push({ kind: 'meta', field: e.field, value: e.value, paths: e.paths.sort(natural), undo: { kind: 'meta', field: e.field, value: e.value } });
   const named = own(d.names).sort(natural);
   if (named.length) lines.push({ kind: 'names', paths: named, examples: named.slice(0, 3).map((p) => [p.split('/').pop(), d.names[p]]), undo: { kind: 'names' } });
+  for (const id of own(d.edits || {})) { const e = d.edits[id]; lines.push({ kind: 'edit', id, add: e.add.map((t) => through(t, d.renames)), drop: e.drop.map((t) => through(t, d.renames)), paths: e.paths, undo: { kind: 'edit', id } }); }
   for (const c of d.colls) lines.push({ kind: 'coll', id: c.id, name: c.name, tags: c.tags.map((t) => through(t, d.renames)), paths: c.paths, undo: { kind: 'coll', id: c.id } });
   for (const [i, l] of d.alike.same.entries()) lines.push({ kind: 'same', paths: l, undo: { kind: 'same', i } });
   for (const [i, l] of d.alike.apart.entries()) lines.push({ kind: 'apart', paths: l, undo: { kind: 'apart', i } });
@@ -645,6 +711,7 @@ export function dropChange(d, u) {
   else if (u.kind === 'drop') fromAll(d.drop);
   else if (u.kind === 'rename') d.renames.splice(u.i, 1);
   else if (u.kind === 'meta') { for (const p of own(d.meta)) if (d.meta[p][u.field] === u.value) { delete d.meta[p][u.field]; if (!Object.keys(d.meta[p]).length) delete d.meta[p]; } }
+  else if (u.kind === 'edit') { if (d.edits) delete d.edits[u.id]; }
   else if (u.kind === 'coll') d.colls = d.colls.filter((c) => c.id !== u.id);
   else if (u.kind === 'names') { for (const p of own(d.names)) delete d.names[p]; }
   else if (u.kind === 'same') d.alike.same.splice(u.i, 1);
@@ -658,6 +725,7 @@ export function forgetPath(d, path) {
   delete d.carry[path];
   for (const p of own(d.carry)) if (d.carry[p] === path) delete d.carry[p];
   for (const c of d.colls) c.paths = c.paths.filter((p) => p !== path);
+  for (const id of own(d.edits || {})) { const e = d.edits[id]; e.paths = e.paths.filter((p) => p !== path); if (!e.add.length && !e.drop.length && !e.paths.length) delete d.edits[id]; }
 }
 // The draft as it is kept: plain objects, so JSON keeps every key (a dict made with no prototype stringifies the same).
 export const keepable = (d) => JSON.parse(JSON.stringify(d));

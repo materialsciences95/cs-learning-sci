@@ -152,6 +152,16 @@ function pdfWithPages() {
 
 // ---- the hub ------------------------------------------------------------------------------
 let server;
+// Organize's "Collection…" for picked files: where collections are there already it asks which (or a new one, the
+// collection maker); this goes on to the maker's name box either way (24 November 2026).
+async function orgNewCollection(p, until) {
+  await until(p, () => !document.getElementById('gate').hidden && document.querySelector('#gate button.main'));
+  if (await p.evaluate(() => document.querySelector('#gate button.main').textContent.startsWith('A new collection'))) {
+    await p.evaluate(() => document.querySelector('#gate button.main').click());
+    await until(p, () => document.querySelector('#gate button.main')?.textContent.startsWith('Make it'));
+  }
+  await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+}
 async function startHub() {
   const hubd = process.env.HUBD || join(repo, 'server-cpp', win ? 'hubd.exe' : 'hubd');
   if (!existsSync(hubd)) throw new Error(`no server at ${hubd}: build it first (cd server-cpp && make)`);
@@ -4901,7 +4911,7 @@ const checks = [
     await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow.pending .orgTag.add').length === 2);
     check(t, await p.evaluate(() => document.querySelector('#organize .orgRow.pending .orgTag.add').textContent === '+#course:week-1'), 'Tag…: the tag in the draft, nested by its colon, shown as coming');
     await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Collection…').click());
-    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await orgNewCollection(p, until);
     await p.fill('#gate input', 'Reading list');
     await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => /Make it/.test(b.textContent)).click());
     await until(p, () => document.getElementById('gate').hidden);
@@ -5237,7 +5247,7 @@ const checks = [
     await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => b.textContent === 'Put on them').click());
     await until(p, () => document.getElementById('gate').hidden);
     await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Collection…').click());
-    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await orgNewCollection(p, until);
     await p.fill('#gate input', 'Halt list');
     await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => /Make it/.test(b.textContent)).click());
     await until(p, () => document.getElementById('gate').hidden);
@@ -5312,7 +5322,7 @@ const checks = [
     await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => b.textContent === 'Put on them').click());
     await until(p, () => document.getElementById('gate').hidden);
     await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Collection…').click());
-    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await orgNewCollection(p, until);
     await p.fill('#gate input', 'Both made');
     await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => /Make it/.test(b.textContent)).click());
     await until(p, () => document.getElementById('gate').hidden);
@@ -6290,7 +6300,7 @@ const checks = [
     for (const f of ['shelf/notes-b/x.md', 'shelf/notes-b/y.md']) await p.evaluate((x) => document.querySelector(`#organize .orgSpace > .orgRow[data-path="${CSS.escape(x)}"] input[type="checkbox"]`).click(), f);
     await until(p, () => /2 picked/.test(document.querySelector('#organize .orgSelBar')?.textContent || ''));
     await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Collection…').click());
-    await until(p, () => document.querySelector('#gate:not([hidden]) input'));
+    await orgNewCollection(p, until);
     await p.fill('#gate input', 'After reading');
     await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => /Make it/.test(b.textContent)).click());
     await until(p, () => document.getElementById('gate').hidden);

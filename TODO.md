@@ -37,6 +37,19 @@
 - [x] `npm run test:tint` (CI), `test:offline` part `own`, the browser suite's theme lists; screenshots with the server stopped.
 - [ ] Seen on the iPhone: the drift, the cloth, and what they cost the battery.
 - [ ] The favourites shared between devices (a field of their own in `hub.json`, `server-cpp/API.md`), if wanted.
+## Organize: the collection maker (24 November 2026, asked: "Need a collection maker in Organize"; `REVIEW.md` 194)
+
+Asked the same day: collections to be more prominent than tags as the tags grow many (the pages are another thread's; here, Organize).
+
+- [x] A Collections tab, before Tags (`orgCollsTab` in `app.js`): new ones in the draft and every collection on the hub, each with its tags (added in the draft dashed, dropped struck), what it holds, "Tags…", "Put the N picked in it" while files are picked in Files, "Take back"; a find box past eight; one locked or of the old shape says why and offers nothing.
+- [x] The maker (`orgMakeCollection`): a name, every tag as a tree with a tick (`orgTagPicker`, a find box, the first 600 lines), what it would hold counted on this device (`orgGathers`), the picked files too if any.
+- [x] A collection on the hub changed in the draft: tags added and dropped, files put in under its own tag (made from its name where it had none) (`d.edits`, `editCollection`, `planApply`'s `edits` and `editsLeft`, `collectionsEdited` in `js/organize.js`; the "collections" step of Apply; renames carried through; Changes lists it and takes it back).
+- [x] The picked files' "Collection…" and the Tags tab's ticked tags go to a chooser (one on the hub, one new in the draft, or a new one) rather than straight to a new one (`orgAskCollection`).
+- [x] `npm run test:organize` (the draft part), `test:offline` part `collmaker` (a phone, an iPhone by its user agent, a computer; the hub's process stopped), the browser suite's nine `organize` groups (four now go through the chooser: `orgNewCollection`).
+- [ ] Say what auto-download would do before Apply changes what a collection on the hub holds (`keepImpact`, as "Tags and rules…" on its page does): Apply does not yet, for new collections either.
+- [ ] A collection's rule and exclusion from Organize (only on its page now, "Tags and rules…"); renaming one.
+- [ ] Not seen on the iPhone; not tried on Windows.
+
 ## Organize: picking lines as a file manager does (24 November 2026, asked; `REVIEW.md` 186)
 
 - [x] Click, Shift-click, ⌘/Ctrl-click, the arrow keys with and without Shift, ⌘A, Space, Enter, Escape (`pickLines` in `js/organize.js`, `pickAct` in `orgFiles`).
