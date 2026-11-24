@@ -14905,6 +14905,7 @@ function itemOf(node) {
     const it = kind === 'collection' ? { kind, id: collIdOf(t) } : kind === 'note' ? { kind, id: t.slice(t.indexOf('#note:') + 6) } : kind === 'folder' ? { kind, path } : itemFromPath(path);
     return { ...(it || { kind: 'none' }), el: e };
   }
+  if (e.dataset.book) return { kind: 'book', path: e.dataset.book, el: e };   // a book's line in a table: the book, not the page it opens on
   const it = itemFromPath(e.dataset.path ?? e.title);
   return it ? { ...it, el: e } : null;
 }
@@ -14988,7 +14989,8 @@ function itemActions(it) {
     { const t = pinTarget(it), on = itemPinned(t); put(on ? 'Unpin from the top of the list' : 'Pin to the top of the list', () => setPinned('pinItems', t, !on)); }
     put('Add to a collection…', () => chooseCollection([target(it.path)], (c) => openDoc(collPath(c.id))));
     put('Tag…', () => askTag({ label: refLabel(it.kind === 'book' ? givenName(it.path) : isMedia(it.path) ? showName(it.path) : titleOf(docOf(it.path)) || it.path), target: target(it.path) }));
-    if ((it.kind === 'file' || (it.kind === 'book' && !it.page)) && !isPending(it.path) && !gateOf(it.path)) put('Details…', () => askDetails([it.path]));   // its title, artist, album…: yours win over the file's (ORGANIZATION.md, step 6)
+    if ((it.kind === 'file' || (it.kind === 'book' && !it.page)) && !isPending(it.path) && !gateOf(it.path)) put('Details…', () => askDetails([it.path]));
+    if ((it.kind === 'file' || (it.kind === 'book' && !it.page)) && editable(it.path)) put('Edit in Organize…', () => editInOrganize(it.path));   // its name, tags and details at its own line there, as a draft   // its title, artist, album…: yours win over the file's (ORGANIZATION.md, step 6)
     if (it.kind === 'file' && !isPending(it.path)) put('Download', () => openOut(rawUrl(it.path), givenName(it.path)));
     if (it.kind === 'file' && fileUpdatable(it.path) && net.online) put('Update from this device…', () => updateFile(it.path));   // a newer version of it, beside it (updateFile)
     put(thumbOff(it.path) ? 'Show its thumbnail again' : 'Hide its thumbnail (on every device)', () => setThumbOff(it.path, !thumbOff(it.path)));
@@ -18732,6 +18734,23 @@ function openOrganize() {
   if (d.view.open && d.view.tab === 'files') orgOpenSide(d.view.open);
   queueMicrotask(() => close.focus());
 }
+// "Edit details…" from a file's or a book's menu, or the ✎ on its line in a table (24 November 2026, asked: "Allow
+// editing a books metadata and most files, from their table entries or their long tap/... menus - goes to its entry in
+// organize"): Organize opened on Files, that file's line in sight and its side open, its name, tags and details there
+// to change. As everything in Organize, a draft until "Apply" under Changes. A find typed in the table that leaves the
+// line out is let go of, so the line is there to see.
+function editInOrganize(path) {
+  if (!path || keptBy(path)) return;
+  const d = orgDraft();
+  if (!org) { d.view.tab = 'files'; d.view.open = path; orgKeep(); openOrganize(); }
+  if (!org) return;
+  if (d.view.tab !== 'files') orgTab('files');
+  if (!org.showLine?.(path) && d.view.q) { d.view.q = ''; orgTab('files'); orgSay('The find was let go of, so its line is in sight.'); }
+  org.showLine?.(path);
+  orgOpenSide(path);
+  queueMicrotask(() => org?.side?.querySelector('[data-key="side:title"], [data-key="sideName"]')?.focus({ preventScroll: true }));
+}
+const editable = (path) => !!path && !isPending(path) && !gateOf(path) && !keptBy(path) && !isFront(path);
 function closeOrganize() {
   if (!org) return;
   orgKeepScroll();
@@ -18939,6 +18958,15 @@ function orgFiles(host) {
     const h = ROW(), top = headRow.offsetHeight + i * h;
     if (top - headRow.offsetHeight < scroll.scrollTop) scroll.scrollTop = top - headRow.offsetHeight;
     else if (top + h > scroll.scrollTop + scroll.clientHeight) scroll.scrollTop = top + h - scroll.clientHeight;
+  };
+  // A file's own line, brought into sight and marked as the cursor (editInOrganize: "Edit details…" from the reader).
+  org.showLine = (path) => {
+    if (!placeOf.has(path)) return false;
+    org.pickAt = { anchor: path, cursor: path };
+    showCursor();
+    paint();
+    for (const node of drawn.values()) node.classList.toggle('cur', node.dataset.path === path);
+    return true;
   };
   const mod = (e) => (MAC ? e.metaKey : e.ctrlKey);
   scroll.addEventListener('keydown', (e) => {
@@ -20445,7 +20473,7 @@ function collectionTable(entries, pane, key, redraw, sorts = null) {
     if (e.kind === 'collection') tr.dataset.path = collPath(e.coll.id);
     else if (e.kind === 'tag') { tr.dataset.chip = e.tag; tr.dataset.path = tagPath(e.tag); }
     else if (e.kind === 'folder') tr.dataset.folder = e.path;
-    else tr.dataset.path = e.kind === 'book' ? bookTarget(e.d) : e.path;
+    else { tr.dataset.path = e.kind === 'book' ? bookTarget(e.d) : e.path; if (e.kind === 'book') tr.dataset.book = e.path; }
     if (e.target) tr.dataset.item = e.target;
     if (e.inTag) Object.assign(tr.dataset, { target: e.target, tag: e.inTag, label: e.label || '' });
     if (e.fromFile) tr.classList.add('from-file');
@@ -20474,6 +20502,14 @@ function collectionTable(entries, pane, key, redraw, sorts = null) {
       };
       tr.addEventListener('pointerleave', () => { if (out.dataset.sure === '1') { out.dataset.sure = ''; out.textContent = 'remove…'; out.classList.remove('sure'); } });
       dl.append(out);
+    }
+    if ((e.kind === 'file' || e.kind === 'book') && editable(e.path)) {   // its details at its own line in Organize (editInOrganize); on a phone, in its menu
+      const ed = el('button', 'qlink editB', '\u270E');
+      ed.type = 'button';
+      ed.title = 'Edit its name, tags and details in Organize';
+      ed.setAttribute('aria-label', ed.title);
+      ed.onclick = (ev) => { ev.stopPropagation(); editInOrganize(e.path); };
+      dl.prepend(ed);
     }
     const infoCells = cols.map(([k]) => { const v = info[k], td = el('td', 'info ' + k, v == null || v === '' ? '—' : k === 'progress' ? v + '%' : String(v)); if (v) td.title = String(v); return td; });
     tr.append(pic, name, ...infoCells, el('td', 'kind', e.type), el('td', 'size', size || '—'), whenCell, dl);

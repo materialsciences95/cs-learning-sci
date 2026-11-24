@@ -4074,7 +4074,7 @@ const checks = [
     const row = '.pane.active .tagItems tbody tr[data-target="fonts.pdf"]';
     // A table by default since 24 November 2026 (asked): a line with its picture, name, kind, size, date, keep and remove….
     const parts = await p.evaluate((r) => [...document.querySelector(r).querySelectorAll('a, button')].map((b) => b.classList[b.classList.length - 1]), row);
-    check(t, parts.at(-1) === 'untag' && parts.length === 2, `a tag has its own page: each line with keep and remove… (${parts})`);
+    check(t, parts.at(-1) === 'untag' && parts.length === 3 && parts[0] === 'editB', `a tag has its own page: each line with ✎ (its line in Organize), keep and remove… (${parts})`);
     await p.click(`${row} .untag`);
     await p.waitForTimeout(400);
     check(t, (await fav()).items.length === 2 && /remove from #fav\?/.test(await p.textContent(`${row} .untag`)), '  remove… asks first');
@@ -4687,6 +4687,33 @@ const checks = [
     await until(p, () => document.querySelector('.pane.active .booksPage details.inboxFolder'), null, 15000);
     const cards = await p.evaluate(() => [...document.querySelectorAll('.pane.active .booksPage > .panels > details.inboxFolder > summary')].map((s) => s.textContent));
     check(t, cards.some((c) => /Authors/.test(c)), `with cards: the books by author, a panel each (${cards.join(' | ')})`);
+  }],
+  ['edit in organize', async (t) => {
+    // 24 November 2026, asked: "Allow editing a books metadata and most files, from their table entries or their long
+    // tap/... menus - goes to its entry in organize". The ✎ on a book's line, and "Edit in Organize…" in a file's menu.
+    const p = await page(t);
+    await open(p, 'kind:book/');
+    await until(p, () => document.querySelector('.pane.active .itemsTable tbody tr[data-book="cs-learning.epub"] .editB'), null, 15000);
+    await p.click('.pane.active .itemsTable tbody tr[data-book="cs-learning.epub"] .editB');
+    await until(p, () => document.querySelector('#organize .orgSide:not([hidden])')?.dataset.path === 'cs-learning.epub', null, 15000);
+    const at = await p.evaluate(() => ({ tab: document.querySelector('#organize .orgTab.on')?.textContent, cur: document.querySelector('#organize .orgRow.cur')?.dataset.path, fields: [...document.querySelectorAll('#organize .orgSide [data-key^="side:"]')].map((x) => x.dataset.key), focus: document.activeElement?.dataset.key }));
+    check(t, at.tab === 'Files' && at.cur === 'cs-learning.epub' && at.fields.includes('side:title') && at.fields.includes('side:artist'), `the ✎ on a book's line opens Organize at its own line, its details there to change (${JSON.stringify(at)})`);
+    await p.fill('#organize .orgSide [data-key="side:year"]', '2025');
+    await p.press('#organize .orgSide [data-key="side:year"]', 'Tab');
+    await until(p, () => /Changes \(\d+\)/.test(document.querySelector('#organize .orgTab:last-child')?.textContent || ''));
+    check(t, true, '  a year written there is in the draft, to apply under Changes');
+    await p.click('#organize .orgClose');
+    // A file's menu: "Edit in Organize…", opening on that file.
+    await open(p, 'trips/');
+    await until(p, () => document.querySelector('.pane.active [data-path="trips/notes.md"]'), null, 15000);
+    await p.click('.pane.active [data-path="trips/notes.md"]', { button: 'right' });
+    await until(p, () => !document.getElementById('itemMenu').hidden);
+    const lines = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
+    check(t, lines.includes('Edit in Organize…'), `a file's menu has “Edit in Organize…” (${lines.join(' · ')})`);
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Edit in Organize…').click());
+    await until(p, () => document.querySelector('#organize .orgSide:not([hidden])')?.dataset.path === 'trips/notes.md', null, 15000);
+    check(t, true, '  it opens Organize at that file');
+    await p.click('#organize .orgClose');
   }],
   ['add under a tag', async (t) => {
     // 12 November 2026: a tag has "+ Add…" as a collection has (a name typed, put under it at once), picking into it
