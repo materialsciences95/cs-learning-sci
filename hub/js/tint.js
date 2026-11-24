@@ -134,7 +134,7 @@ export function tintTheme(asked, { pop = false, glow = false, hue = null, ripple
   // color should be near black/slate-ish or near white/cream"): with pop off, links and the small marks are a slate
   // on light paper, a cream on dark (links keep the browser's underline, so they are still told from the text);
   // with pop on, a colour: the hue picked on the ring (`hue`), or the far side of the paper's, or on a dark blue to
-  // violet paper a ruby (asked: "a nicer accent color default for #1d163e… maybe a red? jewellish but not too
+  // violet paper a chartreuse (asked: "a nicer accent color default for #1d163e… maybe a red? jewellish but not too
   // unsaturated": `jewelOf`). On dark paper a yellow at the accent's usual lightness is olive: the nearer its hue is
   // to yellow, the lighter it starts, as a yellow is seen bright or not as yellow at all.
   const jewel = jewelOf(hex, light), aHue = turn ?? jewel ?? h + 180, yellow = light ? 0 : Math.max(0, Math.cos(((aHue - YELLOW_HUE) * Math.PI) / 180)) ** 3;
@@ -186,12 +186,12 @@ export const SPEEDS = [0, 0.5, 1, 2, 3, 4, 6, 8];
 export const cleanSpeed = (v) => { const n = Number(v); return v === null || v === undefined || v === '' || !SPEEDS.includes(n) ? 1 : n; };
 const YELLOW_HUE = 105;   // OKLCH's yellow, where the accent on dark paper starts lightest
 const SLATE_HUE = 255, CREAM_HUE = 85;   // the accent with pop off: a blue-grey slate, a warm cream
-// A dark paper of blue to violet (a sapphire, an amethyst, #1d163e's midnight indigo) takes a ruby for its accent, as
+// A dark paper of blue to violet (a sapphire, an amethyst, #1d163e's midnight indigo) takes a chartreuse (#7fff00) for its accent (a ruby was tried first), as
 // jewellery sets them; its far side would be a yellow, which reads as olive there. Other papers: none, the far side.
-export const RUBY_HUE = 15;
+export const JEWEL_HUE = 136;
 export function jewelOf(hex, light) {
   const [, C, h] = toOklch(hex);
-  return !light && C >= 0.02 && h >= 240 && h <= 330 ? RUBY_HUE : null;
+  return !light && C >= 0.02 && h >= 240 && h <= 330 ? JEWEL_HUE : null;
 }
 export const RIPPLE_PHONE = 1.3;
 export function cleanRipple(v) {

@@ -3,7 +3,7 @@
 // (EVALUATION.md: text 7:1, secondary text, links, code and wrong 4.5:1, field edges and marks 3:1) against every one
 // of them; the colour chosen is kept exactly unless text cannot read on it; the style sheet; the favourites.
 //   node test/tint.mjs
-import { cleanHex, tintTheme, tintCss, ratio, toOklch, drapeSlope, drawDrape, drapeAlphas, DRAPE_STRENGTH, bloomAt, POP_TURN, POP_LEEWAY, POP_BAR, cleanHue, cleanRipple, RIPPLE_MOST, RIPPLE_PHONE, cleanSeed, newSeed, clothOf, SPEEDS, cleanSpeed, jewelOf, RUBY_HUE, LEAN_MOST, SEED_MOST, cleanFavourites, addFavourite, removeFavourite, FAVOURITES_MOST, DEFAULT } from '../js/tint.js';
+import { cleanHex, tintTheme, tintCss, ratio, toOklch, drapeSlope, drawDrape, drapeAlphas, DRAPE_STRENGTH, bloomAt, POP_TURN, POP_LEEWAY, POP_BAR, cleanHue, cleanRipple, RIPPLE_MOST, RIPPLE_PHONE, cleanSeed, newSeed, clothOf, SPEEDS, cleanSpeed, jewelOf, JEWEL_HUE, LEAN_MOST, SEED_MOST, cleanFavourites, addFavourite, removeFavourite, FAVOURITES_MOST, DEFAULT } from '../js/tint.js';
 let n = 0, bad = 0;
 const check = (ok, what) => { n++; if (!ok) { bad++; console.log('FAIL  ' + what); } };
 const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -83,8 +83,8 @@ for (const c of colours) {
     if (how.pop) {
       const p = t.tokens.accent2, low = lowest(t, p), grey = toOklch(c)[1] < 0.02;
       check(t.tokens.press === p && t.tokens['title-ink'] === p && low >= POP_BAR, `${name}: the pop (${p}) on the titles, what is pressed and the marks, ${low.toFixed(2)}:1 at the least`);
-      const ruby = jewelOf(c, t.light) !== null, toRuby = Math.min(Math.abs(toOklch(p)[2] - RUBY_HUE), 360 - Math.abs(toOklch(p)[2] - RUBY_HUE));
-      check(grey || (ruby ? toRuby <= 12 : Math.abs(hueOff(p, t.base) - POP_TURN) <= POP_LEEWAY + 1), ruby ? `${name}: a dark blue to violet paper pops ruby (${toRuby.toFixed(0)} degrees off)` : `${name}: near the opposite of the paper, as the Panel themes' (${hueOff(p, t.base).toFixed(0)} degrees)`);
+      const ruby = jewelOf(c, t.light) !== null, toRuby = Math.min(Math.abs(toOklch(p)[2] - JEWEL_HUE), 360 - Math.abs(toOklch(p)[2] - JEWEL_HUE));
+      check(grey || (ruby ? toRuby <= 12 : Math.abs(hueOff(p, t.base) - POP_TURN) <= POP_LEEWAY + 1), ruby ? `${name}: a dark blue to violet paper pops chartreuse (${toRuby.toFixed(0)} degrees off)` : `${name}: near the opposite of the paper, as the Panel themes' (${hueOff(p, t.base).toFixed(0)} degrees)`);
       check(ratio(p, t.tokens['press-ink']) >= 4.5 && ['#000000', '#ffffff'].includes(t.tokens['press-ink']), `${name}: black or white on it, ${ratio(p, t.tokens['press-ink']).toFixed(1)}:1`);
       check(toOklch(t.tokens.accent)[1] >= 0.045 && toOklch(plain.tokens.accent)[1] <= 0.04 && toOklch(plain.tokens.accent2)[1] <= 0.05, `${name}: pop turns the accent on: links in a colour (${t.tokens.accent}), and without it a slate or a cream (${plain.tokens.accent})`);
       check(t.tokens.stitch === p && plain.tokens.stitch === plain.tokens.accent, `${name}: soft edges' stitches in the pop, and in the links' colour without it`);
@@ -95,7 +95,7 @@ for (const c of colours) {
 // The pop as vivid as the Panel themes': on most colours (a salmon's opposite is a dark teal, which cannot be).
 const vivid = colours.filter((c) => toOklch(tintTheme(c, { pop: true }).tokens.accent2)[1] >= 0.14);
 check(vivid.length >= colours.length - 4, `the pop vivid on most colours (${vivid.length} of ${colours.length} at 0.14 chroma or more)`);
-check(hueOff(tintTheme('#ffffb6', { pop: true }).tokens.accent2, '#2b4fff') < 30 && Math.abs(toOklch(tintTheme('#1d163e', { pop: true }).tokens.accent2)[2] - RUBY_HUE) < 12, 'pale yellow pops blue, as Gold\'s Klein blue; a midnight indigo pops ruby (asked: "maybe a red? jewellish")');
+check(hueOff(tintTheme('#ffffb6', { pop: true }).tokens.accent2, '#2b4fff') < 30 && Math.abs(toOklch(tintTheme('#1d163e', { pop: true }).tokens.accent2)[2] - JEWEL_HUE) < 12, 'pale yellow pops blue, as Gold\'s Klein blue; a midnight indigo pops chartreuse (asked: "maybe a red? jewellish")');
 // The glow's frame: coloured lights, never past the most, a bloom that wanders.
 const gt = tintTheme('#ffd6a5', { glow: true }), gw = 40, gh = 30, gp = drawDrape(new Uint8ClampedArray(gw * gh * 4), gw, gh, 12, 9, true, DRAPE_STRENGTH, gt.glow);
 let tinted = 0, past = 0;
@@ -137,7 +137,7 @@ for (const c of colours) {
 // #1d163e's links (asked: "can the color for #1d163e be tweaked just slightly"): a yellow on dark paper starts light,
 // so it is a yellow and not an olive.
 { const [L, C, H] = toOklch(tintTheme('#1d163e', { pop: true }).tokens.accent), [L2, C2] = toOklch(tintTheme('#1d163e').tokens.accent);
-  check(C >= 0.15 && Math.abs(H - RUBY_HUE) < 12 && L2 >= 0.9 && C2 <= 0.05, `#1d163e: with pop its links a ruby (L ${L.toFixed(2)}, C ${C.toFixed(2)}, hue ${H.toFixed(0)}), without a cream (L ${L2.toFixed(2)}, C ${C2.toFixed(2)})`); }
+  check(C >= 0.15 && Math.abs(H - JEWEL_HUE) < 12 && L2 >= 0.9 && C2 <= 0.05, `#1d163e: with pop its links a chartreuse (L ${L.toFixed(2)}, C ${C.toFixed(2)}, hue ${H.toFixed(0)}), without a cream (L ${L2.toFixed(2)}, C ${C2.toFixed(2)})`); }
 { const t = tintTheme('#2b4f3a', { pop: true, hue: 100 }), [L, , H] = toOklch(t.tokens.accent); check(L >= 0.74 && Math.abs(H - 100) < 12, `a yellow picked on dark paper is a clear yellow, not olive (L ${L.toFixed(2)})`); }
 // A frame at the strongest ripples: twice the usual layer at the most.
 { const w2 = 40, h2 = 30, px2 = drawDrape(new Uint8ClampedArray(w2 * h2 * 4), w2, h2, 12, 9, true, DRAPE_STRENGTH * RIPPLE_MOST), most2 = Math.max(...drapeAlphas(true, DRAPE_STRENGTH * RIPPLE_MOST));
