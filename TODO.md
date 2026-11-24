@@ -1,3 +1,13 @@
+## Locks carried from folders to tags (24 November 2026, asked; `REVIEW.md` 201)
+
+- [x] An inner folder made a tag in Organize or Move over carries its own lock, and its `tagFrom` (`moveWrites`).
+- [x] Locked folders not open on this device are named on Organize's Folders tab with "unlock…" (`lockedAway`), nothing they hold named; unlocked, they are listed and confirmed as any folder.
+- [x] A held folder whose tag lacks its lock is due again for the lock alone (`locksDue`).
+- [x] A tag and its folder open, shut and are unlocked of their lock together (`lockKin`, `lockAgain`, `removeLockAndKin`), with the hub away too.
+- [x] `test:moveover`, browser "locked folders to tags", `test:offline` part `lockkin`.
+- [ ] Seen on the iPhone; Windows.
+- [ ] A tag locked from its menu that has no folder is as before; a collection made from locked tags is not given a lock by it (ask first).
+
 ## Tags offered as one types, in every field (24 November 2026, asked; `REVIEW.md` 200)
 
 - [x] One suggester, `hub/js/tagsuggest.js` (`rankOf`, `suggestTags`, `suggestAt`, `spansAt`, `putWord`, `attachTagSuggest`), on every field where a tag is given (`suggestOn` in `app.js`): uploads, a folder upload's tags, the collection editor, a group of tags' name, Move over, Organize (a file's tag, Tag…, Folders → tags, the tag picker).

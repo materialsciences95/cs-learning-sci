@@ -6,12 +6,12 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,keys,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,lockkin,organize,collmaker,music,copies,held,writings,wrjoin,keys,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, pbkdf2Sync } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { barsOut } from './phone-bars.mjs';
@@ -2150,6 +2150,47 @@ async function wayOff(name, userAgent) {
 // dialog shows the whole address; "Cancel" opens nothing and "Open" opens it in a tab of its own. A link in the reader's
 // page with the hub's process stopped (the front page, kept by itself), and, with the hub up, a link in an HTML page's
 // frame and in a file of links' gallery. A link within the hub is followed as before, with no question.
+// A locked folder and the tag made from it (part "lockkin"; 24 November 2026, asked: a locked folder made a tag keeps its
+// lock): they open together with the one password, with the hub's process stopped too, where there is no hub to give it to.
+async function lockKinOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  await startHub();
+  const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  const salt = Buffer.from('saltsaltsaltsalt').toString('base64'), hash = pbkdf2Sync('open sesame', Buffer.from(salt, 'base64'), 100000, 32, 'sha256').toString('base64');
+  await fetch(base + '/api/upload?path=' + encodeURIComponent('Kin/a.md'), { method: 'POST', body: '# Kin a\n\nIn a locked folder.\n' });
+  const c = await json('/api/config');
+  await json('/api/config', 'PUT', { base: c.rev, locks: { Kin: { salt, hash } }, tagLocks: { kin: { salt, hash } }, tagFrom: [{ tag: 'kin', folder: 'Kin' }], tags: [{ tag: 'kin', ts: 1, items: [{ label: 'Kin', target: 'Kin/', ts: 1 }] }] });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 20000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary')); };
+  const unlock = async () => { await until(() => document.querySelector('.pane.active .lockbox input[type=password]')); await p.fill('.pane.active .lockbox input[type=password]', 'open sesame'); await p.click('.pane.active .lockbox button.main'); await until(() => !document.querySelector('.pane.active .lockbox')); };
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    // With the hub up, the folder opened (so this device has its list), and the page kept.
+    await start('tag:kin/');
+    await unlock();
+    await p.waitForTimeout(800);
+    await p.waitForTimeout(800);
+    await stopHub();
+    // The hub's process stopped, the page started again (everything locked again on this device): the tag opened with
+    // the password, then the folder it holds pressed from its page: no password asked, the folder opened with the tag.
+    await start('tag:kin/');
+    await unlock();
+    check(true, 'with the hub stopped, the tag opens with the password');
+    await until(() => [...document.querySelectorAll('.pane.active tr, .pane.active .thumb')].some((e) => /^Kin(?![a-z])/.test(e.textContent.trim())));
+    await p.evaluate(() => { const x = [...document.querySelectorAll('.pane.active tr, .pane.active .thumb')].find((e) => /^Kin(?![a-z])/.test(e.textContent.trim())); (x.querySelector('a, button.name, .name') || x).click(); });
+    const got = await p.waitForFunction(() => document.querySelector('.pane.active .lockbox') ? 'lock' : /Kin a|a\.md/.test(document.querySelector('.pane.active')?.textContent || '') && !/#kin/.test(document.querySelector('.pane.active h1')?.textContent || '') ? 'open' : null, null, { timeout: 20000 }).then((h) => h.jsonValue()).catch(() => 'neither');
+    check(got === 'open', `the folder the tag came from opened with it, the hub being away (${got})`);
+  } catch (e) { check(false, 'the check ran: ' + e.message.split('\n')[0] + ' | ' + (await p.evaluate(() => (document.querySelector('.pane.active')?.textContent || '').slice(0, 400) + ' ERR ' + 1).catch(() => '?'))); }
+  await ctx.close();
+  try { await stopHub(); } catch { /* already stopped */ }
+}
 async function outsideOff(name, userAgent) {
   label = name;
   rmSync(join(work, 'state'), { recursive: true, force: true });
@@ -4014,6 +4055,8 @@ try {
   if (runs('names')) await namesOff('[long names, as an iPhone] ', IPHONE);
   if (runs('way')) await wayOff('[the way back] ', null);
   if (runs('way')) await wayOff('[the way back, as an iPhone] ', IPHONE);
+  if (runs('lockkin')) await lockKinOff('[locked folder and its tag] ', null);
+  if (runs('lockkin')) await lockKinOff('[locked folder and its tag, as an iPhone] ', IPHONE);
   if (runs('outside')) await outsideOff('[links out] ', null);
   if (runs('outside')) await outsideOff('[links out, as an iPhone] ', IPHONE);
   if (runs('auto')) await autoKeepOff('[auto-download] ', null);

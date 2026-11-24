@@ -6557,6 +6557,90 @@ const checks = [
     await until(p, () => /Applied/.test(document.querySelector('#organize .orgBody')?.textContent || ''));
     check(t, await p.evaluate(() => !/begun and not finished/.test(document.querySelector('#organize .orgBody').textContent) && !!document.querySelector('#organize .orgKept, #organize .orgBody')), 'Organize, opened again after a reload, says what was applied and has nothing left to do');
   }],
+  ['locked folders to tags', async (t) => {
+    // 24 November 2026, asked: "there are still locked folders but they arent being migrated to tags". A locked folder
+    // not open on a device is not sent to it, so Organize never listed it; now it is named with "unlock…", and once
+    // opened it is made a tag with its lock, an inner folder's lock on its inner tag, and a tag and the folder it came
+    // from open together (one password).
+    const put = (f, body) => fetch(base + '/api/upload?path=' + encodeURIComponent(f), { method: 'POST', body });
+    for (const [f, text] of [['Shut3/a.md', '# Shut a\n\nIn a locked folder.\n'], ['Shut3/in/b.md', '# Shut b\n\nDeeper in it.\n'], ['Open3/plain.md', '# Plain\n\nOpen.\n'], ['Open3/locked/c.md', '# Locked c\n\nA locked folder inside an open one.\n']]) await put(f, text);
+    const salt = Buffer.from('saltsaltsaltsalt').toString('base64'), hash = pbkdf2Sync('open sesame', Buffer.from(salt, 'base64'), 100000, 32, 'sha256').toString('base64');
+    let c = await api('/api/config');
+    await api('/api/config', 'PUT', { base: c.rev, locks: { ...(c.locks || {}), Shut3: { salt, hash }, 'Open3/locked': { salt, hash } } });
+    await api('/api/lock', 'POST', {});
+    c = await api('/api/config');
+    check(t, !!c.locks?.Shut3?.hash && !!c.locks?.['Open3/locked']?.hash, 'two folders locked, one at the top and one inside an open folder');
+    const p = await page(t);
+    await open(p, 'attack.md');
+    const organize = async () => {
+      if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
+      await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+      await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+      await until(p, () => document.querySelector('#organize .orgTab.on'));
+    };
+    const tab = (name) => p.evaluate((n) => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith(n)).click(), name);
+    await organize();
+    await tab('Folders');
+    await until(p, () => document.querySelectorAll('#organize .orgLocked .orgFolderHead').length >= 2);
+    const away = await p.evaluate(() => [...document.querySelectorAll('#organize .orgLocked .orgFolderHead b')].map((b) => b.textContent));
+    const rowsNow = () => p.evaluate(() => [...document.querySelectorAll('#organize .orgFolder b')].map((b) => b.textContent));
+    check(t, away.includes('Shut3/') && away.includes('Open3/locked/') && !(await rowsNow()).includes('Shut3/') && (await rowsNow()).includes('Open3/'), `the locked folders not open here are named with “unlock…”, and are in no folder's line (${away.join(' ')})`);
+    const said = await p.evaluate(() => document.querySelector('#organize .orgLocked').textContent);
+    check(t, !/a\.md|b\.md|c\.md|Shut b|Locked c/.test(said), 'nothing they hold is named');
+    for (const name of ['Shut3/', 'Open3/locked/']) {
+      await p.evaluate((n) => [...document.querySelectorAll('#organize .orgLocked .orgFolderHead')].find((l) => l.querySelector('b').textContent === n).querySelector('button').click(), name);
+      await until(p, () => document.querySelector('#gate:not([hidden]) input[type=password]'));
+      await p.fill('#gate input[type=password]', 'open sesame');
+      await p.click('#gate button.main');
+      await until(p, () => document.getElementById('gate').hidden, undefined, 10000);
+    }
+    await tab('Folders');
+    await until(p, () => [...document.querySelectorAll('#organize .orgFolder b')].some((b) => b.textContent === 'Shut3/'), undefined, 10000);
+    check(t, !(await p.evaluate(() => [...document.querySelectorAll('#organize .orgLocked .orgFolderHead b')].some((b) => /^(Shut3|Open3\/locked)\/$/.test(b.textContent)))), 'unlocked, each is listed as any folder, and gone from the list of locked ones');
+    for (const f of ['Shut3/', 'Open3/']) {
+      await p.evaluate((name) => { const row = [...document.querySelectorAll('#organize .orgFolder')].find((r) => r.querySelector('b').textContent === name); const box = [...row.querySelectorAll('label.checkRow')].find((l) => /confirmed/.test(l.textContent))?.querySelector('input'); if (box && !box.checked) box.click(); }, f);
+      await until(p, (name) => { const row = [...document.querySelectorAll('#organize .orgFolder')].find((r) => r.querySelector('b').textContent === name); return [...row.querySelectorAll('label.checkRow')].find((l) => /confirmed/.test(l.textContent))?.querySelector('input').checked; }, f);
+    }
+    await tab('Changes');
+    await until(p, () => [...document.querySelectorAll('#organize .orgBody button.main')].some((b) => /^Apply/.test(b.textContent) && !b.disabled));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
+    await until(p, () => /^Applied/.test(document.querySelector('#organize .orgBody h4')?.textContent || '') || /^Stopped/.test(document.querySelector('#organize .orgApplying')?.textContent || ''), undefined, 40000);
+    c = await api('/api/config');
+    const tagOf = (n) => (c.tags || []).find((g) => g.tag.toLowerCase() === n.toLowerCase());
+    const inner = Object.keys(c.tagLocks || {}).find((k) => /^open3:locked$/i.test(k));
+    check(t, c.tagLocks?.Shut3?.hash === hash && inner && c.tagLocks[inner].hash === hash, `applied: the top folder's tag and the inner folder's tag carry their folders' locks, the same password (${Object.keys(c.tagLocks || {}).join(' ')})`);
+    check(t, (c.tagFrom || []).some((x) => x.tag === 'Shut3' && x.folder === 'Shut3') && (c.tagFrom || []).some((x) => /^open3:locked$/i.test(x.tag) && x.folder === 'Open3/locked'), 'each tag knows the folder it came from');
+    check(t, !Object.keys(c.tagLocks || {}).some((k) => /^open3$/i.test(k)), 'the open folder’s own tag is not locked');
+    // Every grant ended (the hub's computer is one device), then a page of its own: the tag opened by its password
+    // opens the folder it came from too, so what is in it is served and listed.
+    await api('/api/lock', 'POST', {});
+    check(t, (await fetch(base + '/raw/Shut3/in/b.md')).status === 404 && (await fetch(base + '/raw/Open3/locked/c.md')).status === 404, 'locked again: the hub answers 404 for both');
+    const q = await page(t);
+    await open(q, 'tag:Shut3/');
+    await until(q, () => document.querySelector('.pane.active .lockbox input[type=password]'), undefined, 10000);
+    check(t, await q.evaluate(() => !/Shut b|Shut a/.test(document.querySelector('.pane.active article')?.textContent || document.querySelector('.pane.active').textContent)), 'the tag’s page names nothing it holds while locked');
+    await q.fill('.pane.active .lockbox input[type=password]', 'open sesame');
+    await q.click('.pane.active .lockbox button.main');
+    await until(q, () => !document.querySelector('.pane.active .lockbox'), undefined, 10000);
+    const raw = await q.evaluate(async () => (await fetch('/raw/Shut3/in/b.md')).status);
+    check(t, raw === 200, `the tag opened, the folder it came from is open too, on the hub (${raw})`);
+    await until(q, () => /Shut3\/\s*2 items/.test(document.querySelector('.pane.active')?.textContent || ''), undefined, 10000).catch(() => {});
+    const shown = await q.evaluate(() => document.querySelector('.pane.active')?.textContent || '');
+    check(t, /Shut3\/\s*2 items/.test(shown), `and its page shows what it holds, its folder with both files (${shown.slice(0, 300).replace(/\s+/g, ' ')})`);
+    // "Lock now" from the tag's menu shuts the folder too.
+    await api('/api/lock', 'POST', {});
+    check(t, (await q.evaluate(async () => (await fetch('/raw/Shut3/a.md')).status)) === 404, 'ended on the hub, the folder is shut again');
+    // Taken off for the checks after (each unlocked first: the hub keeps a lock a device has not opened).
+    await api('/api/unlock', 'POST', { target: 'Shut3/', password: 'open sesame' });
+    await api('/api/unlock', 'POST', { target: 'Open3/locked/', password: 'open sesame' });
+    await api('/api/unlock', 'POST', { target: '#shut3', password: 'open sesame' });
+    await api('/api/unlock', 'POST', { target: '#' + inner.toLowerCase(), password: 'open sesame' });
+    c = await api('/api/config');
+    const { Shut3: x1, 'Open3/locked': x2, ...restLocks } = c.locks || {};
+    const tl = { ...(c.tagLocks || {}) }; delete tl.Shut3; delete tl[inner];
+    await api('/api/config', 'PUT', { locks: restLocks, tagLocks: tl });
+    await api('/api/lock', 'POST', {});
+  }],
 ];
 
 // ---- running them -------------------------------------------------------------------------
