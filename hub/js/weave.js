@@ -91,6 +91,9 @@ const Weave = (() => {
       if (okPath(e.roundupPath) && !e.roundupPath.includes('\\') && !/^[A-Za-z]:/.test(e.roundupPath)) out.roundupPath = e.roundupPath;
     }
     for (const k of ['id', 'path', 'doc', 'docTitle', 'where', 'quote', 'text', 'type', 'colour', 'ts']) if (typeof e[k] === 'string' && e[k]) out[k] = e[k].slice(0, k === 'text' || k === 'quote' ? MOST.emb : 1000);
+    // The quote's look as markdown (a PDF's highlight, 24 November 2026: the reader's js/lines.js): kept whole beside a
+    // quote, or not at all (a cut one could end inside a mark).
+    if (out.quote && typeof e.quoteMd === 'string' && e.quoteMd.trim() && e.quoteMd.length <= MOST.emb * 2) out.quoteMd = e.quoteMd;
     if (out.id && !okId(out.id) && !/^[A-Za-z0-9_.:-]{1,80}$/.test(out.id)) delete out.id;
     if (out.colour && !/^#[0-9a-fA-F]{3,8}$|^[a-z]{3,20}$/.test(out.colour)) delete out.colour;
     // The thread under a note, its replies oldest first, as they were when it was brought in.
@@ -510,7 +513,9 @@ const Weave = (() => {
     const parts = [];
     // A quote keeps its lines (a PDF's, since 24 November 2026: js/lines.js): a paragraph apart by a blank line, a line of
     // its own (a bullet, a line of a form) by a hard break, so the published page reads as the page did.
-    if (e.quote) parts.push('“' + e.quote.trim().split(/\n{2,}/).map((x) => x.split('\n').map((l) => l.trim()).join('  \n')).join('\n\n') + '”');
+    // One with its look (quoteMd: headings, bold, links, lists) is that markdown as it is, a line of its own by a hard break.
+    if (e.quote && e.quoteMd) parts.push(e.quoteMd.trim().split(/\n{2,}/).map((x) => x.split('\n').map((l, i, all) => (i < all.length - 1 && !/^\s*(?:[-*+]|\d{1,9}[.)])\s/.test(all[i + 1]) ? l + '  ' : l)).join('\n')).join('\n\n'));
+    else if (e.quote) parts.push('“' + e.quote.trim().split(/\n{2,}/).map((x) => x.split('\n').map((l) => l.trim()).join('  \n')).join('\n\n') + '”');
     if (e.text) parts.push(e.kind === 'application' ? '*' + e.text.trim().replace(/\*/g, '\\*') + '*' : e.text.trim());
     for (const r of e.replies || []) parts.push('↳ ' + r.text.trim());
     const name = [e.docTitle || (e.path || e.doc || '').split('/').pop(), e.where].filter(Boolean).join(' · ') || (e.kind === 'clip' ? 'a clip' : 'a note');

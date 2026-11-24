@@ -4074,7 +4074,7 @@ const checks = [
     const row = '.pane.active .tagItems tbody tr[data-target="fonts.pdf"]';
     // A table by default since 24 November 2026 (asked): a line with its picture, name, kind, size, date, keep and remove….
     const parts = await p.evaluate((r) => [...document.querySelector(r).querySelectorAll('a, button')].map((b) => b.classList[b.classList.length - 1]), row);
-    check(t, parts.at(-1) === 'untag' && parts.length === 2, `a tag has its own page: each line with keep and remove… (${parts})`);
+    check(t, parts.at(-1) === 'untag' && parts.length === 3 && parts[0] === 'editB', `a tag has its own page: each line with ✎ (its line in Organize), keep and remove… (${parts})`);
     await p.click(`${row} .untag`);
     await p.waitForTimeout(400);
     check(t, (await fav()).items.length === 2 && /remove from #fav\?/.test(await p.textContent(`${row} .untag`)), '  remove… asks first');
@@ -4683,10 +4683,53 @@ const checks = [
     check(t, /%/.test(row.read || '') && row.reading.some((x) => /% read/.test(x)), '  a book begun on this device: how far, in its column and under “Reading”');
     await p.evaluate(() => [...document.querySelectorAll('.pane.active .itemsTable thead th.year button')][0].click());
     check(t, await p.evaluate(() => document.querySelector('.pane.active .itemsTable thead th.year').getAttribute('aria-sort') === 'descending'), '  sorted by year, latest first');
+    // 24 November 2026, asked: "Tables should have thumbnails not just icons for all items". Every line of the Books
+    // page's tables has a picture of the file itself: a book's cover, or its first page drawn small where it has none
+    // (bookThumb, bookPageThumb).
+    // Pictures are drawn as their lines come in sight (coverSeen): the lines on the screen are the ones asked.
+    await p.evaluate(() => { window.__inSight = () => [...document.querySelectorAll('.pane.active table.collList tbody tr .tthumb')].filter((b) => { const r = b.getBoundingClientRect(); return r.width && r.bottom > 0 && r.top < innerHeight; }); });
+    const pics = async () => p.evaluate(() => window.__inSight().map((b) => (b.querySelector('img') ? 'img' : b.querySelector('video') ? 'video' : 'sign')));
+    await until(p, () => window.__inSight().every((b) => b.querySelector('img, video')), null, 15000).catch(() => {});
+    const got = await pics();
+    check(t, got.length >= 2 && got.every((x) => x !== 'sign'), `every line of the Books page's tables has a picture, none a sign (${got.join(' ')})`);
+    await open(p, 'kind:document/');
+    await p.evaluate(() => { window.__inSight = () => [...document.querySelectorAll('.pane.active table.collList tbody tr .tthumb')].filter((b) => { const r = b.getBoundingClientRect(); return r.width && r.bottom > 0 && r.top < innerHeight; }); });
+    await until(p, () => window.__inSight().length && window.__inSight().every((b) => b.querySelector('img, video')), null, 15000).catch(() => {});
+    const docsGot = await pics();
+    check(t, docsGot.length >= 1 && docsGot.every((x) => x !== 'sign'), `  and the Documents page's lines in sight (${docsGot.join(' ')})`);
+    await open(p, 'kind:book/');
+    await until(p, () => document.querySelector('.pane.active .itemsTable tbody tr'), null, 15000);
     await cardsOn(p);
     await until(p, () => document.querySelector('.pane.active .booksPage details.inboxFolder'), null, 15000);
     const cards = await p.evaluate(() => [...document.querySelectorAll('.pane.active .booksPage > .panels > details.inboxFolder > summary')].map((s) => s.textContent));
     check(t, cards.some((c) => /Authors/.test(c)), `with cards: the books by author, a panel each (${cards.join(' | ')})`);
+  }],
+  ['edit in organize', async (t) => {
+    // 24 November 2026, asked: "Allow editing a books metadata and most files, from their table entries or their long
+    // tap/... menus - goes to its entry in organize". The ✎ on a book's line, and "Edit in Organize…" in a file's menu.
+    const p = await page(t);
+    await open(p, 'kind:book/');
+    await until(p, () => document.querySelector('.pane.active .itemsTable tbody tr[data-book="cs-learning.epub"] .editB'), null, 15000);
+    await p.click('.pane.active .itemsTable tbody tr[data-book="cs-learning.epub"] .editB');
+    await until(p, () => document.querySelector('#organize .orgSide:not([hidden])')?.dataset.path === 'cs-learning.epub', null, 15000);
+    const at = await p.evaluate(() => ({ tab: document.querySelector('#organize .orgTab.on')?.textContent, cur: document.querySelector('#organize .orgRow.cur')?.dataset.path, fields: [...document.querySelectorAll('#organize .orgSide [data-key^="side:"]')].map((x) => x.dataset.key), focus: document.activeElement?.dataset.key }));
+    check(t, at.tab === 'Files' && at.cur === 'cs-learning.epub' && at.fields.includes('side:title') && at.fields.includes('side:artist'), `the ✎ on a book's line opens Organize at its own line, its details there to change (${JSON.stringify(at)})`);
+    await p.fill('#organize .orgSide [data-key="side:year"]', '2025');
+    await p.press('#organize .orgSide [data-key="side:year"]', 'Tab');
+    await until(p, () => /Changes \(\d+\)/.test(document.querySelector('#organize .orgTab:last-child')?.textContent || ''));
+    check(t, true, '  a year written there is in the draft, to apply under Changes');
+    await p.click('#organize .orgClose');
+    // A file's menu: "Edit in Organize…", opening on that file.
+    await open(p, 'trips/');
+    await until(p, () => document.querySelector('.pane.active [data-path="trips/notes.md"]'), null, 15000);
+    await p.click('.pane.active [data-path="trips/notes.md"]', { button: 'right' });
+    await until(p, () => !document.getElementById('itemMenu').hidden);
+    const lines = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
+    check(t, lines.includes('Edit in Organize…'), `a file's menu has “Edit in Organize…” (${lines.join(' · ')})`);
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Edit in Organize…').click());
+    await until(p, () => document.querySelector('#organize .orgSide:not([hidden])')?.dataset.path === 'trips/notes.md', null, 15000);
+    check(t, true, '  it opens Organize at that file');
+    await p.click('#organize .orgClose');
   }],
   ['add under a tag', async (t) => {
     // 12 November 2026: a tag has "+ Add…" as a collection has (a name typed, put under it at once), picking into it
@@ -6556,6 +6599,90 @@ const checks = [
     await tab('Changes');
     await until(p, () => /Applied/.test(document.querySelector('#organize .orgBody')?.textContent || ''));
     check(t, await p.evaluate(() => !/begun and not finished/.test(document.querySelector('#organize .orgBody').textContent) && !!document.querySelector('#organize .orgKept, #organize .orgBody')), 'Organize, opened again after a reload, says what was applied and has nothing left to do');
+  }],
+  ['locked folders to tags', async (t) => {
+    // 24 November 2026, asked: "there are still locked folders but they arent being migrated to tags". A locked folder
+    // not open on a device is not sent to it, so Organize never listed it; now it is named with "unlock…", and once
+    // opened it is made a tag with its lock, an inner folder's lock on its inner tag, and a tag and the folder it came
+    // from open together (one password).
+    const put = (f, body) => fetch(base + '/api/upload?path=' + encodeURIComponent(f), { method: 'POST', body });
+    for (const [f, text] of [['Shut3/a.md', '# Shut a\n\nIn a locked folder.\n'], ['Shut3/in/b.md', '# Shut b\n\nDeeper in it.\n'], ['Open3/plain.md', '# Plain\n\nOpen.\n'], ['Open3/locked/c.md', '# Locked c\n\nA locked folder inside an open one.\n']]) await put(f, text);
+    const salt = Buffer.from('saltsaltsaltsalt').toString('base64'), hash = pbkdf2Sync('open sesame', Buffer.from(salt, 'base64'), 100000, 32, 'sha256').toString('base64');
+    let c = await api('/api/config');
+    await api('/api/config', 'PUT', { base: c.rev, locks: { ...(c.locks || {}), Shut3: { salt, hash }, 'Open3/locked': { salt, hash } } });
+    await api('/api/lock', 'POST', {});
+    c = await api('/api/config');
+    check(t, !!c.locks?.Shut3?.hash && !!c.locks?.['Open3/locked']?.hash, 'two folders locked, one at the top and one inside an open folder');
+    const p = await page(t);
+    await open(p, 'attack.md');
+    const organize = async () => {
+      if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
+      await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+      await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+      await until(p, () => document.querySelector('#organize .orgTab.on'));
+    };
+    const tab = (name) => p.evaluate((n) => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith(n)).click(), name);
+    await organize();
+    await tab('Folders');
+    await until(p, () => document.querySelectorAll('#organize .orgLocked .orgFolderHead').length >= 2);
+    const away = await p.evaluate(() => [...document.querySelectorAll('#organize .orgLocked .orgFolderHead b')].map((b) => b.textContent));
+    const rowsNow = () => p.evaluate(() => [...document.querySelectorAll('#organize .orgFolder b')].map((b) => b.textContent));
+    check(t, away.includes('Shut3/') && away.includes('Open3/locked/') && !(await rowsNow()).includes('Shut3/') && (await rowsNow()).includes('Open3/'), `the locked folders not open here are named with “unlock…”, and are in no folder's line (${away.join(' ')})`);
+    const said = await p.evaluate(() => document.querySelector('#organize .orgLocked').textContent);
+    check(t, !/a\.md|b\.md|c\.md|Shut b|Locked c/.test(said), 'nothing they hold is named');
+    for (const name of ['Shut3/', 'Open3/locked/']) {
+      await p.evaluate((n) => [...document.querySelectorAll('#organize .orgLocked .orgFolderHead')].find((l) => l.querySelector('b').textContent === n).querySelector('button').click(), name);
+      await until(p, () => document.querySelector('#gate:not([hidden]) input[type=password]'));
+      await p.fill('#gate input[type=password]', 'open sesame');
+      await p.click('#gate button.main');
+      await until(p, () => document.getElementById('gate').hidden, undefined, 10000);
+    }
+    await tab('Folders');
+    await until(p, () => [...document.querySelectorAll('#organize .orgFolder b')].some((b) => b.textContent === 'Shut3/'), undefined, 10000);
+    check(t, !(await p.evaluate(() => [...document.querySelectorAll('#organize .orgLocked .orgFolderHead b')].some((b) => /^(Shut3|Open3\/locked)\/$/.test(b.textContent)))), 'unlocked, each is listed as any folder, and gone from the list of locked ones');
+    for (const f of ['Shut3/', 'Open3/']) {
+      await p.evaluate((name) => { const row = [...document.querySelectorAll('#organize .orgFolder')].find((r) => r.querySelector('b').textContent === name); const box = [...row.querySelectorAll('label.checkRow')].find((l) => /confirmed/.test(l.textContent))?.querySelector('input'); if (box && !box.checked) box.click(); }, f);
+      await until(p, (name) => { const row = [...document.querySelectorAll('#organize .orgFolder')].find((r) => r.querySelector('b').textContent === name); return [...row.querySelectorAll('label.checkRow')].find((l) => /confirmed/.test(l.textContent))?.querySelector('input').checked; }, f);
+    }
+    await tab('Changes');
+    await until(p, () => [...document.querySelectorAll('#organize .orgBody button.main')].some((b) => /^Apply/.test(b.textContent) && !b.disabled));
+    await p.evaluate(() => [...document.querySelectorAll('#organize .orgBody button.main')].find((b) => /^Apply/.test(b.textContent)).click());
+    await until(p, () => /^Applied/.test(document.querySelector('#organize .orgBody h4')?.textContent || '') || /^Stopped/.test(document.querySelector('#organize .orgApplying')?.textContent || ''), undefined, 40000);
+    c = await api('/api/config');
+    const tagOf = (n) => (c.tags || []).find((g) => g.tag.toLowerCase() === n.toLowerCase());
+    const inner = Object.keys(c.tagLocks || {}).find((k) => /^open3:locked$/i.test(k));
+    check(t, c.tagLocks?.Shut3?.hash === hash && inner && c.tagLocks[inner].hash === hash, `applied: the top folder's tag and the inner folder's tag carry their folders' locks, the same password (${Object.keys(c.tagLocks || {}).join(' ')})`);
+    check(t, (c.tagFrom || []).some((x) => x.tag === 'Shut3' && x.folder === 'Shut3') && (c.tagFrom || []).some((x) => /^open3:locked$/i.test(x.tag) && x.folder === 'Open3/locked'), 'each tag knows the folder it came from');
+    check(t, !Object.keys(c.tagLocks || {}).some((k) => /^open3$/i.test(k)), 'the open folder’s own tag is not locked');
+    // Every grant ended (the hub's computer is one device), then a page of its own: the tag opened by its password
+    // opens the folder it came from too, so what is in it is served and listed.
+    await api('/api/lock', 'POST', {});
+    check(t, (await fetch(base + '/raw/Shut3/in/b.md')).status === 404 && (await fetch(base + '/raw/Open3/locked/c.md')).status === 404, 'locked again: the hub answers 404 for both');
+    const q = await page(t);
+    await open(q, 'tag:Shut3/');
+    await until(q, () => document.querySelector('.pane.active .lockbox input[type=password]'), undefined, 10000);
+    check(t, await q.evaluate(() => !/Shut b|Shut a/.test(document.querySelector('.pane.active article')?.textContent || document.querySelector('.pane.active').textContent)), 'the tag’s page names nothing it holds while locked');
+    await q.fill('.pane.active .lockbox input[type=password]', 'open sesame');
+    await q.click('.pane.active .lockbox button.main');
+    await until(q, () => !document.querySelector('.pane.active .lockbox'), undefined, 10000);
+    const raw = await q.evaluate(async () => (await fetch('/raw/Shut3/in/b.md')).status);
+    check(t, raw === 200, `the tag opened, the folder it came from is open too, on the hub (${raw})`);
+    await until(q, () => /Shut3\/\s*2 items/.test(document.querySelector('.pane.active')?.textContent || ''), undefined, 10000).catch(() => {});
+    const shown = await q.evaluate(() => document.querySelector('.pane.active')?.textContent || '');
+    check(t, /Shut3\/\s*2 items/.test(shown), `and its page shows what it holds, its folder with both files (${shown.slice(0, 300).replace(/\s+/g, ' ')})`);
+    // "Lock now" from the tag's menu shuts the folder too.
+    await api('/api/lock', 'POST', {});
+    check(t, (await q.evaluate(async () => (await fetch('/raw/Shut3/a.md')).status)) === 404, 'ended on the hub, the folder is shut again');
+    // Taken off for the checks after (each unlocked first: the hub keeps a lock a device has not opened).
+    await api('/api/unlock', 'POST', { target: 'Shut3/', password: 'open sesame' });
+    await api('/api/unlock', 'POST', { target: 'Open3/locked/', password: 'open sesame' });
+    await api('/api/unlock', 'POST', { target: '#shut3', password: 'open sesame' });
+    await api('/api/unlock', 'POST', { target: '#' + inner.toLowerCase(), password: 'open sesame' });
+    c = await api('/api/config');
+    const { Shut3: x1, 'Open3/locked': x2, ...restLocks } = c.locks || {};
+    const tl = { ...(c.tagLocks || {}) }; delete tl.Shut3; delete tl[inner];
+    await api('/api/config', 'PUT', { locks: restLocks, tagLocks: tl });
+    await api('/api/lock', 'POST', {});
   }],
 ];
 

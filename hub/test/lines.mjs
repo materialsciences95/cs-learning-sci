@@ -1,6 +1,6 @@
 // The shape of a PDF highlight's words (hub/js/lines.js). `npm run test:lines`.
 import assert from 'node:assert/strict';
-import { shapedQuote, flatQuote } from '../js/lines.js';
+import { shapedQuote, flatQuote, richQuote, charStyles, fontStyle, pdfRuns, pdfLinkBoxes, BOLD, ITALIC, MONO } from '../js/lines.js';
 
 let n = 0;
 const ok = (name, fn) => { fn(); n++; console.log('ok', name); };
@@ -60,6 +60,128 @@ ok('only the selected part of a page; flattened the same words', () => {
 ok('no lines known: the words as they are, white space made one', () => {
   assert.equal(shapedQuote([{ text: 'a  b\n c', start: 0, end: 8 }]), 'a b c');
   assert.equal(shapedQuote([]), '');
+});
+
+
+// ---- the look kept as markdown (richQuote) ----
+// A page as above, each row also [words, right, size, gap, { bold: ['words'], italic: [...], code: [...], link: [['words', url]] }],
+// x from `x` (default 50); each letter 5 points wide, so its box, the runs and the links can be laid down as PDF.js would.
+function looked(rows) {
+  let text = '', y = 800;
+  const lines = [], geo = [], runs = [], links = [];
+  for (const [words, , size = 11, gap = 0, look = {}, x = 50] of rows) {
+    y -= 14 + gap;
+    const start = text.length;
+    text += words;
+    for (let k = 0; k < words.length; k++) geo.push(x + k * 5, y, x + k * 5 + 5, y + size);
+    lines.push({ start, end: text.length, fontSize: size, bbox: { x0: x, y0: y, x1: x + words.length * 5, y1: y + size } });
+    const box = (w) => { const k = words.indexOf(w); return { x0: x + k * 5, x1: x + (k + w.length) * 5, y0: y - 2, y1: y + size }; };
+    for (const [key, f] of [['bold', BOLD], ['italic', ITALIC], ['code', MONO], ['both', BOLD | ITALIC]]) for (const w of look[key] || []) runs.push({ ...box(w), f });
+    for (const [w, url] of look.link || []) links.push({ ...box(w), url });
+    text += ' ';
+    geo.push(0, 0, 0, 0);
+  }
+  const geometry = new Float32Array(geo);
+  return { text, lines, look: charStyles({ text, geometry, lines }, runs, links) };
+}
+
+ok('a form as the page had it: headings by size, bold labels, italic help, a link', () => {
+  const p = looked([
+    ['Letters of Intent Questions', 300, 22],
+    ['Expected time to complete : 60 minutes', 300, 11, 8],
+    ['A full line of the page\'s ordinary text, as wide as most of its lines are on it', 500, 11, 8],
+    ['and another one like it, so the page has its usual width to measure the rest by.', 500],
+    ['SECTION 1: Applicant Information', 300, 16, 12],
+    ['Full Name * [Text field, 100 characters]', 330, 11, 8, { bold: ['Full Name'] }],
+    ['If you reside in more than one place, the main one.', 330, 11, 0, { italic: ['If you reside in more than one place, the main one.'] }],
+    ['See the application page for more.', 330, 11, 8, { link: [['the application page', 'https://example.com/apply (2)']] }],
+  ]);
+  assert.equal(richQuote([{ ...p, start: 0, end: p.text.length }]), [
+    '# Letters of Intent Questions',
+    'Expected time to complete : 60 minutes',
+    'A full line of the page\'s ordinary text, as wide as most of its lines are on it and another one like it, so the page has its usual width to measure the rest by.',
+    '## SECTION 1: Applicant Information',
+    '**Full Name** \\* \\[Text field, 100 characters\\]\n*If you reside in more than one place, the main one.*',
+    'See [the application page](https://example.com/apply%20%282%29) for more.',
+  ].join('\n\n'));
+});
+
+ok('lists: bullets and numbers, a step in for each place further right, an item running on', () => {
+  const p = looked([
+    ['Please list:', 140],
+    ['• Your current role'],
+    ['• Your organisation, and any affiliation that', 500, 11, 0, {}, 50],
+    ['applies to the work', 200, 11, 0, {}, 58],
+    ['◦ A nested point with bold in it', 300, 11, 0, { bold: ['bold'] }, 70],
+    ['1. Numbered one', 200],
+    ['2. Numbered two', 200],
+  ]);
+  assert.equal(richQuote([{ ...p, start: 0, end: p.text.length }]), 'Please list:\n\n- Your current role\n- Your organisation, and any affiliation that applies to the work\n  - A nested point with **bold** in it\n1. Numbered one\n2. Numbered two');
+});
+
+ok('nothing but plain words: no markdown kept beside the quote', () => {
+  const p = looked([['One paragraph ends here.', 300], ['Another begins after some room.', 300, 11, 12]]);
+  assert.equal(richQuote([{ ...p, start: 0, end: p.text.length }]), '');
+});
+
+ok('bold and italic together, code, emphasis running over a line, and what markdown would read kept as written', () => {
+  const p = looked([
+    ['The call returns a value and', 500, 11, 0, { both: ['returns a value'], code: ['call'] }],
+    ['goes on in bold here', 300, 11, 0, { bold: ['goes on in bold'] }],
+    ['# not a heading, *not* emphasis', 300, 11, 10],
+  ]);
+  assert.equal(richQuote([{ ...p, start: 0, end: p.text.length }]), 'The `call` **_returns a value_** and **goes on in bold** here\n\n\\# not a heading, \\*not\\* emphasis');
+});
+
+ok('a line of its own all in bold, at the page\'s size: a heading; a bold label on a line with more: not', () => {
+  const p = looked([['Heading four', 200, 11, 0, { bold: ['Heading four'] }], ['A paragraph under it that runs on for a while.', 300, 11, 10]]);
+  assert.equal(richQuote([{ ...p, start: 0, end: p.text.length }]), '#### Heading four\n\nA paragraph under it that runs on for a while.');
+});
+
+ok('fonts read by name; PDF.js runs and links as boxes', () => {
+  assert.equal(fontStyle('AAAAAA+LiberationSans-Bold'), BOLD);
+  assert.equal(fontStyle('Arial-BoldItalicMT'), BOLD | ITALIC);
+  assert.equal(fontStyle('TimesNewRomanPS-ItalicMT'), ITALIC);
+  assert.equal(fontStyle('CMBX10'), BOLD);
+  assert.equal(fontStyle('CMTI10'), ITALIC);
+  assert.equal(fontStyle('CMMI10'), 0);
+  assert.equal(fontStyle('CourierNewPSMT'), MONO);
+  assert.equal(fontStyle('Helvetica'), 0);
+  const runs = pdfRuns([{ str: 'Full Name', fontName: 'f1', transform: [9, 0, 0, 9, 6, 747], width: 43 }, { str: 'x', fontName: 'f2', transform: [9, 0, 0, 9, 60, 747], width: 5 }], { f1: { ascent: 0.9, descent: -0.2 } }, { f1: 'AAAAAA+Arial-Bold', f2: 'Arial' });
+  assert.deepEqual(runs, [{ x0: 6, x1: 49, y0: 747 - 1.8, y1: 747 + 8.1, f: BOLD }]);
+  assert.deepEqual(pdfLinkBoxes([{ subtype: 'Link', url: 'https://a.b/', rect: [10, 20, 5, 30] }, { subtype: 'Link', dest: 'x', rect: [0, 0, 1, 1] }, { subtype: 'Link', url: 'javascript:alert(1)', rect: [0, 0, 1, 1] }]), [{ x0: 5, x1: 10, y0: 20, y1: 30, url: 'https://a.b/' }]);
+});
+
+ok('the plain quote of the same words is as it was', () => {
+  const p = looked([['Letters of Intent Questions', 300, 22], ['• Your current role', 300, 11, 8], ['and the page\'s own words after it, unselected, in its own size', 500, 11, 8]]);
+  const end = p.text.indexOf('role') + 4;
+  assert.equal(shapedQuote([{ ...p, start: 0, end }]), 'Letters of Intent Questions\n• Your current role');
+  assert.equal(richQuote([{ ...p, start: 0, end }]), '# Letters of Intent Questions\n\n- Your current role');
+});
+
+ok('a list whose bullets are drawn, not written: lines set in, each of its own, a step further in for each place', () => {
+  const p = looked([
+    ['A full line of the page\'s ordinary text, as wide as most of its lines are on it'],
+    ['and another one like it, so the page has its usual width to measure the rest by.'],
+    ['Sub heading three', 300, 14, 10, { bold: ['Sub heading three'] }],
+    ['First item with bold words', 300, 11, 6, { bold: ['bold'] }, 80],
+    ['Second item', 300, 11, 0, {}, 80],
+    ['Nested item', 300, 11, 0, {}, 110],
+    ['A paragraph after, at the edge again, that runs on.', 300, 11, 10],
+  ]);
+  const from = p.text.indexOf('Sub');
+  assert.equal(richQuote([{ ...p, start: from, end: p.text.length }]), '### Sub heading three\n\n- First item with **bold** words\n- Second item\n  - Nested item\n\nA paragraph after, at the edge again, that runs on.');
+});
+
+ok('a bold label, then a line wholly in italics under it: a line of its own, though the page ran them on', () => {
+  const p = looked([
+    ['A full line of the page\'s ordinary text, as wide as most of its lines are on it'],
+    ['and another one like it, so the page has its usual width to measure the rest by.'],
+    ['Current Location (City, Country) *', 300, 11, 10, { bold: ['Current Location (City, Country)'] }],
+    ['If you reside in more than one place, the main one', 300, 11, 0, { italic: ['If you reside in more than one place, the main one'] }],
+  ]);
+  const from = p.text.indexOf('Current');
+  assert.equal(richQuote([{ ...p, start: from, end: p.text.length }]), '**Current Location (City, Country)** \\*\n*If you reside in more than one place, the main one*');
 });
 
 console.log(`lines: ${n} checks passed`);

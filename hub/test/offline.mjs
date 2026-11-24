@@ -6,12 +6,12 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,keys,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
+// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,back,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, pbkdf2Sync } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { barsOut } from './phone-bars.mjs';
@@ -170,6 +170,31 @@ function listPdf() {
 mkdirSync(join(ws, 'lists'), { recursive: true });
 writeFileSync(join(ws, 'lists', 'form.pdf'), listPdf());
 writeFileSync(join(ws, 'outside', 'links.txt'), 'https://outside.example/a-saved-page\n');
+
+// A highlight's look kept (part "look", 24 November 2026, asked: links, bold, headings, hierarchy kept "so it feels like
+// rtf"): one page with a heading in a large type, a bold label, an italic line, a list, a link over words and a paragraph.
+function lookPdf() {
+  const objs = [], add = (x) => objs.push(x), line = (f, size, y, t) => `BT /${f} ${size} Tf 72 ${y} Td (${t}) Tj ET`;
+  const one = [line('F2', 28, 318, 'Letters of Intent'), 'BT /F2 12 Tf 72 280 Td (Full Name) Tj /F1 12 Tf ( * [Text field]) Tj ET', line('F3', 12, 264, 'If you reside in more than one place.'),
+    line('F1', 12, 232, '- Your current role'), line('F1', 12, 216, '- Your country'), line('F1', 12, 184, 'See the application page for more.'),
+    line('F1', 12, 150, 'A plain paragraph in the page\'s own size, as most of its words are, to measure'), line('F1', 12, 136, 'the headings by: this line and the one above it are the page\'s body.')].join('\n');
+  add('<< /Type /Catalog /Pages 2 0 R >>');
+  add('<< /Type /Pages /Kids [4 0 R] /Count 1 >>');
+  add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+  add('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 360] /Contents 5 0 R /Resources << /Font << /F1 3 0 R /F2 6 0 R /F3 7 0 R >> >> /Annots [8 0 R] >>');
+  add(`<< /Length ${one.length} >>\nstream\n${one}\nendstream`);
+  add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>');
+  add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique >>');
+  add('<< /Type /Annot /Subtype /Link /Rect [96 180 204 196] /Border [0 0 0] /A << /S /URI /URI (https://example.com/apply) >> >>');
+  let out = '%PDF-1.4\n';
+  const at = [];
+  objs.forEach((o, i) => { at.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + at.map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('');
+  return Buffer.from(out + `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`, 'latin1');
+}
+mkdirSync(join(ws, 'look'), { recursive: true });
+writeFileSync(join(ws, 'look', 'form.pdf'), lookPdf());
 
 let server;
 async function startHub() {
@@ -2150,6 +2175,47 @@ async function wayOff(name, userAgent) {
 // dialog shows the whole address; "Cancel" opens nothing and "Open" opens it in a tab of its own. A link in the reader's
 // page with the hub's process stopped (the front page, kept by itself), and, with the hub up, a link in an HTML page's
 // frame and in a file of links' gallery. A link within the hub is followed as before, with no question.
+// A locked folder and the tag made from it (part "lockkin"; 24 November 2026, asked: a locked folder made a tag keeps its
+// lock): they open together with the one password, with the hub's process stopped too, where there is no hub to give it to.
+async function lockKinOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  await startHub();
+  const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  const salt = Buffer.from('saltsaltsaltsalt').toString('base64'), hash = pbkdf2Sync('open sesame', Buffer.from(salt, 'base64'), 100000, 32, 'sha256').toString('base64');
+  await fetch(base + '/api/upload?path=' + encodeURIComponent('Kin/a.md'), { method: 'POST', body: '# Kin a\n\nIn a locked folder.\n' });
+  const c = await json('/api/config');
+  await json('/api/config', 'PUT', { base: c.rev, locks: { Kin: { salt, hash } }, tagLocks: { kin: { salt, hash } }, tagFrom: [{ tag: 'kin', folder: 'Kin' }], tags: [{ tag: 'kin', ts: 1, items: [{ label: 'Kin', target: 'Kin/', ts: 1 }] }] });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 20000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary')); };
+  const unlock = async () => { await until(() => document.querySelector('.pane.active .lockbox input[type=password]')); await p.fill('.pane.active .lockbox input[type=password]', 'open sesame'); await p.click('.pane.active .lockbox button.main'); await until(() => !document.querySelector('.pane.active .lockbox')); };
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    // With the hub up, the folder opened (so this device has its list), and the page kept.
+    await start('tag:kin/');
+    await unlock();
+    await p.waitForTimeout(800);
+    await p.waitForTimeout(800);
+    await stopHub();
+    // The hub's process stopped, the page started again (everything locked again on this device): the tag opened with
+    // the password, then the folder it holds pressed from its page: no password asked, the folder opened with the tag.
+    await start('tag:kin/');
+    await unlock();
+    check(true, 'with the hub stopped, the tag opens with the password');
+    await until(() => [...document.querySelectorAll('.pane.active tr, .pane.active .thumb')].some((e) => /^Kin(?![a-z])/.test(e.textContent.trim())));
+    await p.evaluate(() => { const x = [...document.querySelectorAll('.pane.active tr, .pane.active .thumb')].find((e) => /^Kin(?![a-z])/.test(e.textContent.trim())); (x.querySelector('a, button.name, .name') || x).click(); });
+    const got = await p.waitForFunction(() => document.querySelector('.pane.active .lockbox') ? 'lock' : /Kin a|a\.md/.test(document.querySelector('.pane.active')?.textContent || '') && !/#kin/.test(document.querySelector('.pane.active h1')?.textContent || '') ? 'open' : null, null, { timeout: 20000 }).then((h) => h.jsonValue()).catch(() => 'neither');
+    check(got === 'open', `the folder the tag came from opened with it, the hub being away (${got})`);
+  } catch (e) { check(false, 'the check ran: ' + e.message.split('\n')[0] + ' | ' + (await p.evaluate(() => (document.querySelector('.pane.active')?.textContent || '').slice(0, 400) + ' ERR ' + 1).catch(() => '?'))); }
+  await ctx.close();
+  try { await stopHub(); } catch { /* already stopped */ }
+}
 async function outsideOff(name, userAgent) {
   label = name;
   rmSync(join(work, 'state'), { recursive: true, force: true });
@@ -3007,6 +3073,63 @@ async function spreadOff(name, userAgent, phone) {
   }
 }
 
+// A PDF highlight keeps the look of its words (part "look", 24 November 2026, asked): made with the hub in reach, its
+// `quoteMd` holds the heading, the bold label, the italic line, the list and the link; the notes panel draws them; the
+// hub keeps the field; and with the hub's process stopped the panel still draws them from what the device holds.
+async function lookOff(name, userAgent, phone) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  writeFileSync(join(ws, 'notes', 'notes.json'), '[]\n');
+  await startHub();
+  const ctx = await browser.newContext({ ...(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 900 } }), serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const doc = 'look/form.pdf';
+  const opened = () => until(() => document.querySelector('.mg-selectable') && [...document.querySelectorAll('.pdfpage .pdftext')].some((t) => /Your country/.test(t.textContent)), null, 30000);
+  const mine = () => p.evaluate(async (d) => { const { store } = await import('/local.js'); const root = store.get('hub:config')?.root; return (store.get('notes:' + root) || []).filter((n) => n.doc === d); }, doc);
+  const drawn = () => p.evaluate(() => { const q = document.querySelector('.note .quote'); return q ? { rich: q.classList.contains('rich'), h1: q.querySelector('.nh1')?.textContent || '', bold: [...q.querySelectorAll('strong')].map((x) => x.textContent), em: [...q.querySelectorAll('em')].map((x) => x.textContent), items: [...q.querySelectorAll('li')].map((x) => x.textContent), link: q.querySelector('a')?.getAttribute('href') || '', style: getComputedStyle(q).fontStyle } : null; });
+  try {
+    await p.goto(base + '/');
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    await p.goto(base + '/?doc=' + encodeURIComponent(doc));
+    await opened();
+    const at = (x, y) => p.evaluate(([x, y]) => { const r = document.querySelector('.pdfpage[data-n="1"]').getBoundingClientRect(); return { x: r.left + (x / 612) * r.width, y: r.top + ((360 - y) / 360) * r.height }; }, [x, y]);
+    const from = await at(73, 330), to = await at(380, 138);
+    await p.mouse.move(from.x, from.y); await p.mouse.down(); await p.mouse.move(to.x, to.y, { steps: 14 }); await p.mouse.up();
+    await until(() => { const f = document.getElementById('flyout'); return f && !f.hidden && f.querySelector('.mg-fl-sw'); }, null, 5000).catch(() => {});
+    await p.evaluate(() => document.querySelector('#flyout .mg-fl-sw')?.click());
+    let n = [];
+    for (let i = 0; i < 60 && !n.length; i++) { await p.waitForTimeout(150); n = await mine(); }
+    const md = n[0]?.quoteMd || '';
+    check(md.startsWith('# Letters of Intent\n\n') && md.includes('**Full Name** \\* \\[Text field\\]') && md.includes('*If you reside in more than one place.*') && md.includes('- Your current role\n- Your country') && md.includes('See [the application page](https://example.com/apply) for more.'),
+      `the highlight keeps its look as markdown: the heading, the bold label, the italic line, the list, the link (${JSON.stringify(md)})`);
+    check(/^Letters of Intent\n/.test(n[0]?.quote || '') && !/\*\*|^#|\]\(/m.test(n[0]?.quote || ''), `its quote stays the plain words (${JSON.stringify(n[0]?.quote)})`);
+    await until(() => document.querySelector('.note .quote.rich'), null, 5000).catch(() => {});
+    const on = await drawn();
+    check(on?.rich && on.h1 === 'Letters of Intent' && on.bold.includes('Full Name') && on.em.some((x) => x.includes('If you reside')) && on.items.join('|') === 'Your current role|Your country' && on.link === 'https://example.com/apply' && on.style === 'normal', `the notes panel draws the words with their look (${JSON.stringify(on)})`);
+    let onHub = [];
+    for (let i = 0; i < 80 && !onHub.length; i++) { await p.waitForTimeout(200); try { onHub = JSON.parse(readFileSync(join(ws, 'notes', 'notes.json'), 'utf8')).filter((x) => x.doc === doc); } catch { /* being written */ } }
+    check(onHub[0]?.quoteMd === md, `the hub keeps the look beside the quote (${JSON.stringify(onHub[0]?.quoteMd?.slice(0, 40))})`);
+    // Kept, then the hub stopped: opened again from the device, the look is still drawn.
+    await p.evaluate(() => document.getElementById('settingsBtn').click());
+    const keep = p.locator('button', { hasText: 'keep all documents' });
+    if (await keep.count()) await keep.first().evaluate((x) => x.click());
+    await until(() => { const line = [...document.querySelectorAll('#settings .sub')].find((d) => d.textContent.includes(' documents copied')); const m = line && /(\d+) of (\d+)/.exec(line.textContent); return m && m[1] === m[2]; }, null, 60000).catch(() => {});
+    await p.waitForTimeout(800);
+    await stopHub();
+    await p.goto(base + '/?doc=' + encodeURIComponent(doc));
+    await opened().catch(() => {});
+    await until(() => document.querySelector('.note .quote.rich'), null, 10000).catch(() => {});
+    const off = await drawn();
+    check(off?.rich && off.h1 === 'Letters of Intent' && off.items.length === 2 && off.link === 'https://example.com/apply', `with the hub stopped, the panel still draws the look (${JSON.stringify(off)})`);
+    if (shots) await p.screenshot({ path: join(shots, `look-${phone ? 'phone' : 'desktop'}.png`) });
+  } finally {
+    await ctx.close();
+    if (server.exitCode === null && server.signalCode === null) await stopHub();
+  }
+}
+
 // Writings joined to the hub (part "wrjoin", 24 November 2026, asked): a PDF highlight keeps its lines and Writings shows
 // them; the job app's applications are offered, not made, and those made are taken out together; a document linked to a
 // piece is in its top corner and opens in a tab; the theme turns from the app; the app follows the hub going away and
@@ -3045,8 +3168,9 @@ async function wrJoinOff(name, userAgent, phone) {
       let n = [];
       for (let i = 0; i < 40 && !n.length; i++) { await p.waitForTimeout(150); n = await p.evaluate(async (d) => { const { store } = await import('/local.js'); const root = store.get('hub:config')?.root; return (store.get('notes:' + root) || []).filter((x) => x.doc === d); }, doc); }
       check(n[0]?.quote === 'Please list:\n- Your current role\n- Your country\n\nAfter the list, a paragraph that runs on here.', `a highlight over a PDF's list keeps a line for each item and the paragraph after it apart (${JSON.stringify(n[0]?.quote)})`);
-      const shown = await p.evaluate(() => { const q = document.querySelector('.note .quote'); return q ? { ws: getComputedStyle(q).whiteSpace, lines: Math.round(q.getBoundingClientRect().height / parseFloat(getComputedStyle(q).lineHeight || '20')) } : null; });
-      check(shown?.ws === 'pre-line', `the notes panel shows its lines (${JSON.stringify(shown)})`);
+      // A list on it: the look kept too (part "look"), drawn as items; without a look, the plain words with their lines.
+      const shown = await p.evaluate(() => { const q = document.querySelector('.note .quote'); return q ? { ws: getComputedStyle(q).whiteSpace, items: q.querySelectorAll('li').length, rich: q.classList.contains('rich') } : null; });
+      check(shown?.rich ? shown.items === 2 : shown?.ws === 'pre-line', `the notes panel shows its lines (${JSON.stringify(shown)})`);
       for (let i = 0; i < 40; i++) { if (JSON.parse(readFileSync(join(ws, 'notes', 'notes.json'), 'utf8')).length) break; await p.waitForTimeout(200); }
     }
     // Writings opened: the applications offered, none made.
@@ -3279,6 +3403,93 @@ async function qbarOff(name, userAgent) {
 // opens the note box), ⌘O (Ctrl+O here) the list, the two modes, the settings, the notes, ⌘+, the themes tried and put
 // back, Music, ⌘3's tag box, the apps as cards opening a new tab in the main pane, stepping through the tabs, moving a
 // tab to the right and closing the right pane from its bar, a PDF read with the bars away, and the list of keys.
+// Back (24 November 2026, asked: "a keyboard shortcut for going back to the previous page the tab was on ctrl <- arrow",
+// and "When clicking to a linked document from writings theres no back button … there should always be that"): with the
+// hub stopped, a document opened from a piece of Writings (its `source` message) on a phone opens full screen with a ‹
+// over the page that goes back to the piece; on a computer Ctrl+← and Alt+← go back, and in a box of text Ctrl+← is the box's.
+async function backOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  writeFileSync(join(ws, 'kept', 'reading.md'), '# Reading back\n\nA paragraph to read, opened from a piece of Writings.\n');
+  await startHub();
+  const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', fullScreen: true, ...(userAgent ? { userAgent } : {}) });
+  phoneCtx.setDefaultTimeout(15000);
+  const p = await phoneCtx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (pg, fn, arg, timeout = 15000) => pg.waitForFunction(fn, arg, { timeout });
+  const start = async (pg, doc) => { await pg.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(pg, () => document.querySelector('#tree .file, #tree summary, #seek'), null, 20000); };
+  const frameOf = async (pg) => { await until(pg, () => document.querySelector('.pane.active iframe.hubApp[data-app="writings"]'), null, 20000); const f = await (await pg.$('.pane.active iframe.hubApp[data-app="writings"]')).contentFrame(); await f.waitForFunction(() => document.getElementById('status').textContent.length > 0 && typeof Weave === 'object', null, { timeout: 15000 }); return f; };
+  const active = (pg) => pg.evaluate(() => document.querySelector('#panes .pane.active .tab.active')?.title || '');
+  try {
+    await start(p);
+    await until(p, () => navigator.serviceWorker.controller || navigator.serviceWorker.ready.then(() => true), null, 20000).catch(() => {});
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start(p);
+    await start(p, 'kept/reading.md');   // read once with the hub there, so the copy the reader keeps of it is fresh
+    await until(p, () => document.querySelector('#panes .pane.active article h1'), null, 20000);
+    await p.evaluate(async () => { for (const b of document.querySelectorAll('.tab .keepB')) if (b.getAttribute('aria-pressed') !== 'true') b.click(); });
+    await p.waitForTimeout(1500);
+    await start(p, 'app:writings');
+    await frameOf(p);
+    await p.waitForTimeout(1500);
+    await stopHub();
+
+    await start(p, 'app:writings');
+    const f = await frameOf(p);
+    await f.evaluate(() => parent.postMessage({ w: 'source', emb: { path: 'kept/reading.md' }, id: 9001, t: hubToken }, '*'));
+    await until(p, () => document.querySelector('#panes .pane.active .tab.active')?.title === 'kept/reading.md' && document.querySelector('#panes .pane.active article h1'), null, 20000);
+    await p.waitForTimeout(400);
+    const seen = await p.evaluate(() => { const b = document.getElementById('bareBack'), r = b?.getBoundingClientRect(); return { bare: document.body.classList.contains('bare'), shown: !!r && r.width > 0 && getComputedStyle(b).display !== 'none', on: !!b && !b.disabled, title: b?.title || '' }; });
+    check(seen.bare && seen.shown && seen.on && /Writings/.test(seen.title), `with the hub stopped, a document opened from a piece of Writings opens full screen with ‹ over the page (${JSON.stringify(seen)})`);
+    if (shots) await p.screenshot({ path: join(shots, 'back-from-writings-server-off-phone.png') });
+    await p.click('#bareBack');
+    await until(p, () => document.querySelector('#panes .pane.active .tab.active')?.title === 'app:writings', null, 10000).catch(() => {});
+    check((await active(p)) === 'app:writings', `‹ goes back to the piece (${await active(p)})`);
+    await phoneCtx.close();
+    if (userAgent) return;   // the keys are a computer's: once
+
+    // A computer: Ctrl+← and Alt+← go back; in a box of text, Ctrl+← is the box's. The front page is gone to by the
+    // hub's name over the list (#hubHome), and back returns to the reading.
+    const ctx = await browser.newContext({ viewport: { width: 1300, height: 860 }, serviceWorkers: 'allow' });
+    ctx.setDefaultTimeout(15000);
+    const c = await ctx.newPage();
+    c.on('pageerror', (e) => errors.push(e.message));
+    await startHub();
+    await start(c);
+    await until(c, () => navigator.serviceWorker.ready.then(() => true), null, 20000).catch(() => {});
+    const R = 'kept/reading.md', isAt = (pg, path) => until(pg, (x) => document.querySelector('#panes .pane.active .tab.active')?.title === x, path, 8000).catch(() => {});
+    await start(c, R);
+    await until(c, () => document.querySelector('#panes .pane.active article h1'), null, 20000);
+    await c.evaluate(async () => { for (const b of document.querySelectorAll('.tab .keepB')) if (b.getAttribute('aria-pressed') !== 'true') b.click(); });
+    await c.waitForTimeout(1200);
+    await stopHub();
+    await start(c, R);
+    await until(c, () => document.querySelector('#panes .pane.active article h1'), null, 20000);
+    const home = async () => { await c.evaluate(() => document.getElementById('hubHome')?.click()); await until(c, (x) => { const t = document.querySelector('#panes .pane.active .tab.active')?.title; return t && t !== x; }, R, 8000).catch(() => {}); return active(c); };
+    const away = await home();
+    await c.mouse.click(700, 500);
+    await c.keyboard.press('Control+ArrowLeft');
+    await isAt(c, R);
+    check(away !== R && (await active(c)) === R, `with the hub stopped, Ctrl+← goes back to the page the tab was on (${R} → ${away} → ${await active(c)})`);
+    await home();
+    await c.mouse.click(700, 500);
+    await c.keyboard.press('Alt+ArrowLeft');
+    await isAt(c, R);
+    check((await active(c)) === R, `Alt+← too (${await active(c)})`);
+    await c.fill('#input', 'two words');
+    await c.focus('#input');
+    await c.keyboard.press('End');
+    await c.keyboard.press('Control+ArrowLeft');
+    await c.waitForTimeout(400);
+    const box = await c.evaluate(() => ({ at: document.getElementById('input').selectionStart, tab: document.querySelector('#panes .pane.active .tab.active')?.title }));
+    check(box.tab === R && box.at === 4, `in the note box Ctrl+← moves by a word and the tab stays (${JSON.stringify(box)})`);
+    const tip = await c.evaluate(() => document.querySelector('#panes .pane.active .tabs > button.back')?.title || '');
+    check(/Ctrl\+←/.test(tip), `the tab bar's ‹ names its key (${tip})`);
+    await ctx.close();
+  } finally {
+    await stopHub();
+  }
+}
+
 async function keysOff(name) {
   label = name;
   rmSync(join(work, 'state'), { recursive: true, force: true });
@@ -3917,6 +4128,25 @@ async function ownOff(name, userAgent) {
       await p.waitForTimeout(300);
       const r4 = await rg();
       check(r4.auto === 'true' && r4.now === r0.now && r4.ripple === '1', `  "auto": the hue worked out again (${r4.now})`);
+      // High contrast (asked: "the ripple itself wouldnt have to be high contrast… high contrast is really so that the text
+      // is more readable"): the cloth stays; the text colours are measured as seen under its shadow and its light.
+      await p.evaluate(() => document.getElementById('contrastToggle').click());
+      await p.waitForTimeout(500);
+      const hc = await p.evaluate(() => {
+        const d = document.getElementById('drape'), cs = getComputedStyle(document.documentElement);
+        const rgb = (c) => (c.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
+        const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+        const mix = (a, g, k) => a.map((v, i) => v * (1 - k) + g[i] * k), ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+        const probe = document.createElement('span'); document.body.append(probe);
+        const col = (v) => { probe.style.color = ''; probe.style.color = `var(--${v})`; return rgb(getComputedStyle(probe).color); };
+        const ink = col('ink'), paper = col('paper'), accent = col('accent');
+        probe.remove();
+        const worst = (x, bar) => Math.min(...[[0, 0, 0], [255, 255, 255]].map((g) => ratio(mix(x, g, 0.08), mix(paper, g, 0.08))), ratio(x, paper));
+        return { shown: !!d && !d.hidden, frames: d && +d.dataset.frame, contrast: document.documentElement.dataset.contrast, ink: worst(ink), accent: worst(accent) };
+      });
+      check(hc.shown && hc.contrast === 'high' && hc.ink >= 12 && hc.accent >= 5.5, `  high contrast: the cloth stays, the text still readable under its folds (ink ${hc.ink.toFixed(1)}:1, links ${hc.accent.toFixed(1)}:1) ${JSON.stringify(hc)}`);
+      await p.evaluate(() => document.getElementById('contrastToggle').click());
+      await p.waitForTimeout(300);
       // A new ripple each time it is turned on, one kept (asked: "render a different ripple each time its turned on, and
       // maybe user can save a specific instance"): the canvas names its cloth's seed.
       const seed = () => p.evaluate(() => ({ seed: document.getElementById('drape')?.dataset.seed, kept: document.getElementById('ownKeepCloth').getAttribute('aria-pressed') }));
@@ -3977,9 +4207,33 @@ async function ownOff(name, userAgent) {
     await p.waitForTimeout(600);
     const r2 = await look(p);
     check(r.drift === 'none' && r.cloth && r2.frame === r.frame && r.paper === 'rgb(255, 214, 165)', `  with reduced motion: the paper the colour itself and still, the cloth there and still (${JSON.stringify({ drift: r.drift, cloth: r.cloth, frames: [r.frame, r2.frame], paper: r.paper })})`);
+    const panes = await p.evaluate(async () => {
+      const set = (id, v) => { const s = document.getElementById(id); s.value = v; s.dispatchEvent(new Event('change')); };
+      set('theme', 'plain'); set('themeMode', 'each'); set('themeSide', 'custom'); set('themeMiddle', 'plain'); set('themeRight', 'plain');
+      await new Promise((ok) => setTimeout(ok, 300));
+      const c = document.getElementById('drape');
+      const one = c && !c.hidden && c.style.clipPath.startsWith('path(');
+      set('themeMiddle', 'custom');
+      await new Promise((ok) => setTimeout(ok, 300));
+      set('themeMode', 'one'); set('theme', 'custom');
+      return { one, seed: c?.dataset.seed, seed2: document.getElementById('drape')?.dataset.seed, frame: c?.dataset.frame };
+    });
+    check(panes.one && panes.seed === panes.seed2, `  panes in different themes: one cloth, cut away over the others, the same seed on (${JSON.stringify(panes)})`);
+    const inner = await p.evaluate(async () => {
+      const f = document.createElement('iframe'); f.id = 'probeFrame'; f.style.cssText = 'position:fixed;left:300px;top:200px;width:200px;height:150px'; document.body.append(f);
+      const get = async () => { await new Promise((ok) => setTimeout(ok, 300)); return document.getElementById('drape').style.clipPath; };
+      const on = await get();
+      document.getElementById('ownInner').click();
+      const off = await get();
+      document.getElementById('ownInner').click();
+      const back = await get();
+      f.remove();
+      return { on: on.includes('h 200 v 150'), off: off.includes('evenodd') && off.includes('h 200 v 150'), back: back.includes('h 200 v 150') };
+    });
+    check(!inner.on && inner.off && !inner.back, `  ripple over pages: a frame is under the cloth by default, a hole in it when off (${JSON.stringify(inner)})`);
     await p.evaluate(() => document.getElementById('contrastToggle').click());
     const hc = await look(p);
-    check(!hc.cloth, `  with high contrast: no cloth (${JSON.stringify({ cloth: hc.cloth })})`);
+    check(hc.cloth, `  with high contrast: the cloth stays (${JSON.stringify({ cloth: hc.cloth })})`);
   } catch (e) { check(false, 'your colour, reduced motion: ' + e.message.split('\n')[0]); }
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
@@ -4014,6 +4268,8 @@ try {
   if (runs('names')) await namesOff('[long names, as an iPhone] ', IPHONE);
   if (runs('way')) await wayOff('[the way back] ', null);
   if (runs('way')) await wayOff('[the way back, as an iPhone] ', IPHONE);
+  if (runs('lockkin')) await lockKinOff('[locked folder and its tag] ', null);
+  if (runs('lockkin')) await lockKinOff('[locked folder and its tag, as an iPhone] ', IPHONE);
   if (runs('outside')) await outsideOff('[links out] ', null);
   if (runs('outside')) await outsideOff('[links out, as an iPhone] ', IPHONE);
   if (runs('auto')) await autoKeepOff('[auto-download] ', null);
@@ -4041,7 +4297,10 @@ try {
   if (runs('writings')) await writingsOff('[writings, as an iPhone] ', IPHONE);
   if (runs('wrjoin')) await wrJoinOff('[writings joined, a computer] ', null, false);
   if (runs('wrjoin')) await wrJoinOff('[writings joined, as an iPhone] ', IPHONE, true);
+  if (runs('look')) await lookOff('[a highlight\'s look, a computer] ', null, false);
   if (runs('keys')) await keysOff('[keys] ');
+  if (runs('back')) await backOff('[back] ', null);
+  if (runs('back')) await backOff('[back, as an iPhone] ', IPHONE);
   if (runs('quick')) await quickOff('[quick, a phone] ', null);
   if (runs('quick')) await quickOff('[quick, as an iPhone] ', IPHONE);
   if (runs('qbar')) await qbarOff('[quick buttons below, a phone] ', null);

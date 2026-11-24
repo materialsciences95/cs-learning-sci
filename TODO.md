@@ -1,4 +1,59 @@
-## Chordbook and The Gauntlet, apps of the hub; apps open on the right (24 November 2026, asked; `REVIEW.md` 201)
+## Back: Ctrl+←, a ‹ over a full-screen page, the phone's full-screen row; the tab bar's scroll bar; the iPhone's keyboard; kept ripples (24 November 2026, asked; `REVIEW.md` 202)
+
+- [x] Ctrl+← (and Alt+←; ⌃← and ⌥← on a Mac) goes back to the page the tab was on: the shortcut `back` in `js/keys.js`, run by `runKey` (the old Alt+← listener of its own is gone). Never while typing in a box, where it moves by a word (`countsTyping`: an arrow never counts), nor over the gallery, whose arrows are its pictures. Writings and YouTube Shelf hand it over (`hubKeyOf`) outside a box of text. `test:keys`.
+- [x] A ‹ over the page while the bars are away (`#bareBack`, first in `#bareBar`; painted with the top bar's back in `paintPhoneBar`; held, the latest opened): a document opened from a piece of Writings on a phone opens full screen, and a PDF on a computer, so there was no back at all.
+- [x] A phone's full-screen row is back, the way around of the mode in use (the search's magnifier in Search mode, ☰ otherwise), the themes (◐ opens the Look there), the settings, and a PDF's − and + (asked: "it should be back, nav (different depending on the active mode), themes, settings, -, +"); the full-screen toggle, ⚡ and find are there only with the bars out.
+- [x] The tab bar shows no scroll bar (a Mac's came up over the tabs' foot when pointed at, so the bar seemed to change height; asked); a mouse's wheel scrolls it sideways. Not reproduced here (Linux Chromium has no overlay scroll bars): said from the CSS, to be seen on the Mac.
+- [x] The iPhone's keyboard (asked: "pushing everything up … I have to press check on the keyboard to push it back down"): the page is put back at its top when iOS has moved it (`pinPage`: always once the keyboard is down; while it is up if what is typed in stays in sight, the note box and the sheets being lifted by `--kb`; never for a box in an app's frame), and a tap on the page outside the box and what it belongs to puts the keyboard away.
+- [x] Kept ripples listed with when they were kept, beside "★ ripple kept" (`#ownRipples`; `cleanRipples`, `addRipple`, `removeRipple` in `js/tint.js`, `test:tint`); one chosen is kept now. "⟳ new ripple" with one kept gave the same cloth: fixed.
+- [x] `test:offline` part `back` (the hub's process stopped: the ‹ from a piece of Writings on a phone, as an iPhone too; Ctrl+← and Alt+← on a computer; Ctrl+← in the note box left to it).
+- [ ] Seen on the iPhone (the keyboard above all: Chromium cannot show iOS's way of moving the page), on a Mac (the tab bar, ⌃← which macOS keeps for Mission Control unless turned off), on Windows.
+
+## Details edited from a table or a menu, in Organize (24 November 2026, asked; `REVIEW.md` 203)
+
+## A real thumbnail for books with no cover (24 November 2026, asked; `REVIEW.md` 205)
+
+Asked: "Tables should have thumbnails not just icons for all items", then "I just mean an actual thumbnail of the real file".
+
+- [x] A book with no cover picture shows its first page drawn small (`bookPageThumb`, `bookThumb` in `app.js`), in tables, the file list, its card, the file list's table, and as a collection's, tag's or folder's picture. Its tab and page corner keep the cover alone.
+- [x] A book's line in a table cover-shaped (40 × 56).
+- [x] Browser "books": every line in sight of the Books and Documents tables has a picture.
+- [ ] Seen on the iPhone.
+- [ ] Still a sign, having no picture in it: a track with no artwork, a video the browser cannot play, a file of saved links (its first card's picture could stand for it), a note.
+
+
+- [x] "Edit in Organize…" in a file's and a book's menu (and a phone's long press), and a ✎ on each file's or book's line of every table on a computer: Organize opened at that line with its side, its name, tags and details there (`editInOrganize`, `org.showLine`, `editable`).
+- [x] A book's line in a table is the book in its menu (`data-book`), not the page it opens on.
+- [x] Browser suite "edit in organize"; `test:offline` parts `kinds`, `collection`, `tags`, `nested`.
+- [ ] Seen on the iPhone.
+- [ ] A book's publisher and language as details that can be written, if asked.
+
+## A PDF highlight keeps the look of its words (24 November 2026, asked; `REVIEW.md` 204)
+
+Asked: "formats much better for highlighted pdf but want to go further, is it markdown? Can it maintain both links, bolding, header (h1-4) sizing, hierarchy etc, all the styling so it feels like rtf?" Yes, as markdown, beside the plain words.
+
+- [x] A highlight made on a PDF's page keeps `quoteMd` beside `quote`: the same words as markdown with the look the page gave them (`richQuote` in `hub/js/lines.js`, nothing of the reader in it). Headings `#`–`####` from the type's size against the page's own (`bodySize`: 1.75×, 1.35×, 1.15×, 1.05× and bold; a short line of its own all in bold, at the page's size: `####`); **bold**, *italic*, `code` from the font's name (`fontStyle`: "Arial-BoldMT", TeX's cmbx/cmti/cmtt; math italic cmmi left plain); links from the PDF's Link annotations to the web or mail (`pdfLinkBoxes`); lists from written bullets and numbers, and from bullets a browser draws rather than writes (two or more lines of their own set in from the page's edge, `leftEdge`), a step in for each place further right in that list; a bold label with a line wholly in italics under it on a line of its own. `quote` stays the plain shaped words (`shapedQuote`, unchanged): it is what is searched, compared and found again.
+- [x] Where the look comes from: PDF.js's text runs (`getTextContent`, the fonts' names from `page.commonObjs` once the page is drawn, else from its operator list, never drawn) and its annotations, matched to the engine's letters by where each letter's box is (`charStyles`; of two runs holding a letter, the one beginning nearest before it; a space PDF.js puts between runs has no look). Read only when a highlight is made (`lookOf` beside `textOf` in `drawPdf`, the last 48 pages kept), waited for at most 2.5 s: a page whose look is not read in time still gives its headings by size and its lists.
+- [x] Shown with its look in the notes panel (cut to a few lines, faded), a sheet's row (links as underlined words inside the button), a linked note's card (`quoteBody` in `app.js`, drawn as a note's markdown is); Writings' embed (`richQuote` in `apps/writings.html`, through its `inl`), and published as that markdown in the quotation (`embMd`, `Weave.cleanEmb` keeps `quoteMd` whole, ≤ 8000 characters, or not at all); copied as rich text (a blockquote with the look) or as Markdown (`quoteMdBlock` in `js/copy.js`); a sheet's Markdown export. Previews (the context bar, search results, the "send to Writings" line) stay the plain words.
+- [x] The server keeps `quoteMd` (`server-cpp/API.md`, notes): on `POST /api/notes` beside a non-empty quote, at most 60,000 bytes (`quote_md_ok`); on `PUT` a new quote replaces it with the one sent or drops it; a copy carried to another version, or a note moved with `"versions"` and a new place, keeps it only when its words are the same. "move to selection" sends `quoteMd: ''` when the new words have none.
+- [x] Checked: `test:lines` (16; the look on synthetic pages, fonts, runs and links), `test:copy`, `test:writings`, `make test` (the contract's "highlight with look" and after; the small profile differs only where it did), `test:scale`, `test:shell`, `test:kept`; `test:offline` part `look` (new: a PDF with a heading, a bold label, an italic line, a list and a link highlighted in Chromium; the panel draws them; the hub keeps the field; with the hub's process stopped, drawn again from the device), parts `wrjoin`, `spread`, `writings`. By hand in Chromium, a page printed to PDF by Chromium (a form with h1–h4, bold, italics, a link, drawn bullets and a nested item, a numbered list): every one came through.
+- [ ] Highlights made before keep only their plain words: no look is worked out after the fact (it could be, from the page, by the same `lookOf`; ask first).
+- [ ] An indented paragraph with no bullet (a form's nested question) is not set in: markdown has no indent but a list's, and a bullet the page does not show was not added for a lone line. Two or more such lines together are a list.
+- [ ] Fonts with no style in their names (a subset named "F1", some Type 3 fonts) give no bold or italics: PDF.js's `fontExtraProperties` (the descriptor's flags) could be read; not done.
+- [ ] The look belongs in the engine in the end (`marginalia-engine/selection`'s `shapedQuote`, its Rust font names): "The document engine", below.
+- [ ] Seen on the iPhone; in Safari or any WebKit; on Windows.
+
+## Locks carried from folders to tags (24 November 2026, asked; `REVIEW.md` 206)
+
+- [x] An inner folder made a tag in Organize or Move over carries its own lock, and its `tagFrom` (`moveWrites`).
+- [x] Locked folders not open on this device are named on Organize's Folders tab with "unlock…" (`lockedAway`), nothing they hold named; unlocked, they are listed and confirmed as any folder.
+- [x] A held folder whose tag lacks its lock is due again for the lock alone (`locksDue`).
+- [x] A tag and its folder open, shut and are unlocked of their lock together (`lockKin`, `lockAgain`, `removeLockAndKin`), with the hub away too.
+- [x] `test:moveover`, browser "locked folders to tags", `test:offline` part `lockkin`.
+- [ ] Seen on the iPhone; Windows.
+- [ ] A tag locked from its menu that has no folder is as before; a collection made from locked tags is not given a lock by it (ask first).
+
+## Chordbook and The Gauntlet, apps of the hub; apps open on the right (24 November 2026, asked; `REVIEW.md` 207)
 
 Asked: "Chordbook should be an app, since its already so integrated"; "The Gauntlet also may as well be an app, each of its pages still referred to as pages but always open in the app section"; "Apps maybe should open as a half of the right tab by default, and can move". On `claude/project-thread-gq0ruo`, from `claude/new-system`, for the joint pull request.
 
@@ -30,6 +85,14 @@ Asked: "Chordbook should be an app, since its already so integrated"; "The Gaunt
 - [ ] A PDF quote now keeps every hyphen at a line's end, a broken word too ("begin-ning"), rather than dropping a real one: decide whether to tell them apart (a dictionary, or the PDF's own soft hyphens) before moving to the engine's `shapedQuote` (0.11.1).
 - [ ] Left, small: Writings' "Make pieces" opened by itself outside the hub would say "not kept" for 0 pieces; `bookPages` is let go of when `docs` is replaced or changes length, not on a change of a document in place (none is made today); the quick row is not moved while a phone's drawer is open.
 - [x] The tab bar's three beside the search drawn alike (asked the same day: "this button to open latest opened should change to a | type mark, same kind of look as the < button … and make the up arrow match"): back ‹, the latest opened |, up ↑, each a character of back's size and ink (`renderTabs`; `.tabs > button:is(.recentB, .upB)` in `index.html`); the ↑ only in the tab bar, `upButton` elsewhere keeps its icon.
+- [ ] Not seen on the iPhone, in Safari or on Windows.
+
+## The cloth under high contrast, across panes, and over frames (24 November 2026, asked; `REVIEW.md` 201)
+
+- [x] High contrast keeps the cloth, text measured under it (`hcVeil`); glow's sheen dropped there.
+- [x] One cloth across panes in different themes (`drapeRegion`).
+- [x] "ripple over pages" switch (`#ownInner`).
+- [ ] A different colour per pane (one hex today).
 - [ ] Not seen on the iPhone, in Safari or on Windows.
 
 ## The accent's hue and the ripples on Your colour (24 November 2026, asked; `REVIEW.md` 191)
@@ -323,6 +386,7 @@ Asked (from where the earlier work on keys left off, `TODO.md` "Keyboard shortcu
 - [x] Decided (22 November 2026, asked): the apps are ⌘⇧Space alone; ⌥Space is taken out (it types a space on a Mac, and is the window's menu on Windows). The user asked whether ⌘⇧Tab could step the tabs: no, the system takes it (the app switcher, backwards).
 - [ ] Asked, to decide: which tab keys come first (⌥] ⌥[ as now, or ⌘⇧] ⌘⇧[, Chrome's own in a tab, free in an installed window). The user asked about a desktop app instead (Tauri or Electron, which can take ⌘1–⌘9, ⌘N, ⌘W, ⌘T as menu keys; still not ⌘Tab): not started, their call.
 - [x] **⌘8 holds the whole look** (23 November 2026, asked: "the ctrl+8 theme menu should have all the settings, per-panel themes, high contrast, etc, and maybe have a neater list since its long… maybe in columns by sections", then "also should have font settings and font size"): `showLook` in `app.js`, the dialog "Look". Every theme as a line with a small "Aa" in its own paper, ink and accent (`themeColours`: a probe with the theme, or `:root`'s own rule for Plain), a column for each of the theme menu's groups (Themes, Panel themes, For reading comfort, More), then "Panes and frame" (the panes mode and the left, middle, right and frame menus), "Over any theme" (high contrast, soft edges, pages in theme) and "Text" (the typeface, the UI's typeface, A− size A+, roomy text, reading focus). Those three are the settings' own controls, lent while the dialog is open and put back where they were when it closes (`gateLeave`, run by `showGate` and `closeGate`, so a dialog that replaces it puts them back too): one of each, no second path. The settings' styles take `.lookMenu` beside `#sideTools`. CSS columns (220 px, as many as fit: four at 1300 px); on a phone one column, a sheet at the foot, the themes two to a line. The arrows try a theme, Enter or a press keeps it with the dialog left open, Escape or "close" puts back the one kept (and so does leaving the themes for another control in it). Checked: `test:offline` part `keys` (the look opens on the theme in use, holds all 32 themes with their colours and the nine controls in at least three columns, A+ in it works, Escape and "close" put back, the controls are back in the settings, Enter keeps and stays, the phone sheet one column at 390 px), `test:scale`, `test:keys`, the server's process stopped; screenshots on a computer and at a phone's size in Chromium. Not seen on the iPhone or a Mac. A touch device has no way to it yet but the keys: a "Look…" line in ⋯ is in the phone plan ("Phone ways for the keyboard shortcuts"), waiting on its questions.
+- [ ] A PDF highlight's look (`richQuote`, `charStyles` in `hub/js/lines.js`, 24 November 2026; `REVIEW.md` 204) belongs in the engine beside its `shapedQuote`: the engine's PDF parser knows each glyph's font (`crates/pdf/src/fonts.rs`, `FontInfo`) and could give `unitText` a look per run and the page's links, so the hub would not match PDF.js's runs to the engine's letters by place. Until then the hub keeps it.
 - [ ] The flyout's keys belong in the engine (`marginalia-engine/flyout`: a `keys` option, its own hints): "The document engine" below, and the engine's `TODO.md`.
 ## One highlight over a page break (22 November 2026, asked; `REVIEW.md` 173)
 

@@ -93,7 +93,7 @@ export function reviewed(f, r = {}) {
 //   tags       [{ tag, targets }]: each folder's tag holding the folder, each inner folder ticked its tag
 //   fronts     [{ tag, path }]: the folder's FRONTPAGE.md shown at the top of its tag's page
 //   from       [{ tag, folder }]: where the tag came from (its picture is the folder's)
-//   tagLocks   { tag: { salt, hash } }: a locked folder's lock, the same password, on its tag
+//   tagLocks   { tag: { salt, hash } }: a locked folder's lock, the same password, on its tag (an inner folder's on its)
 // `locks`: the folders' locks. A folder skipped, or whose tag is empty, is left as it is.
 export function moveWrites(report, review = {}, { locks = {} } = {}) {
   const tags = new Map(), out = { tags: [], fronts: [], from: [], tagLocks: {} };
@@ -106,10 +106,17 @@ export function moveWrites(report, review = {}, { locks = {} } = {}) {
     const r = reviewed(f, review[f.name]);
     if (r.skip || !r.tag) continue;
     put(r.tag, enc(f.name) + '/');
-    for (const name of r.inner) { const t = innerTag(r.tag, name, r.nested); if (t) put(t, enc(f.name + '/' + name) + '/'); }
     if (f.front) out.fronts.push({ tag: r.tag, path: f.name + '/FRONTPAGE.md' });
     out.from.push({ tag: r.tag, folder: f.name });
     if (locks[f.name]?.hash) out.tagLocks[r.tag] = { salt: locks[f.name].salt, hash: locks[f.name].hash };
+    // An inner folder made a tag carries its own lock too, and knows where it came from (24 November 2026, asked: "there
+    // are still locked folders but they arent being migrated to tags"), so unlocking either opens both.
+    for (const name of r.inner) {
+      const t = innerTag(r.tag, name, r.nested), path = f.name + '/' + name;
+      if (!t) continue;
+      put(t, enc(path) + '/');
+      if (locks[path]?.hash) { out.tagLocks[t] = { salt: locks[path].salt, hash: locks[path].hash }; out.from.push({ tag: t, folder: path }); }
+    }
   }
   out.tags = [...tags.values()];
   return out;
@@ -125,6 +132,32 @@ export function withTags(groups, writes, labelOf = (t) => t, now = Date.now()) {
     for (const target of targets) if (!g.items.some((x) => x.target === target)) g.items.push({ label: labelOf(target), target, ts: now });
   }
   return next;
+}
+
+// Whether the writes would lock a tag that is not locked yet with that lock (its name folded): a folder made a tag
+// before its lock was carried, or locked since, is due again for the lock alone. `tagLocks`: hub.json's.
+export function locksDue(writes, tagLocks = {}) {
+  const have = new Map(Object.keys(tagLocks).map((k) => [fold(k), tagLocks[k]]));
+  return Object.keys(writes.tagLocks).some((t) => have.get(fold(t))?.hash !== writes.tagLocks[t].hash);
+}
+
+// The locked folders a report cannot show: their files are not sent to a device that has not unlocked them (the hub
+// cuts them from the list), so they are in no folder's line until opened. Each with a password, not open here
+// (`isOpen(name)`), not under a top folder that is skipped: { name, top, inside } (`inside`: not a top folder; `deep`: deeper than
+// an inner folder, so it can be no tag of its own and stays locked as a folder inside its top folder's tag). Sorted by name. Their names are already in the settings every
+// device has (`"locks"`), and the file list shows them as locked: naming them here shows nothing they hold.
+export function lockedAway(report, locks = {}, isOpen = () => false) {
+  const shown = new Set(report.folders.map((f) => f.name)), out = [];
+  for (const name of Object.keys(locks)) {
+    if (!locks[name]?.hash || isOpen(name)) continue;
+    const top = name.split('/')[0];
+    if (skipped(top)) continue;
+    // Under a folder that is itself locked and shut here: that one is listed, and opens first.
+    if (Object.keys(locks).some((k) => k !== name && name.startsWith(k + '/') && locks[k]?.hash && !isOpen(k))) continue;
+    if (name === top && shown.has(top)) continue;
+    out.push({ name, top, inside: name !== top, deep: name.split('/').length > 2 });
+  }
+  return out.sort((a, b) => collator.compare(a.name, b.name));
 }
 
 // The steps of applying, in order, and the first not done yet (`done`: hub.json's "moveOver".done): opening the page

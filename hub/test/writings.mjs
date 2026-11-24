@@ -37,6 +37,14 @@ ok('a piece reads as markdown, headings by depth, bullets nested', () => {
   assert.match(full, /^---\ntitle: "On proofs"\ntags: \["writings"\]\n/);
 });
 
+ok('a PDF highlight brought in with its look (quoteMd) is published as that markdown, its own lines kept', () => {
+  const a = fresh(), p = W.newPiece(a, 'Looks', st(), 'wl');
+  W.add(p, { kind: 'e', emb: { kind: 'note', id: 'n2', quote: 'Title Full Name: x help', quoteMd: '# Title\n\n**Full Name:** x\n*help*\n\n- a\n- b', docTitle: 'Form' } }, st());
+  assert.equal(md(p), '# Looks\n\n> # Title\n>\n> **Full Name:** x  \n> *help*\n>\n> - a\n> - b\n>\n> — [Form](ann:n2)\n');
+  W.add(p, { kind: 'e', emb: { kind: 'note', id: 'n3', quote: '', quoteMd: '**no words**', docTitle: 'Form' } }, st());
+  assert.ok(!JSON.stringify(a).includes('no words'), 'a look with no quote beside it is not kept');
+});
+
 ok('the same edits in either order are the same piece; merging twice changes nothing', () => {
   const a = fresh(), p = W.newPiece(a, 'Draft', st(), 'w1');
   const b1 = W.add(p, { text: 'first' }, st(), 'b1');

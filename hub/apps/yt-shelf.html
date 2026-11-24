@@ -2231,11 +2231,13 @@
         function askHub(msg) { return new Promise(resolve => { const id = ++hubAsked; hubWaiting.set(id, resolve); parent.postMessage({ ...msg, id, t: hubToken }, '*'); }); }
         // The hub's keys (22 November 2026): a key of the reader's shortcuts pressed in here is the frame's, which the reader
         // cannot hear, so it is handed over (app.js "keyboard shortcuts", the message's `hubKey`): the ⌘ (Ctrl) keys the reader
-        // uses, Ctrl+Tab, and its ⌥ (Alt) keys where ⌥ types nothing (away from a Mac; on a Mac outside a box of text).
+        // uses, Ctrl+Tab, and its ⌥ (Alt) keys where ⌥ types nothing (away from a Mac; on a Mac outside a box of text), and
+        // back, Ctrl+← or Alt+←, outside a box of text.
         // Everything else is this page's (typing, ⌘B, ⌘⇧O, ⌘Z…), and so are ⌘+, ⌘− and ⌘0: the browser zooms this page.
         const hubMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
         const hubTyping = (t) => !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ''));
         const hubKeyOf = (e) => {
+          if (e.code === 'ArrowLeft' && !e.shiftKey && !e.metaKey && e.ctrlKey !== e.altKey) return !hubTyping(e.target);   // back (Ctrl+← or Alt+←; 24 November 2026), never while typing, where it moves by a word
           if (e.ctrlKey && !e.altKey && !e.metaKey && (e.code === 'Tab' || (hubMac && !e.shiftKey && e.code === 'KeyW'))) return true;
           if (e.altKey && !e.ctrlKey && !e.metaKey) {   // AltGr, which types, comes as Ctrl+Alt: not handed over
             if (hubMac && hubTyping(e.target)) return false;

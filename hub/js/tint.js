@@ -391,3 +391,24 @@ export function cleanFavourites(v) {
 }
 export const addFavourite = (list, hex) => { const h = cleanHex(hex); return h ? cleanFavourites([h, ...cleanFavourites(list).filter((x) => x !== h)]) : cleanFavourites(list); };
 export const removeFavourite = (list, hex) => cleanFavourites(list).filter((x) => x !== cleanHex(hex));
+
+// The ripples kept on this device (24 November 2026, asked: "where do I select a kept ripple? … a dropdown next to the
+// kept ripple toggle with dates/times on the kept ones"): every seed ever kept here, with when (ms since 1970), the
+// newest first, each seed once, at most RIPPLES_MOST. The one in use is still the look's `keep`, sent to the hub; this
+// list is the device's alone.
+export const RIPPLES_MOST = 24;
+/** A list of kept ripples, cleaned: [{ seed, at }], each seed once, the newest first. */
+export function cleanRipples(v) {
+  const out = [], seen = new Set();
+  for (const x of Array.isArray(v) ? v : []) {
+    const seed = cleanSeed(x?.seed), at = Number.isFinite(x?.at) && x.at > 0 ? Math.floor(x.at) : null;
+    if (seed === null || at === null || seen.has(seed)) continue;
+    seen.add(seed);
+    out.push({ seed, at });
+  }
+  return out.sort((a, b) => b.at - a.at).slice(0, RIPPLES_MOST);
+}
+/** A seed kept: added with its time, or moved to the front with its first time kept. */
+export const addRipple = (list, seed, at = Date.now()) => { const n = cleanSeed(seed), l = cleanRipples(list); if (n === null) return l; const had = l.find((x) => x.seed === n); return cleanRipples([{ seed: n, at: had ? had.at : at }, ...l.filter((x) => x.seed !== n)]).sort((a, b) => (a.seed === n ? -1 : b.seed === n ? 1 : b.at - a.at)); };
+/** A seed let go of from the list. */
+export const removeRipple = (list, seed) => cleanRipples(list).filter((x) => x.seed !== cleanSeed(seed));

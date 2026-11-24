@@ -231,6 +231,13 @@ run() { # run <port> <root> <log>: the request script
   req "anchor replaced"       body -X PUT "${J[@]}" -d '{"quote":"Body","anchor":{"block":"abc","start":0}}' "$B/api/notes/anchored-1"
   req "quote without anchor"  body -X PUT "${J[@]}" -d '{"quote":"Body one"}' "$B/api/notes/anchored-1"
   req "anchored note gone"    body -X DELETE "$B/api/notes/anchored-1"
+  # A highlight's look as markdown (quoteMd, 24 November 2026): kept beside a quote, replaced or dropped with it.
+  req "highlight with look"   body -X POST "${J[@]}" -d '{"id":"looked-1","ts":"2026-01-02T03:04:05.678Z","doc":"a/1-doc.md","quote":"Body one","quoteMd":"**Body** one"}' "$B/api/notes"
+  req "look without a quote"  body -X POST "${J[@]}" -d '{"id":"looked-2","ts":"2026-01-02T03:04:05.678Z","doc":"a/1-doc.md","text":"no words","quoteMd":"**no**"}' "$B/api/notes"
+  req "new quote drops look"  body -X PUT "${J[@]}" -d '{"quote":"Body"}' "$B/api/notes/looked-1"
+  req "new quote with look"   body -X PUT "${J[@]}" -d '{"quote":"Body one","quoteMd":"# Body one"}' "$B/api/notes/looked-1"
+  req "looked note gone"      body -X DELETE "$B/api/notes/looked-1"
+  req "looked note 2 gone"    body -X DELETE "$B/api/notes/looked-2"
   req "anchored note 2 gone"  body -X DELETE "$B/api/notes/anchored-2"
   req "note with a stamp"     body -X POST "${J[@]}" -d '{"id":"stamped-1","ts":"2026-01-02T03:04:05.678Z","doc":"a/1-doc.md","text":"first","quote":"Body","type":"question","at":"0001760000000000-0000-aaa"}' "$B/api/notes"
   req "an older edit is not applied" body -X PUT "${J[@]}" -d '{"text":"older","at":"0001759999999999-0000-bbb"}' "$B/api/notes/stamped-1"

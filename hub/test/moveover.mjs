@@ -2,7 +2,7 @@
 // collection inside another, a locked folder, a served folder, the folders that are skipped, the loose files), the
 // review's defaults, the writes it applies in order, and the tags they make.
 //   node test/moveover.mjs
-import { moveReport, reviewed, moveWrites, withTags, nextStep, STEPS, SKIP_TOPS, STARTER_TAG } from '../js/moveover.js';
+import { moveReport, reviewed, moveWrites, withTags, locksDue, lockedAway, nextStep, STEPS, SKIP_TOPS, STARTER_TAG } from '../js/moveover.js';
 let n = 0, bad = 0;
 const check = (ok, what) => { n++; if (!ok) { bad++; console.log('FAIL  ' + what); } };
 const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -53,6 +53,18 @@ check(!w.tags.some((t) => t.tag.startsWith('Music')) && !w.tags.some((t) => t.ta
 check(w.tags.some((t) => t.tag === 'week-one-b') && w.tags.some((t) => t.tag === 'Week-One'), 'a clash is resolved by the name typed');
 check(eq(w.fronts, [{ tag: 'Rosen', path: 'Rosen/FRONTPAGE.md' }]) && w.from.some((x) => x.tag === 'Private' && x.folder === 'Private'), 'a folder’s front page becomes its tag’s; the tag knows the folder it came from');
 check(eq(w.tagLocks, { Private: { salt: 's', hash: 'h' } }), 'a locked folder’s lock goes on its tag, with the same password');
+// Inner folders' locks (24 November 2026, asked: locked folders were not carried over to tags).
+const wi = moveWrites(r, {}, { locks: { 'Rosen/ch 2': { salt: 's', hash: 'h' }, 'Rosen/ch 1/deep': { salt: 's', hash: 'h' } } });
+check(eq(wi.tagLocks, { 'Rosen:ch-2': { salt: 's', hash: 'h' } }) && wi.from.some((x) => x.tag === 'Rosen:ch-2' && x.folder === 'Rosen/ch 2'), 'an inner folder made a tag carries its own lock, and knows its folder');
+const wn = moveWrites(r, { Rosen: { inner: ['ch 1'] } }, { locks: { 'Rosen/ch 2': { salt: 's', hash: 'h' } } });
+check(eq(wn.tagLocks, {}), 'an inner folder not ticked makes no tag, so no lock is carried (it stays locked as a folder)');
+check(locksDue(w, {}) && locksDue(w, { private: { salt: 's', hash: 'x' } }) && !locksDue(w, { private: { salt: 's', hash: 'h' } }) && !locksDue(moveWrites(r, {}, { locks: {} }), {}), 'a tag lacking its folder’s lock is due for it (names folded); one that has it is not');
+const away = lockedAway({ folders: [{ name: 'Rosen' }, { name: 'Private' }] }, {
+  Vault: { salt: 's', hash: 'h' }, 'Vault/inner': { salt: 's', hash: 'h' }, 'Rosen/ch 2': { salt: 's', hash: 'h' }, 'Rosen/a/b': { salt: 's', hash: 'h' },
+  Private: { salt: 's', hash: 'h' }, Waiting: {}, 'inbox/secret': { salt: 's', hash: 'h' }, Open: { salt: 's', hash: 'h' },
+}, (k) => k === 'Open');
+check(eq(away.map((a) => [a.name, a.inside, a.deep]), [['Rosen/a/b', true, true], ['Rosen/ch 2', true, false], ['Vault', false, false]]),
+  'locked folders the report cannot show: shut ones, not one listed or open, not one waiting for a password, not under a skipped folder or a shut lock');
 const both = moveWrites(r, { 'week-one': {} });
 check(eq(both.tags.find((t) => t.tag === 'Week-One').targets, ['Week%20One/', 'week-one/']), 'two folders with one tag, left so: one tag holding both');
 

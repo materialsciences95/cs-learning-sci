@@ -12,13 +12,13 @@ import { KINDS as ITEM_KINDS, kindById, kindPath, isKindPath, kindIdOf, kindOf a
 import { validList as validAffirmations, merge as mergeAffirmations, covers as affirmationsCover, added as affirmationAdded, without as affirmationWithout, drawFly as drawAffirmations, play as playAffirmations } from './js/affirm.js';
 import { planCarry } from './js/carry.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
-import { copySet, copyMarkdown, writeRich } from './js/copy.js';
+import { copySet, copyMarkdown, writeRich, quoteMdBlock } from './js/copy.js';
 import { liftPictures, placeOf, pictureBytes, sizeOf as pictureSize } from './js/pictures.js';
 import { audioArt, markdownPage, htmlPage, codePage, drawPage, validOff, mergeOff, validPicks, mergePicks, pickOne, randomOrder } from './js/thumbs.js';
 import { bringCollections, collChangesOf, renameAsks, addAsks, askKey, keptBoth } from './js/sync.js';
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf, isGroup, groupMembers, translate as translateCollection, placeIn as placeInGroup, cleanTags } from './js/collections.js';
 import { asTag, innerFolders, mostlySound, innerTag, freeFolder, existingTag, folderTargets, mergedTargets, worthAsking } from './js/uploads.js';
-import { moveReport, reviewed, moveWrites, withTags, STARTER_TAG, INNER_TICKED_MOST, SKIP_TOPS } from './js/moveover.js';
+import { moveReport, reviewed, moveWrites, withTags, locksDue, lockedAway, STARTER_TAG, INNER_TICKED_MOST, SKIP_TOPS } from './js/moveover.js';
 import { validDraft, keepable as orgKeepable, draftCount as orgCount, addTags, dropTags, setFields, renameInDraft, through as orgThrough, newCollection, addToNew, sayAlike, markRemove, keepOne, matchSet, pickLines, keepHash, hashFresh, rowOf, rowSets, filterRows, sortRows, sameSize, setNames, keepPattern, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, editCollection, collectionsEdited, changeLines, dropChange, forgetPath, afterApply, topOf, overLimits, SELECTED_MOST, PATHS_MOST, COLLS_MOST } from './js/organize.js';
 import { audioMeta, detailsOf, applyEdit, cleanField, shared as sharedDetails, SEVERAL, FIELDS, NUMBER_FIELDS, FIELD_MOST, EDITS_AT_ONCE, albumsOf, trackOrder, STUDIO, studioPanels, valueOf, NAME_FIELD } from './js/meta.js';
 import { parse as parseFind, found as foundFind, where as whereFind, markupAway, said as saidFind, fold as foldFind, QUERY_MOST } from './js/find.js';
@@ -26,9 +26,9 @@ const FIND_HEAD = 2 << 20;   // how much of a kept copy is searched with the hub
 import { compile as compileName, partsOf as nameParts, plan as namePlan, format as formatName, templateNames, detailsFrom, cleanName as cleanFileName, placeOf as namePlace, tailOf as nameTail } from './js/rename.js';
 import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
 import Weave from './js/weave.js';
-import { shapedQuote } from './js/lines.js';
+import { shapedQuote, richQuote, charStyles, pdfRuns, pdfLinkBoxes } from './js/lines.js';
 import { SHORTCUTS, FLYOUT_KEYS, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap, TOUCH } from './js/keys.js';
-import { tintCss, tintTheme, cleanHex, cleanHue, cleanRipple, RIPPLE_PHONE, cleanSeed, newSeed, clothOf, SPEEDS as DRAPE_SPEEDS, cleanSpeed, fromOklch, addFavourite, removeFavourite, cleanFavourites, drawDrape, DEFAULT as OWN_DEFAULT } from './js/tint.js';
+import { tintCss, tintTheme, cleanHex, cleanHue, cleanRipple, RIPPLE_PHONE, cleanSeed, newSeed, clothOf, SPEEDS as DRAPE_SPEEDS, cleanSpeed, fromOklch, addFavourite, removeFavourite, cleanFavourites, cleanRipples, addRipple, removeRipple, drawDrape, drapeAlphas, DEFAULT as OWN_DEFAULT } from './js/tint.js';
 import { CLIPS_DIR } from './js/kinds.js';
 import { attachTagSuggest, suggestTags } from './js/tagsuggest.js';
 import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf, rowKey, rowDoc, showsNotes, holdsBy, notesRule, sheetToCollection } from './js/sheets.js';
@@ -536,12 +536,15 @@ function hcRgb(s) {
 }
 // From a theme's colours (name to [r, g, b, alpha]), the high-contrast ones (name to #rrggbb). Pure: the browser check
 // runs it on every theme.
-function hcTokens(c, { animated = false } = {}) {
+function hcTokens(c, { animated = false, veil = [] } = {}) {
   const out = {}, got = {}, paper = c.paper, light = hcLum(paper) > 0.18, ext = light ? [0, 0, 0, 1] : [255, 255, 255, 1], far = light ? [255, 255, 255, 1] : [0, 0, 0, 1];
   const ground = { ...c };
   if (!animated && paper[3] === 1) { ground.paper = hcMix(paper, far, 0.5); out.paper = hcCss(ground.paper); }
   const grounds = HC_GROUNDS.map((k) => ground[k]).filter((g) => g && g[3] === 1);
-  const meets = (x, bar, on = grounds) => on.every((g) => hcRatio(x, g) >= bar);
+  // Under Your colour's cloth (24 November 2026, asked: "the ripple itself wouldnt have to be high contrast also… high
+  // contrast for me at least is really so that the text is more readable"): the cloth stays as it is, and each colour is
+  // measured as seen under its shadow and its light, so text keeps its bar wherever a fold passes.
+  const meets = (x, bar, on = grounds) => on.every((g) => hcRatio(x, g) >= bar && veil.every((v) => hcRatio(hcMix(x, v.g, v.a), hcMix(g, v.g, v.a)) >= bar));
   for (const [k, bar] of Object.entries(HC_TOKENS)) {
     if (!c[k] || c[k][3] < 1) continue;   // a see-through colour (Sun Sound's rule) is left as the theme has it
     let x = c[k];
@@ -559,6 +562,15 @@ function hcTokens(c, { animated = false } = {}) {
   return out;
 }
 // Read what the theme gives on `e` (with what this wrote there taken off first), and write the high-contrast values on it.
+// The cloth's layers (black at its shadow's most, white at its light's) while it lies over the page under high contrast.
+function themeOf(e) { return e.closest('[data-theme]')?.dataset.theme || ''; }   // the theme an element is in: its own, or the nearest it sits in
+function hcVeil(e = document.documentElement) {
+  if (themeOf(e) !== 'custom') return [];   // a pane in another theme has no cloth over it (drapeRegion)
+  let t;
+  try { t = ownMade(); } catch { return []; }   // not yet made while the reader is starting (its first dressing is repeated once it is)
+  const [d, l] = drapeAlphas(t.light, t.strength);
+  return [{ g: [0, 0, 0, 1], a: d }, { g: [255, 255, 255, 1], a: l }].filter((v) => v.a > 0);
+}
 function hcDress(e) {
   for (const k of HC_SET) e.style.removeProperty('--' + k);
   if (!contrast) return;
@@ -568,7 +580,7 @@ function hcDress(e) {
   for (const k of new Set([...HC_GROUNDS, ...HC_SET])) { probe.style.color = ''; probe.style.color = `var(--${k})`; const v = hcRgb(getComputedStyle(probe).color); if (v) c[k] = v; }
   probe.remove();
   if (!c.paper) return;
-  const out = hcTokens(c, { animated: getComputedStyle(e).animationName !== 'none' });
+  const out = hcTokens(c, { animated: getComputedStyle(e).animationName !== 'none', veil: hcVeil(e) });
   for (const [k, v] of Object.entries(out)) e.style.setProperty('--' + k, v);
 }
 // The reader, then each pane with a theme of its own (a pane without one takes the reader's, already done).
@@ -579,7 +591,7 @@ function applyContrast() {
   for (const id of ['side', 'work', 'right']) { const e = $(id); if (e) hcDress(e); }
   for (const e of frameTargets()) if (e.dataset.theme) hcDress(e); else for (const k of HC_SET) e.style.removeProperty('--' + k);   // the frame, with a theme of its own
   applyGrey();
-  drapeFrame();   // none under high contrast
+  drapeFrame();   // the cloth stays under high contrast, the text measured under it (hcVeil)
 }
 function setContrast(on, keep = true) {
   contrast = on;
@@ -610,8 +622,9 @@ let ownFavs = cleanFavourites(store.get('ownFavs'));
 // specific instance"): the cloth's seed (js/tint.js, `clothOf`), sent in `ownFx` as "-r" and the seed in base 36 after
 // the hue; none kept, a new cloth each time Your colour is turned on.
 const ownHow = { pop: store.get('ownPop') === true, glow: store.get('ownGlow') === true, hue: cleanHue(store.get('ownHue')), keep: cleanSeed(store.get('ownDrapeSeed')),
-  speed: cleanSpeed(store.get('ownSpeed')),
+  speed: cleanSpeed(store.get('ownSpeed')), inner: store.get('ownInner') !== false,   // over the pages in frames: this device's alone
   ripple: store.get('ownRipple') == null ? (matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 500px)').matches ? RIPPLE_PHONE : 1) : cleanRipple(store.get('ownRipple')) };
+let ownRipples = cleanRipples(store.get('ownRipples'));   // every ripple kept on this device, with when (js/tint.js, cleanRipples)
 let drapeOff = true, drapeSeed = ownHow.keep ?? newSeed(), drapeMemo = null;   // the cloth now (drapeFrame, below)
 // The cloth's own time: `t0` s at the moment `at`, running on at the speed chosen; a speed changed goes on from where
 // it was (no jump), a cloth laid again starts from 0.
@@ -651,6 +664,7 @@ function paintOwn() {
     line.append(use, drop);
     return line;
   }));
+  $('ownInner').setAttribute('aria-pressed', ownHow.inner);
   for (const k of ['pop', 'glow']) $(k === 'pop' ? 'ownPop' : 'ownGlow').setAttribute('aria-pressed', ownHow[k]);
   paintRing(t);
   if (document.activeElement !== $('ownRipple')) $('ownRipple').value = ownHow.ripple;
@@ -661,6 +675,12 @@ function paintOwn() {
   $('ownKeepCloth').setAttribute('aria-pressed', held);
   $('ownKeepCloth').textContent = held ? '★ ripple kept' : '☆ keep this ripple';
   $('ownKeepCloth').title = held ? 'Let this ripple go: a new one each time Your colour is turned on' : 'Keep this ripple: the same folds each time Your colour is turned on, on every device';
+  // The ripples kept before, by when (24 November 2026, asked): one chosen is the one kept now, on every device.
+  const list = $('ownRipples'), when = (at) => new Date(at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  const inList = ownRipples.some((r) => r.seed === ownHow.keep);
+  list.hidden = !ownRipples.length;
+  list.replaceChildren(new Option(`kept ripples (${ownRipples.length})…`, ''), ...ownRipples.map((r) => new Option(when(r.at) + (r.seed === ownHow.keep ? ' · in use' : ''), String(r.seed))), ...(inList ? [new Option('forget the one in use', 'forget')] : []));
+  list.value = inList ? String(ownHow.keep) : '';
   $('ownSays').textContent = t.lifted ? `Text does not read well enough on ${t.hex}, so the paper moves around ${t.base}, the nearest colour it does.` : '';
   for (const sw of document.querySelectorAll('.lookList [data-value="custom"] .lookSw')) Object.assign(sw.style, { background: t.base, color: t.tokens.ink, borderColor: t.tokens.accent });
   if (!box.closest('.lookMenu')) box.hidden = !document.querySelector('[data-theme="custom"]');
@@ -691,6 +711,7 @@ $('ownHex').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.prev
 // and the ripples are in it). `keep` also when nothing changed: the end of a drag keeps what its steps showed.
 function setOwnHow(k, v, keep = true) {
   if (k === 'speed' && v !== ownHow.speed) drapeClock = { t0: drapeTime(), at: Date.now() };   // on from where it was, at the new speed
+  if (k === 'keep' && v !== null) { ownRipples = addRipple(ownRipples, v); store.set('ownRipples', ownRipples); }   // kept here or on another device: in the list
   if (k === 'keep' && v !== null && v !== drapeSeed) { drapeSeed = v; drapeClock = { t0: 0, at: Date.now() }; drapeMemo = null; }   // a ripple kept elsewhere: shown here now
   if (ownHow[k] !== v) {
     ownHow[k] = v;
@@ -703,6 +724,7 @@ function setOwnHow(k, v, keep = true) {
   if (!keep) return;
   if (k === 'ripple') { store.set('ownRipple', ownHow.ripple); return; }   // this device's alone: not in the look
   if (k === 'speed') { store.set('ownSpeed', ownHow.speed); return; }   // the same
+  if (k === 'inner') { store.set('ownInner', ownHow.inner); return; }   // the same
   store.set('ownPop', ownHow.pop); store.set('ownGlow', ownHow.glow); store.set('ownHue', ownHow.hue); store.set('ownDrapeSeed', ownHow.keep);   // all: the others may have come from the hub
   pushLook();
 }
@@ -763,10 +785,18 @@ $('ownSpeed').addEventListener('input', () => { const v = DRAPE_SPEEDS[+$('ownSp
 $('ownSpeed').addEventListener('change', () => setOwnHow('speed', DRAPE_SPEEDS[+$('ownSpeed').value] ?? 1));
 // "⟳ new ripple": another cloth now (and a kept one let go of, so the new one can be kept); "☆ keep this ripple": this
 // one each time Your colour is turned on, and on the other devices, until let go of.
-$('ownNewCloth').onclick = () => { rollCloth(); if (ownHow.keep !== null) setOwnHow('keep', null); else paintOwn(); drapeFrame(); };
+$('ownNewCloth').onclick = () => { if (ownHow.keep !== null) setOwnHow('keep', null); rollCloth(); paintOwn(); drapeFrame(); };   // let go first: rollCloth lays the kept one while one is kept (it gave the same cloth again)
 $('ownKeepCloth').onclick = () => setOwnHow('keep', ownHow.keep === drapeSeed ? null : drapeSeed);
+$('ownRipples').onchange = () => {
+  const v = $('ownRipples').value;
+  if (v === 'forget') { ownRipples = removeRipple(ownRipples, ownHow.keep); store.set('ownRipples', ownRipples); paintOwn(); return; }   // out of the list; still in use until let go
+  const seed = cleanSeed(Number(v));   // the option's value is the seed in decimal (cleanSeed reads a string as base 36)
+  if (seed !== null) setOwnHow('keep', seed); else paintOwn();
+  drapeFrame();
+};
 $('ownPop').onclick = () => setOwnHow('pop', !ownHow.pop);
 $('ownGlow').onclick = () => setOwnHow('glow', !ownHow.glow);
+$('ownInner').onclick = () => setOwnHow('inner', !ownHow.inner);
 $('ownSave').onclick = () => { ownFavs = ownFavs.includes(ownHex) ? removeFavourite(ownFavs, ownHex) : addFavourite(ownFavs, ownHex); store.set('ownFavs', ownFavs); paintOwn(); };
 ownStyle();
 // The cloth over Your colour (js/tint.js, FOLDS): drawn on a canvas a twelfth of the page's size, ten times a second,
@@ -780,10 +810,24 @@ const DRAPE_STEP = 12, drapeMotion = matchMedia('(prefers-reduced-motion: reduce
 let drapeCanvas = null, drapeTimer = 0, drapeFrames = 0;
 const drapeCloth = () => (drapeMemo?.seed === drapeSeed ? drapeMemo.cloth : (drapeMemo = { seed: drapeSeed, cloth: clothOf(drapeSeed) }).cloth);
 function rollCloth() { drapeSeed = ownHow.keep ?? newSeed(); drapeClock = { t0: 0, at: Date.now() }; }
+// One cloth over the whole window (one seed, one clock, in the window's own coordinates), so it runs on unbroken from
+// pane to pane; where a pane or a part of the frame is in another theme it is cut away there, not drawn differently.
+function drapeRegion(parts) {
+  const root = document.documentElement.dataset.theme === 'custom';
+  const rectOf = (r) => `M${r.left.toFixed(1)} ${r.top.toFixed(1)}h${r.width.toFixed(1)}v${r.height.toFixed(1)}h${(-r.width).toFixed(1)}z`;
+  const whole = root && parts.every((e) => themeOf(e) === 'custom' || e.closest('[data-theme="custom"]'));
+  const base = whole ? [{ left: 0, top: 0, width: innerWidth, height: innerHeight }]
+    : parts.filter((e) => themeOf(e) === 'custom' && !e.parentElement?.closest('[data-theme="custom"]')).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+  // "ripple over inner documents" off: the pages in frames (HTML files, the apps) are left out of the cloth, as holes in it.
+  const holes = ownHow.inner ? [] : [...document.querySelectorAll('iframe')].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 4 && r.height > 4 && r.bottom > 0 && r.top < innerHeight);
+  if (whole && !holes.length) { drapeCanvas.style.clipPath = ''; return; }
+  drapeCanvas.style.clipPath = base.length ? `path(evenodd, '${[...base, ...holes].map(rectOf).join('')}')` : 'inset(100%)';
+}
 function drapeFrame() {
   clearTimeout(drapeTimer);
   drapeTimer = 0;
-  const shown = document.documentElement.dataset.theme === 'custom' && !contrast, on = shown && !document.hidden;
+  const parts = [$('side'), $('work'), $('right'), ...frameTargets()].filter((e) => e && !e.hidden && e.getClientRects().length);
+  const shown = document.documentElement.dataset.theme === 'custom' || parts.some((e) => themeOf(e) === 'custom'), on = shown && !document.hidden;
   if (!shown) drapeOff = true;
   if (!on) { if (drapeCanvas) drapeCanvas.hidden = true; return; }
   if (drapeOff) { drapeOff = false; rollCloth(); if (!$('ownBox').hidden) paintOwn(); }
@@ -791,8 +835,9 @@ function drapeFrame() {
   const w = Math.ceil(innerWidth / DRAPE_STEP) + 1, h = Math.ceil(innerHeight / DRAPE_STEP) + 1;
   if (drapeCanvas.width !== w || drapeCanvas.height !== h) { drapeCanvas.width = w; drapeCanvas.height = h; }
   const cx = drapeCanvas.getContext('2d'), img = cx.createImageData(w, h), t = ownMade();
-  drawDrape(img.data, w, h, DRAPE_STEP, drapeMotion.matches ? 0 : drapeTime(), t.light, t.strength, t.glow, drapeCloth());
+  drawDrape(img.data, w, h, DRAPE_STEP, drapeMotion.matches ? 0 : drapeTime(), t.light, t.strength, contrast ? null : t.glow, drapeCloth());   // high contrast: the folds stay, the glow's sheen is let go (the text's bars are measured under the folds: hcVeil)
   cx.putImageData(img, 0, 0);
+  drapeRegion(parts);
   drapeCanvas.hidden = false;
   drapeCanvas.dataset.frame = ++drapeFrames;
   drapeCanvas.dataset.seed = drapeSeed;
@@ -962,6 +1007,46 @@ if (window.visualViewport) {
   const lift = () => { const kb = Math.max(0, innerHeight - visualViewport.height - visualViewport.offsetTop) + 'px'; $('composer').style.setProperty('--kb', kb); document.documentElement.style.setProperty('--kb', kb); requestAnimationFrame(passageInSight); };   // the note box, and the sheets that rise from the foot of a phone's screen
   visualViewport.addEventListener('resize', lift);
   visualViewport.addEventListener('scroll', lift);
+  // The keyboard on an iPhone (24 November 2026, asked: "the ios keyboard popping up the way it does and pushing everything
+  // up, making it hard to navigate … I have to press check on the keyboard interface to push it back down"). iOS moves
+  // the whole page up to bring the box typed in over the keyboard, though the page itself never scrolls (html and body
+  // hide their overflow), so the top bar and the tabs went off the top, and it may leave the page moved after the
+  // keyboard has gone. So the page is put back at its top (pinPage): always once the keyboard is down, and while it is
+  // up when what is typed in stays in sight above it: the note box and the sheets at the foot are lifted by --kb
+  // (LIFTED), a box higher up is checked; a box in an app's frame (Writings) is left as iOS placed it, since its caret
+  // may be anywhere in the frame.
+  const LIFTED = '#composer, #gate, #tagAsk, #stampFly';
+  let kbWas = 0;
+  const pinPage = () => {
+    const y = window.scrollY || document.documentElement.scrollTop || document.body.scrollTop;
+    const kb = Math.max(0, innerHeight - visualViewport.height), down = kb < 80, gone = kbWas >= 80 && down;
+    kbWas = kb;
+    if (!y || !touch.matches) return;
+    const f = document.activeElement;
+    if (!gone && !down && f && f !== document.body) {
+      if (f.tagName === 'IFRAME') return;
+      if (!f.closest(LIFTED) && f.getBoundingClientRect().bottom + y > visualViewport.height) return;   // it would be under the keyboard
+    }
+    window.scrollTo(0, 0);
+    document.documentElement.scrollTop = document.body.scrollTop = 0;
+    lift();
+  };
+  visualViewport.addEventListener('resize', () => requestAnimationFrame(pinPage));
+  visualViewport.addEventListener('scroll', () => requestAnimationFrame(pinPage));
+  window.addEventListener('scroll', () => requestAnimationFrame(pinPage), { passive: true });
+  // A tap on the page outside the box being typed in, and outside what it belongs to (the note box, a dialog, a sheet,
+  // the search), puts the keyboard away: iOS keeps it up until its own ✓. Only on a touch screen; what is typed stays.
+  document.addEventListener('pointerdown', (e) => {
+    if (!touch.matches || e.pointerType === 'mouse') return;
+    const f = document.activeElement;
+    if (!f || f === document.body || !typingIn({ target: f })) return;
+    const t = e.target;
+    if (t === f || f.contains(t) || typingIn({ target: t })) return;
+    const home = f.closest(LIFTED + ', #seek, #flyout');
+    if (home && home.contains(t)) return;
+    if (t.closest?.('#flyout, #itemMenu, .recent, #quickRow, .tagSug')) return;   // a menu over it, or its suggestions: still typing
+    f.blur();
+  }, true);
 }
 const toggleInputH = () => setInputH(input.offsetHeight > 110 ? 46 : innerHeight * 0.25);
 $('grip').addEventListener('pointerdown', (e) => {
@@ -1087,6 +1172,7 @@ function paintBare() {
   requestAnimationFrame(placeFind);   // find in the page under what is at the top now
   if (on || reading) paintBareWhere();
   paintQuickRow();   // the quick row is asked for on a document (bareQuick)
+  themePainted?.();   // ◐ is the themes on a phone's full screen, light or dark elsewhere (paintBareTheme)
 }
 $('bare').onclick = () => setBare(!bareOn());
 // The skip buttons, first in the order Tab goes in: to what the pane in use shows (a document's text, a book's or a page's
@@ -1166,7 +1252,22 @@ bareFind.onclick = () => openFind();
 bareWhere.title = 'Go to a page';
 bareWhere.onclick = () => pageBox(bareWhere, state.active);
 $('mFind').onclick = () => openFind();
-// Full screen's toggle on a phone, first over the page's top left (see readingKey): drawn as the note box's (#bare), the
+// Back, first over the page's top left while the bars are away (24 November 2026, asked: "When clicking to a linked
+// document from writings theres no back button to get back to the writings or anything else, there should always be
+// that"): a phone's documents open full screen, and a computer's PDFs, so the top bar's ‹ and the tab bar's were both
+// away. It is the same back (goBack; held down, the latest opened), painted with the top bar's (paintPhoneBar).
+const bareBack = el('button', 'ic', '‹');
+bareBack.id = 'bareBack';
+bareBack.type = 'button';
+bareBack.setAttribute('aria-label', 'Back');
+{
+  let held = 0, listed = false;
+  bareBack.onpointerdown = () => { listed = false; held = setTimeout(() => { listed = true; showRecent(state.active, bareBack); }, 500); };
+  bareBack.onpointerup = bareBack.onpointerleave = bareBack.onpointercancel = () => clearTimeout(held);
+  bareBack.oncontextmenu = (e) => { e.preventDefault(); clearTimeout(held); listed = true; showRecent(state.active, bareBack); };
+  bareBack.onclick = () => { if (listed) listed = false; else goBack(state.active); };
+}
+// Full screen's toggle on a phone, first over the page's top left after back (see readingKey): drawn as the note box's (#bare), the
 // corners out or in. While the bars are out it is there alone (the rest of this bar is in the top bar then).
 const bareFull = el('button', 'ic');
 bareFull.id = 'bareFull';
@@ -1192,11 +1293,14 @@ const bareTheme = el('button', 'ic');
 bareTheme.id = 'bareTheme';
 bareTheme.type = 'button';
 bareTheme.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>';
-const paintBareTheme = () => { const dark = themeIsDark(); bareTheme.title = dark ? 'Light: the reader in a light theme' : 'Dark: the reader in a dark theme'; bareTheme.setAttribute('aria-label', bareTheme.title); bareTheme.setAttribute('aria-pressed', dark); };
-bareTheme.onclick = () => { toggleTheme(); paintBareTheme(); };
+// On a phone full screen it is the themes instead (24 November 2026, asked: "back, nav, themes, settings, -, +"): the
+// Look (showLook), as ◐ in the quick row; light and dark are among its themes.
+const themesHere = () => document.body.classList.contains('fullable');   // `fullable` only on a phone (readingKey); `phone` is not made yet here
+const paintBareTheme = () => { const dark = themeIsDark(); bareTheme.title = themesHere() ? 'Themes: the look, light or dark, the text size' : dark ? 'Light: the reader in a light theme' : 'Dark: the reader in a dark theme'; bareTheme.setAttribute('aria-label', bareTheme.title); bareTheme.setAttribute('aria-pressed', !themesHere() && dark); };
+bareTheme.onclick = () => { if (themesHere()) return showLook(); toggleTheme(); paintBareTheme(); };
 paintBareTheme();
 themePainted = paintBareTheme;
-bareBar.append(bareFull, bareQuick, bareTheme, bareGear, bareNav, bareFind, bareLess, bareMore, bareWhere);
+bareBar.append(bareBack, bareFull, bareQuick, bareTheme, bareGear, bareNav, bareFind, bareLess, bareMore, bareWhere);
 $('work').append(bareBar);
 bareGear.onclick = () => {
   putBare(false);
@@ -5773,6 +5877,32 @@ async function saveLock(key, entry) {
   store.set(configSlot(), config);
   forgetMembers();
 }
+// The locks that go together (24 November 2026, asked: a locked folder made a tag keeps its lock): a tag made from a
+// locked folder (hub.json's "tagFrom") and that folder hold the same files under the same password, and the hub keeps
+// both, so opening, locking now or removing one does the same to the other; otherwise a tag opened would show nothing
+// while its folder's lock still held its files. → the other keys, each with the same password.
+function lockKin(key) {
+  const mine = lockOf(key)?.hash, out = new Set();
+  if (!mine) return [];
+  for (const x of config.tagFrom || []) {
+    if (!x || typeof x.tag !== 'string' || typeof x.folder !== 'string') continue;
+    if (lockKind(key) === 'tag' && tagFold(x.tag) === tagFold(key.slice(1)) && locks()[x.folder]?.hash === mine) out.add(x.folder);
+    if (lockKind(key) === 'folder' && x.folder === key && lockOf('#' + x.tag)?.hash === mine) out.add('#' + x.tag.toLowerCase());
+  }
+  return [...out];
+}
+// "Lock now": this lock and those that go with it shut again on this device and on the hub.
+function lockAgain(key) {
+  for (const k of [key, ...lockKin(key)]) { unlocked.delete(lockKey(k)); serverLock(k); }
+  locksChanged();
+}
+// "Remove lock": this lock and those that go with it taken off (the kin first worked out, while the lock is there).
+async function removeLockAndKin(key) {
+  const kin = lockKin(key);
+  await saveLock(key, null);
+  for (const k of kin) await saveLock(k, null);
+  for (const k of [key, ...kin]) if (lockOf(k)?.hash) unlocked.delete(lockKey(k));
+}
 async function lockHash(password, salt) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password.normalize('NFKC')), 'PBKDF2', false, ['deriveBits']);
   const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: Uint8Array.from(atob(salt), (c) => c.charCodeAt(0)), iterations: 100000 }, key, 256);
@@ -5863,6 +5993,8 @@ function lockForm(box, folder, done) {
     if (refused) { go.disabled = false; say.textContent = refused; p1.select(); return; }
     // The password has been typed for this folder: this one is open. The others stay locked, the same password or not, until each is opened itself.
     unlocked.add(lockKey(folder));
+    // The locks that go with it (a tag made from this folder, the folder a tag was made from) open with it: the one password.
+    if (!fresh) for (const k of lockKin(folder)) if (!unlocked.has(lockKey(k)) && !(await serverUnlock(k, p1.value))) unlocked.add(lockKey(k));
     await afterServerUnlock();
     done();
   };
@@ -5924,7 +6056,7 @@ function addLockTop(article, folder) {
   if (!f || !h1) return;
   const box = el('div', 'lockTop'), b = el('button', '', f === folder ? 'lock now' : `lock \u201c${f.split('/').pop()}\u201d now`);
   b.title = 'Hide this folder again until its password is typed';
-  b.onclick = () => { unlocked.delete(f); serverLock(f); locksChanged(); };
+  b.onclick = () => lockAgain(f);
   box.append(b);
   h1.after(box);
 }
@@ -5935,9 +6067,9 @@ function lockActs(key) {
   if (!l?.hash) return [['Lock…', ask('Lock')]];
   if (!unlocked.has(lockKey(key))) return [['Unlock…', ask('Unlock')]];
   return [
-    ['Lock now', () => { unlocked.delete(lockKey(key)); serverLock(key); locksChanged(); }],
+    ['Lock now', () => lockAgain(key)],
     // The hub keeps a lock this device has not unlocked lately: then it is still there, and asked for again.
-    ['Remove lock', async () => { try { await saveLock(key, null); } catch (e) { net.said = e.offline ? 'The hub is not reachable: a lock is removed only while it is.' : e.message; renderNet(); return; } if (lockOf(key)?.hash) unlocked.delete(lockKey(key)); locksChanged(); }],
+    ['Remove lock', async () => { try { await removeLockAndKin(key); } catch (e) { net.said = e.offline ? 'The hub is not reachable: a lock is removed only while it is.' : e.message; renderNet(); return; } locksChanged(); }],
   ];
 }
 // Lock controls on a folder's front page (the folder is open, or not locked).
@@ -5951,9 +6083,9 @@ function lockButtons(folder) {
   } else {
     const now = el('button', '', 'lock now'), off = el('button', '', 'remove lock');
     now.title = 'Hide this folder again until its password is typed';
-    now.onclick = () => { unlocked.delete(folder); serverLock(folder); locksChanged(); };
+    now.onclick = () => lockAgain(folder);
     // The hub keeps a lock this device has not unlocked lately (half an hour): then it is still there, and asked for again.
-    off.onclick = async () => { const { [folder]: gone, ...rest } = locks(); await saveLocks(rest); if (locks()[folder]) unlocked.delete(folder); locksChanged(); };
+    off.onclick = async () => { try { await removeLockAndKin(folder); } catch (e) { net.said = e.offline ? 'The hub is not reachable: a lock is removed only while it is.' : e.message; renderNet(); return; } locksChanged(); };
     out.push(now, off);
   }
   return out;
@@ -7163,7 +7295,7 @@ function bookRow(book, pages, counts) {
   if (state.panes.some((p) => p.tabs.some((t) => inBook(book, t)))) row.classList.add('open');
   if (inBook(book, activeDoc())) row.classList.add('active');
   const sign = kindIcon('docs');
-  coverInto(sign, () => coverUrl(book));
+  coverInto(sign, () => bookThumb(book));
   row.append(sign, el('span', 'name', givenName(book).replace(/\.epub$/i, '')));
   const n = counts.get(book) || 0;
   if (n) row.append(el('small', '', n));
@@ -7605,6 +7737,7 @@ bareSeek.setAttribute('aria-label', 'Search');
 bareSeek.innerHTML = SEEK_ICON;
 bareSeek.onclick = () => lendSeek();   // in Search mode or not (24 November 2026, asked: "regardless of what mode you're in")
 bareFull.after(bareSeek);   // after full screen's toggle, which is first while a document is in front on a phone
+bareSeek.after(bareNav);   // the way around together: the search's, the list's (a phone full screen shows the one of its mode)
 // Switched on from the sidebar's settings, the sidebar goes: the search opens on the settings, to show where they went.
 // Switched off from the search, the sidebar comes back on them.
 $('navToggle').onclick = () => {
@@ -7714,7 +7847,8 @@ async function goBack(pane = state.active) {
   if (to.y != null) scrollMem.set(pane + ':' + to.path, to.y);
   await openDoc(to.path, { pane, back: true, hash: to.y == null && to.slug ? to.slug : undefined });
 }
-document.addEventListener('keydown', (e) => { if (e.altKey && e.key === 'ArrowLeft' && !e.target.matches?.('input, textarea, [contenteditable]')) { e.preventDefault(); goBack(); } });
+// Ctrl+← and Alt+← (⌃← and ⌥← on a Mac) go back too: the shortcut `back` in js/keys.js, run by runKey (24 November 2026,
+// asked; it was an Alt+← listener of its own here).
 
 async function openDoc(path, { pane = state.active, side = false, hash, keep = false, back = false, starting = false } = {}) {
   if (path === GAUNTLET.page && docOf(path)) { const entry = gauntletEntry(); if (entry) path = entry; }   // the app is its site's front page
@@ -7897,6 +8031,14 @@ async function buildPanes() {
     bar.append(el('i'));
     root.append(tabsEl, bar, body);
     root.addEventListener('pointerdown', () => setActive(i), true);
+    // The tab bar shows no scroll bar (24 November 2026, asked: a Mac's scroll bar came up over the tabs' foot while
+    // pointed at, so the bar looked as if it changed height): a trackpad and a touch still scroll it sideways, and so does
+    // a mouse's wheel, turned here from up and down to sideways when the bar is wider than its room.
+    tabsEl.addEventListener('wheel', (e) => {
+      if (e.ctrlKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY) || tabsEl.scrollWidth <= tabsEl.clientWidth) return;
+      e.preventDefault();
+      tabsEl.scrollLeft += e.deltaY;
+    }, { passive: false });
     (i ? $('rightDoc') : panesEl).append(root);
     views.push({ root, tabsEl, body, bar: bar.firstChild, heads: [] });
   });
@@ -7952,7 +8094,7 @@ function renderTabs(pane) {
   bar.innerHTML = '';
   const back = el('button', 'back keep', '‹');
   const to = backTo(pane);
-  back.title = to ? `Back to ${docOf(to.path)?.title || to.path}${to.head && to.path !== p.active ? ' › ' + to.head : to.head ? ': ' + to.head : ''} (Alt + ←)` : 'Back';
+  back.title = to ? `Back to ${docOf(to.path)?.title || to.path}${to.head && to.path !== p.active ? ' › ' + to.head : to.head ? ': ' + to.head : ''} (${keyLabel('ctrl+arrowleft', MAC)})` : 'Back';
   back.setAttribute('aria-label', 'Back');
   back.disabled = !to;
   // Held down (or pressed with the other button), back lists the latest opened; so does the mark beside it.
@@ -10884,6 +11026,30 @@ async function drawPdf(pane, path, box, bar, copy) {
     }
     return read.get(unit);
   };
+  // The look of a page's words (24 November 2026, asked: a highlight "maintain[s] both links, bolding, header (h1-4)
+  // sizing, hierarchy etc"; js/lines.js): PDF.js's runs of text with their fonts and its links, matched to the engine's
+  // letters by where each is. Read only when a highlight is made on the page, kept for the last few dozen.
+  const looks = new Map();
+  const fontNames = async (page, ids) => {
+    const one = (id) => new Promise((done) => { try { page.commonObjs.get(id, (f) => done(f?.name || '')); } catch { done(''); } });
+    const wait = (ms) => new Promise((done) => setTimeout(() => done(null), ms));
+    let names = await Promise.race([Promise.all(ids.map(one)), wait(600)]);
+    // A page not drawn lately: its fonts come with its drawing's instructions, read once (nothing is drawn).
+    if (!names) { await page.getOperatorList().catch(() => {}); names = await Promise.race([Promise.all(ids.map(one)), wait(600)]); }
+    return Object.fromEntries(ids.map((id, i) => [id, names?.[i] || '']));
+  };
+  const lookOf = (unit) => {
+    if (!looks.has(unit)) {
+      looks.set(unit, (async () => {
+        const page = await doc.getPage(unit + 1);
+        const [t, tc, annotations] = await Promise.all([textOf(unit), page.getTextContent(), page.getAnnotations({ intent: 'display' }).catch(() => [])]);
+        const fonts = await fontNames(page, [...new Set(tc.items.map((i) => i.fontName).filter(Boolean))]);
+        return charStyles({ text: t.text, geometry: t.geometry, lines: t.lines }, pdfRuns(tc.items, tc.styles, fonts), pdfLinkBoxes(annotations));
+      })().catch((e) => { looks.delete(unit); throw e; }));
+      if (looks.size > 48) looks.delete(looks.keys().next().value);
+    }
+    return looks.get(unit);
+  };
   const recolour = async (canvas, view, unit, theme) => {
     const t = await textOf(unit);
     await mg.recolourer.apply(canvas, mg.lib.pageJob(theme, { images: t.images, lines: t.lines?.map((l) => l.bbox), ocr: t.ocr, needsOcr: t.needsOcr, pageBox: mg.summary.units[unit].pageBox }, mg.lib.pdfjsToPx(view, 1)));
@@ -11058,7 +11224,12 @@ async function drawPdf(pane, path, box, bar, copy) {
               of: scroller, clear: () => selection.clear(),
               fields: async () => {
                 const [anchor, ...more] = await Promise.all(cuts.map((c) => engine.createAnchor(c.unit, c.start, c.end)));
-                return { mg: { doc: summary.info.fingerprint, anchor, ...(more.length ? { more } : {}) }, heading: '', headingText: first === last ? 'page ' + (first + 1) : `pages ${first + 1}\u2013${last + 1}` };
+                // The same words with their look as markdown (js/lines.js richQuote): what of it is known within a moment
+                // or two; a page whose look could not be read still gives its headings by size and its lists.
+                const seen = await Promise.race([Promise.all(cuts.map((c) => lookOf(c.unit).catch(() => null))), new Promise((done) => setTimeout(() => done([]), 2500))]);
+                let quoteMd = '';
+                try { quoteMd = richQuote(cuts.map((c, i) => ({ text: textNow(c.unit) ?? '', lines: lineMap.get(c.unit), start: c.start, end: c.end, look: seen[i] || null }))); } catch { /* the plain words only */ }
+                return { mg: { doc: summary.info.fingerprint, anchor, ...(more.length ? { more } : {}) }, heading: '', headingText: first === last ? 'page ' + (first + 1) : `pages ${first + 1}\u2013${last + 1}`, quoteMd };
               },
             };
             // The swatches come when the selection has stopped changing, beside it.
@@ -11609,6 +11780,24 @@ function coverUrl(key) {
   })().catch(() => '').then((u) => { if (!u) coverUrls.delete(key); return u; }));   // none this time: asked again the next
   return coverUrls.get(key);
 }
+// A book's thumbnail (24 November 2026, asked: "Tables should have thumbnails not just icons for all items", and then
+// "I just mean an actual thumbnail of the real file"): its cover where it has one (coverUrl), else its first page that
+// has something on it, drawn small as an HTML page's own thumbnail is (pageThumb: its words, and its first picture).
+// The contents page (nav, toc) is passed over. Not on its tab or at its page's corner: those are its cover alone.
+const bookFirsts = new Map();   // book → Promise<address>
+function bookPageThumb(book) {
+  if (!book || thumbOff(book) || gateOf(book)) return Promise.resolve('');
+  if (!bookFirsts.has(book)) bookFirsts.set(book, (async () => {
+    for (const d of docs.filter((x) => inBook(book, x.path) && isHtml(x.path) && !/(^|\/)(nav|toc)\.x?html?$/i.test(x.path)).slice(0, 4)) {
+      if (!net.online && !onDevice(d.path)) continue;
+      const t = await pageThumb(d.path).catch(() => null);
+      if (t?.url) { pageCovers.add(t.url); return t.url; }
+    }
+    return '';
+  })().catch(() => '').then((u) => { if (!u) bookFirsts.delete(book); return u; }));   // none this time: asked again the next
+  return bookFirsts.get(book);
+}
+const bookThumb = async (book) => (await coverUrl(book)) || bookPageThumb(book);
 // On a phone the cover is not in the page but beside the contents button, which floats at the top right there: one
 // thumbnail for whatever is being read, identifying it without changing the reading position.
 const coverBtn = el('div'), coverBtnImg = el('img');
@@ -11739,7 +11928,7 @@ function folderCoverUrl(root, books = true) {
     // A book's or a PDF's cover: the first of the first three that has one (a PDF that will not open, or one out of
     // reach and not kept here, gives way to the next, where it used to leave the folder with its sign).
     const keys = [...new Set(inside.filter((d) => isBookPage(d.path) || isPdf(d.path)).map((d) => coverKeyOf(d.path)))].slice(0, 3);
-    for (const k of keys) if ((pic = await coverUrl(k))) return pic;
+    for (const k of keys) if ((pic = await (/\.epub$/i.test(k) ? bookThumb(k) : coverUrl(k)))) return pic;   // a book with no cover: its first page
     // Nothing in it with a picture of its own (a folder of notes, of code, of web pages): the first of its documents
     // drawn small, as its own thumbnail is (fileThumb), so it has a picture rather than the sign of its kind (asked,
     // 12 November 2026: "certain folders still just show icons"). Out of reach, only from what is kept here.
@@ -12354,7 +12543,8 @@ const isPicked = (root, p) => docs.some((d) => d.path === p || (isBookPage(d.pat
 // The chosen file's picture, as an address: '' if it has none here (a video's frame is not an address: folderThumb draws it).
 async function pickedUrl(p) {
   if (isImage(p)) return smallPicture(net.online ? await mediaSrc(p) : await keptUrl(p));
-  if (coverKeyOf(p) || /\.epub$/i.test(p)) return coverUrl(p);
+  if (/\.epub$/i.test(p)) return bookThumb(p);
+  if (coverKeyOf(p)) return coverUrl(p);
   if (isVideo(p)) return '';
   return fileThumb(p);
 }
@@ -13830,7 +14020,7 @@ function wrNoteEmb(n) {
   const under = new Set([n.id]), replies = [];
   for (let grew = true; grew; ) { grew = false; for (const x of notes) if (x.replyTo && under.has(x.replyTo) && !under.has(x.id)) { under.add(x.id); replies.push(x); grew = true; } }
   replies.sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
-  return { kind: 'note', id: n.id, quote: n.quote || '', text: n.text || '', doc: n.doc, docTitle: docName(n.doc), where: wrWhere(n), type: n.type || '', colour: types().find((t) => t.id === n.type)?.color || '', ts: n.ts || '', replies: replies.map((x) => ({ text: x.text || '', ts: x.ts || '' })) };
+  return { kind: 'note', id: n.id, quote: n.quote || '', ...(n.quote && n.quoteMd ? { quoteMd: n.quoteMd } : {}), text: n.text || '', doc: n.doc, docTitle: docName(n.doc), where: wrWhere(n), type: n.type || '', colour: types().find((t) => t.id === n.type)?.color || '', ts: n.ts || '', replies: replies.map((x) => ({ text: x.text || '', ts: x.ts || '' })) };
 }
 // Notes brought into pieces, brought up to date when their notes change (asked: "an embedded note doesn't refresh when
 // you edit the note later"): after the notes are read or one is changed here, every piece on this device is compared
@@ -14813,7 +15003,7 @@ function inboxCard(d, pane, within = '') {
         let pic = null;
         if (d.book) { const c = await bookCover(d.book), u = !c ? '' : net.online ? await mediaSrc(c) : await keptUrl(c); if (u) { pic = el('img'); pic.alt = ''; pic.onerror = () => pic.remove(); pic.src = u; } }
         else pic = await pdfThumb(p).catch(() => null);   // a PDF that will not open has no first page to show
-        if (!pic) { const u = await fileThumb(d.book || p); if (u) pic = thumbImg(d.book || p, u); }
+        if (!pic) { const u = d.book ? await bookPageThumb(d.book) : await fileThumb(p); if (u) pic = thumbImg(d.book || p, u); }   // a book with no cover: its first page
         if (pic && t.isConnected) sign.replaceWith(pic);
       };
       coverSeen.observe(t);
@@ -14957,7 +15147,7 @@ function thumbCell(d) {
   img.loading = 'lazy';
   img.onerror = () => img.remove();
   if (isImage(p)) { pictureSrc(p).then((u) => { if (u) img.src = u; }); td.append(img); return td; }
-  td.fill = async () => { const u = (await coverUrl(d.book || p)) || (await fileThumb(d.book || p)); if (u && td.isConnected) { img.src = u; td.append(img); } };
+  td.fill = async () => { const u = d.book ? await bookThumb(d.book) : (await coverUrl(p)) || (await fileThumb(p)); if (u && td.isConnected) { if (pageCovers.has(u)) img.className = 'page'; img.src = u; td.append(img); } };
   coverSeen.observe(td);
   return td;
 }
@@ -14985,6 +15175,7 @@ function itemOf(node) {
     const it = kind === 'collection' ? { kind, id: collIdOf(t) } : kind === 'note' ? { kind, id: t.slice(t.indexOf('#note:') + 6) } : kind === 'folder' ? { kind, path } : itemFromPath(path);
     return { ...(it || { kind: 'none' }), el: e };
   }
+  if (e.dataset.book) return { kind: 'book', path: e.dataset.book, el: e };   // a book's line in a table: the book, not the page it opens on
   const it = itemFromPath(e.dataset.path ?? e.title);
   return it ? { ...it, el: e } : null;
 }
@@ -15068,7 +15259,8 @@ function itemActions(it) {
     { const t = pinTarget(it), on = itemPinned(t); put(on ? 'Unpin from the top of the list' : 'Pin to the top of the list', () => setPinned('pinItems', t, !on)); }
     put('Add to a collection…', () => chooseCollection([target(it.path)], (c) => openDoc(collPath(c.id))));
     put('Tag…', () => askTag({ label: refLabel(it.kind === 'book' ? givenName(it.path) : isMedia(it.path) ? showName(it.path) : titleOf(docOf(it.path)) || it.path), target: target(it.path) }));
-    if ((it.kind === 'file' || (it.kind === 'book' && !it.page)) && !isPending(it.path) && !gateOf(it.path)) put('Details…', () => askDetails([it.path]));   // its title, artist, album…: yours win over the file's (ORGANIZATION.md, step 6)
+    if ((it.kind === 'file' || (it.kind === 'book' && !it.page)) && !isPending(it.path) && !gateOf(it.path)) put('Details…', () => askDetails([it.path]));
+    if ((it.kind === 'file' || (it.kind === 'book' && !it.page)) && editable(it.path)) put('Edit in Organize…', () => editInOrganize(it.path));   // its name, tags and details at its own line there, as a draft   // its title, artist, album…: yours win over the file's (ORGANIZATION.md, step 6)
     if (it.kind === 'file' && !isPending(it.path)) put('Download', () => openOut(rawUrl(it.path), givenName(it.path)));
     if (it.kind === 'file' && fileUpdatable(it.path) && net.online) put('Update from this device…', () => updateFile(it.path));   // a newer version of it, beside it (updateFile)
     put(thumbOff(it.path) ? 'Show its thumbnail again' : 'Hide its thumbnail (on every device)', () => setThumbOff(it.path, !thumbOff(it.path)));
@@ -15892,8 +16084,10 @@ function carriedMark(n) {
 // controls, and what the item menu offers for the document open. (REVIEW.md 64; TODO.md, the phone fixes, a.)
 function paintPhoneBar() {
   const pane = state.active, b = $('mBack'), to = backTo(pane);
-  b.disabled = !to;
-  b.title = to ? `Back to ${docOf(to.path)?.title || to.path} (hold for the latest opened)` : 'Back';
+  for (const x of [b, bareBack]) {   // the top bar's, and the one over the page while the bars are away
+    x.disabled = !to;
+    x.title = to ? `Back to ${docOf(to.path)?.title || to.path} (${keyLabel('ctrl+arrowleft', MAC)}; hold for the latest opened)` : 'Back';
+  }
   const v = views[pane], path = state.panes[pane]?.active, w = $('mWhere');
   w.hidden = !(isPdf(path || '') && v?.where?.path === path);
   if (!w.hidden) w.textContent = v.where.text;
@@ -18764,7 +18958,10 @@ function orgFolderRows() {
     const w = moveWrites({ folders: [f] }, { [f.name]: r }, { locks: locks() });
     // A tag there and shut on this device is not missing what it cannot show: the hub sends it without its items.
     const missing = w.tags.some((t) => { const g = groups.find((x) => tagFold(x.tag) === tagFold(t.tag)); return !g || (!tagShut(g.tag) && t.targets.some((tt) => !g.items.some((it) => it.target === tt))); });
-    return { f, r, confirmed: !!review[f.name], held, due: !!review[f.name] && !r.skip && !!r.tag && missing };
+    // A folder held by its tag already whose lock the tag does not carry (made a tag before locks were carried, or
+    // locked since) is due for the lock alone: the writes are the same, and applied twice add nothing more.
+    const lockDue = locksDue(w, tagLocks());
+    return { f, r, confirmed: !!review[f.name], held, lockDue, due: !!review[f.name] && !r.skip && !!r.tag && (missing || lockDue) };
   }) };
 }
 const orgFolderDue = () => orgFolderRows().rows.filter((x) => x.due);
@@ -18813,6 +19010,23 @@ function openOrganize() {
   if (d.view.open && d.view.tab === 'files') orgOpenSide(d.view.open);
   queueMicrotask(() => close.focus());
 }
+// "Edit details…" from a file's or a book's menu, or the ✎ on its line in a table (24 November 2026, asked: "Allow
+// editing a books metadata and most files, from their table entries or their long tap/... menus - goes to its entry in
+// organize"): Organize opened on Files, that file's line in sight and its side open, its name, tags and details there
+// to change. As everything in Organize, a draft until "Apply" under Changes. A find typed in the table that leaves the
+// line out is let go of, so the line is there to see.
+function editInOrganize(path) {
+  if (!path || keptBy(path)) return;
+  const d = orgDraft();
+  if (!org) { d.view.tab = 'files'; d.view.open = path; orgKeep(); openOrganize(); }
+  if (!org) return;
+  if (d.view.tab !== 'files') orgTab('files');
+  if (!org.showLine?.(path) && d.view.q) { d.view.q = ''; orgTab('files'); orgSay('The find was let go of, so its line is in sight.'); }
+  org.showLine?.(path);
+  orgOpenSide(path);
+  queueMicrotask(() => org?.side?.querySelector('[data-key="side:title"], [data-key="sideName"]')?.focus({ preventScroll: true }));
+}
+const editable = (path) => !!path && !isPending(path) && !gateOf(path) && !keptBy(path) && !isFront(path);
 function closeOrganize() {
   if (!org) return;
   orgKeepScroll();
@@ -19020,6 +19234,15 @@ function orgFiles(host) {
     const h = ROW(), top = headRow.offsetHeight + i * h;
     if (top - headRow.offsetHeight < scroll.scrollTop) scroll.scrollTop = top - headRow.offsetHeight;
     else if (top + h > scroll.scrollTop + scroll.clientHeight) scroll.scrollTop = top + h - scroll.clientHeight;
+  };
+  // A file's own line, brought into sight and marked as the cursor (editInOrganize: "Edit details…" from the reader).
+  org.showLine = (path) => {
+    if (!placeOf.has(path)) return false;
+    org.pickAt = { anchor: path, cursor: path };
+    showCursor();
+    paint();
+    for (const node of drawn.values()) node.classList.toggle('cur', node.dataset.path === path);
+    return true;
   };
   const mod = (e) => (MAC ? e.metaKey : e.ctrlKey);
   scroll.addEventListener('keydown', (e) => {
@@ -19610,7 +19833,22 @@ function orgFoldersTab(host) {
   bar.firstChild.disabled = !left;
   host.append(bar);
   for (const pair of report.sameTag) host.append(el('p', 'sub orgWarn', `${pair.map((n) => `“${n}”`).join(' and ')} would be one tag (#${asTag(pair[0])}): give one another name, or let them share it.`));
-  if (!rows.length) host.append(el('p', 'sub', 'No folder at the top to make a tag.'));
+  // Locked folders not open on this device: the hub sends none of their files, so they are in no line below and were
+  // never made tags (24 November 2026, asked). Each is named with "unlock…": opened, it is listed as any folder, and
+  // its tag takes its lock (the same password) when applied. Nothing they hold is named.
+  const away = lockedAway(report, locks(), (k) => unlocked.has(k));
+  if (away.length) {
+    const box = el('div', 'orgLocked');
+    box.append(el('p', 'sub orgWarn', `${countOf(away.length, 'locked folder')} ${away.length === 1 ? 'is' : 'are'} not shown here until unlocked on this device: ${away.length === 1 ? 'it is' : 'they are'} made ${away.length === 1 ? 'a tag' : 'tags'} only then, and the tag is locked with the same password.`));
+    for (const a of away) {
+      const line = el('div', 'orgFolderHead');
+      line.append(el('b', '', a.name + '/'), el('small', 'sub', a.deep ? `locked · inside ${a.top}/: stays locked as a folder under its tag` : a.inside ? `locked · inside ${a.top}/: tick it under ${a.top}/ to make it a tag with its lock` : 'locked'));
+      line.append(orgBtn('unlock…', '', () => showGate(`Unlock “${lockLabel(a.name)}”`, (card) => lockForm(card, a.name, async () => { closeGate(); await locksChanged(); orgChanged(); }), true), 'Type the password: the folder is then listed here, to be made a tag that keeps its lock'));
+      box.append(line);
+    }
+    host.append(box);
+  }
+  if (!rows.length && !away.length) host.append(el('p', 'sub', 'No folder at the top to make a tag.'));
   const sizeIn = (name) => { let n = 0, any = false; for (const [p, f] of orgSizes.got) if (p.startsWith(name + '/')) { n += f.size || 0; any = true; } return any ? n : null; };
   // Done: a folder its tag holds now, with nothing of it waiting (24 November 2026, asked: "at least some indicator of
   // it being done … but still visible in other relevant views"): folded into one closed line at the foot, so the tab
@@ -19621,7 +19859,7 @@ function orgFoldersTab(host) {
   for (const x of rows) {
     const { f, r } = x, row = el('div', 'orgFolder' + (x.due ? ' pending' : '')), headLine = el('div', 'orgFolderHead');
     headLine.append(el('b', '', f.name + '/'), el('small', 'sub', [countOf(f.count, 'file'), sizeText(sizeIn(f.name)), f.locked ? 'locked' : '', f.served ? 'served where it is' : '', f.front ? 'has a front page' : ''].filter((t) => t && t !== '—').join(' · ')));
-    const status = x.held.length && !x.due ? `held by ${x.held.map((t) => '#' + t).join(' ')}` : r.skip ? 'left as it is' : x.confirmed ? 'confirmed: applied with the rest' : 'suggested';
+    const status = x.held.length && !x.due ? `held by ${x.held.map((t) => '#' + t).join(' ')}` : r.skip ? 'left as it is' : x.lockDue && x.held.length && x.confirmed ? 'its lock goes on its tag when applied' : x.confirmed ? 'confirmed: applied with the rest' : 'suggested';
     headLine.append(el('span', 'orgStatus ' + (x.due ? 'due' : x.confirmed ? 'ok' : ''), status));
     const tagIn = el('input');
     tagIn.value = r.tag;
@@ -19650,6 +19888,9 @@ function orgFoldersTab(host) {
     row.append(headLine, ctl);
     const had = !r.skip && r.tag && groups.find((g) => tagFold(g.tag) === tagFold(r.tag));
     if (had && !x.held.includes(had.tag)) row.append(el('p', 'sub orgWarn', `#${had.tag} is a tag already, with ${countOf(had.items.length, 'item')}: this folder joins it.`));
+    // A locked inner folder not ticked: it stays locked as a folder under the tag, with no tag of its own to carry its lock.
+    { const loose = f.inner.filter((i) => locks()[f.name + '/' + i.name]?.hash && (r.skip || !r.inner.includes(i.name))).map((i) => i.name);
+      if (loose.length && !r.skip) row.append(el('p', 'sub orgWarn', `Locked inside, not ticked: ${loose.map((n) => `“${n}”`).join(', ')}. ${loose.length === 1 ? 'It stays' : 'They stay'} locked as ${loose.length === 1 ? 'a folder' : 'folders'}; tick ${loose.length === 1 ? 'it' : 'them'} to make ${loose.length === 1 ? 'a tag' : 'tags'} that keep${loose.length === 1 ? 's' : ''} the lock.`)); }
     if (r.inner.length && f.inner.length) {
       const det = el('details', 'orgInner'), sum = el('summary', '', `${r.inner.length} of ${countOf(f.inner.length, 'inner folder')} as tags`);
       det.append(sum);
@@ -19857,7 +20098,7 @@ function orgChangesTab(host) {
     if (undo) li.append(orgBtn('take back', 'quiet', undo, title));
     list.append(li);
   };
-  for (const x of due) item(`Folder ${x.f.name}/ becomes #${x.r.tag}${x.r.inner.length ? `, ${countOf(x.r.inner.length, 'inner folder')} ${x.r.nested ? 'nested under it' : 'as tags of their own'}` : ''}`, countOf(x.f.count, 'file'), () => { const folders = { ...(moveRec().folders || {}) }; delete folders[x.f.name]; saveReview(folders); orgChanged(); }, 'Not confirmed after all (it stays suggested)');
+  for (const x of due) item(`Folder ${x.f.name}/ becomes #${x.r.tag}${x.r.inner.length ? `, ${countOf(x.r.inner.length, 'inner folder')} ${x.r.nested ? 'nested under it' : 'as tags of their own'}` : ''}${x.lockDue ? ', locked with its folder’s password' : ''}`, countOf(x.f.count, 'file'), () => { const folders = { ...(moveRec().folders || {}) }; delete folders[x.f.name]; saveReview(folders); orgChanged(); }, 'Not confirmed after all (it stays suggested)');
   if (due.length && moveRec().state !== 'applied') {
     const mp = movePlan(orgReportOf(due));
     item('Moving over, as the Move over page does', [mp.translated.length ? `${countOf(mp.translated.length, 'collection')} made ${mp.translated.length === 1 ? 'a group' : 'groups'} of tags (${mp.translated.map((t) => `“${t.name}”`).join(', ')})` : '', mp.writes.fronts.length ? `${countOf(mp.writes.fronts.length, 'front page')} shown on ${mp.writes.fronts.length === 1 ? 'its' : 'their'} tag’s page` : '', Object.keys(mp.writes.tagLocks).length ? `${countOf(Object.keys(mp.writes.tagLocks).length, 'tag')} locked with ${Object.keys(mp.writes.tagLocks).length === 1 ? 'its' : 'their'} folder’s password` : ''].filter(Boolean).join('; ') || 'the record kept', null);
@@ -20526,7 +20767,7 @@ function collectionTable(entries, pane, key, redraw, sorts = null) {
     if (e.kind === 'collection') tr.dataset.path = collPath(e.coll.id);
     else if (e.kind === 'tag') { tr.dataset.chip = e.tag; tr.dataset.path = tagPath(e.tag); }
     else if (e.kind === 'folder') tr.dataset.folder = e.path;
-    else tr.dataset.path = e.kind === 'book' ? bookTarget(e.d) : e.path;
+    else { tr.dataset.path = e.kind === 'book' ? bookTarget(e.d) : e.path; if (e.kind === 'book') tr.dataset.book = e.path; }
     if (e.target) tr.dataset.item = e.target;
     if (e.inTag) Object.assign(tr.dataset, { target: e.target, tag: e.inTag, label: e.label || '' });
     if (e.fromFile) tr.classList.add('from-file');
@@ -20555,6 +20796,14 @@ function collectionTable(entries, pane, key, redraw, sorts = null) {
       };
       tr.addEventListener('pointerleave', () => { if (out.dataset.sure === '1') { out.dataset.sure = ''; out.textContent = 'remove…'; out.classList.remove('sure'); } });
       dl.append(out);
+    }
+    if ((e.kind === 'file' || e.kind === 'book') && editable(e.path)) {   // its details at its own line in Organize (editInOrganize); on a phone, in its menu
+      const ed = el('button', 'qlink editB', '\u270E');
+      ed.type = 'button';
+      ed.title = 'Edit its name, tags and details in Organize';
+      ed.setAttribute('aria-label', ed.title);
+      ed.onclick = (ev) => { ev.stopPropagation(); editInOrganize(e.path); };
+      dl.prepend(ed);
     }
     const infoCells = cols.map(([k]) => { const v = info[k], td = el('td', 'info ' + k, v == null || v === '' ? '—' : k === 'progress' ? v + '%' : String(v)); if (v) td.title = String(v); return td; });
     tr.append(pic, name, ...infoCells, el('td', 'kind', e.type), el('td', 'size', size || '—'), whenCell, dl);
@@ -21216,7 +21465,7 @@ function noteRow({ note: n, replies }, src, go, docTitle) {
   const row = el('div', 'sheetRow'), there = !!docOf(n.doc), reach = there && (net.online || kept.has(n.doc));
   row.dataset.id = n.id;
   if (n.quote || timed(n)) {
-    const q = el('button', 'quote', timed(n) ? '▶ ' + atLabel(n.media) + (n.quote ? '  ' + n.quote : '') : n.quote);
+    const q = timed(n) ? el('button', 'quote', '▶ ' + atLabel(n.media) + (n.quote ? '  ' + n.quote : '')) : quoteBody(el('button', 'quote'), n, { inert: true });
     q.type = 'button';
     if (n.type) q.style.borderLeftColor = typeOf(n.type).color;
     q.title = !there ? 'Its document is not on the hub now' : reach ? 'Go to this passage' : 'Its document is not on this device, and the hub is out of reach';
@@ -22164,7 +22413,7 @@ function targetThumb(target) {
   const book = !docOf(path) && bookSet.has(path);
   if (kind === 'folder' || book) {
     sign(book ? 'docs' : 'mixed');
-    if (!gateOf(frontOf(path)) && !gateOf(path + '/x')) later(book ? async () => (await coverUrl(path)) || fileThumb(path) : () => folderThumb(path));
+    if (!gateOf(frontOf(path)) && !gateOf(path + '/x')) later(book ? () => bookThumb(path) : () => folderThumb(path));
     return box;
   }
   const d = docOf(path);
@@ -22990,6 +23239,19 @@ function noteTextHtml(text) {
   noteHtml.set(text, html);
   return html;
 }
+// A highlight's words as shown in full: with the look they had on a PDF's page where it was kept (`quoteMd`, js/lines.js
+// richQuote: headings, bold, italics, links, lists), drawn as a note's markdown is; else as they are, their lines kept.
+// `inert`: inside a button, where a link cannot be pressed: its words stay, underlined, and the press is the button's.
+function quoteBody(q, n, { inert = false, most = 0 } = {}) {
+  if (n.quoteMd && typeof n.quoteMd === 'string') {
+    q.classList.add('rich');
+    const t = noteText(n.quoteMd, {});
+    if (inert) for (const a of t.querySelectorAll('a')) { const sp = el('span', 'qlinkWords'); sp.append(...a.childNodes); a.replaceWith(sp); }
+    if (most) q.classList.add('cut');
+    q.append(t);
+  } else q.textContent = most && n.quote.length > most ? n.quote.slice(0, most) + '…' : n.quote;
+  return q;
+}
 function noteText(text, opts = {}) {
   const box = el('div', 'text'), made = document.createElement('template');
   made.innerHTML = noteTextHtml(text);
@@ -23067,7 +23329,7 @@ function linkCard(id, { at = '', chain = [], back = false } = {}) {
     return card;
   }
   if (n.quote || timed(n)) {
-    const q = el('div', 'quote', n.quote || '▶ ' + atLabel(n.media));
+    const q = n.quote ? quoteBody(el('div', 'quote'), n) : el('div', 'quote', '▶ ' + atLabel(n.media));
     if (n.type) q.style.borderLeftColor = typeOf(n.type).color;
     card.append(q);
   }
@@ -24181,7 +24443,7 @@ async function exportNotes(mine, format = 'png', named = '') {   // `named`: wha
     if (legend.length) out.push(legend.map((t) => '**' + t.name + '**').join(' · '), '');
     for (const r of rows) {
       out.push(`## ${r.i + 1}${r.n.headingText ? ' · ' + r.n.headingText : ''}`, '');
-      if (r.n.quote) out.push(quoted(r.n.quote), '');
+      if (r.n.quote) out.push(r.n.quoteMd ? quoteMdBlock(r.n.quoteMd) : quoted(r.n.quote), '');   // a PDF's with its look (js/lines.js)
       if (r.t?.name && r.n.type) out.push('_' + r.t.name + '_', '');
       const all = [r.n, ...r.replies].filter((x) => x.text);
       all.forEach((x, k) => out.push((k ? '↳ ' : '') + under(textOf(x.text)).trim(), ''));
@@ -24511,9 +24773,10 @@ function renderNotes(rehighlight = true) {
       // On words or a moment: the words (or the moment) stand out to the left, what is written goes in under them.
       if (n === top && (n.quote || timed(n))) div.classList.add('onWords');
       if (n.quote && (n !== top || i === 0)) {
-        const q = el('div', 'quote', n.quote.length > 160 ? n.quote.slice(0, 160) + '…' : n.quote);
+        const q = quoteBody(el('div', 'quote'), n, { most: 160 });
         if (n.type) q.style.borderLeftColor = typeOf(n.type).color;
-        q.onclick = () => {
+        q.onclick = (e) => {
+          if (e.target.closest('a')) return;   // a link in the words (a PDF's, kept with them) is followed, not the highlight
           away();
           seekNote(n);
           selectHighlight(n.id);
@@ -24552,7 +24815,7 @@ function renderNotes(rehighlight = true) {
       }
       if (pendingQuote) {
         const attach = el('button', '', n.quote ? 'move to selection' : 'attach selection');
-        attach.onclick = async () => { await noteOp({ kind: 'set', id: n.id, fields: { quote: pendingQuote, ...(await pendingPlace()) } }); pendingQuote = ''; dropPendingMg(); renderContext(); loadNotes(); };
+        attach.onclick = async () => { await noteOp({ kind: 'set', id: n.id, fields: { quote: pendingQuote, quoteMd: '', ...(await pendingPlace()) } }); pendingQuote = ''; dropPendingMg(); renderContext(); loadNotes(); };
         acts.append(attach);
       }
       const edit = el('button', '', 'edit');
@@ -25086,6 +25349,7 @@ function shortcutKey(e) {
   if (!id || ['find', 'search'].includes(id)) return;   // ⌘F and ⌘K, / are the find's and the search's own listeners
   if (gateOpen() && !(id === 'help' && keysShown())) return;   // a dialog is up: its keys are its own ("?" closes only the list it opened)
   if (id.startsWith('zoom') && !zoomable()) return;   // nothing here follows the size: the browser's own zoom
+  if (id === 'back' && gallery) return;   // the gallery's arrows are its own pictures (it takes ← with or without a modifier)
   e.preventDefault();
   e.stopImmediatePropagation();
   runKey(id, e);
@@ -25112,6 +25376,7 @@ function runKey(id) {
     case 'themes': return showLook();
     case 'music': return openDoc(kindPath('music'), { pane: 0 });
     case 'tags': return !tagAsk.hidden && tagAsk.querySelector('.tagColl') ? tagAsk.querySelector('.tagColl').click() : tagThis();   // pressed again: the collections
+    case 'back': return goBack(state.active);
     case 'nextTab': return cycleTab(1);
     case 'prevTab': return cycleTab(-1);
     case 'apps': return showApps();
