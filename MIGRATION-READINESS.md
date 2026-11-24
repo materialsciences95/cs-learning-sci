@@ -176,7 +176,7 @@ claimed: `claude/project-thread-kj3jgg`, 23 November 2026. **Done**: (1) the bro
   and the settings grow with; "check by content" hashes on the hub and takes as long as 9.45 GB take to read there);
   the iPhone itself (G8); Windows.
 
-### [~] G8. The user's devices (the user does these; prepare the steps and record what they say)
+### [x] G8. The user's devices (the user does these; prepare the steps and record what they say)
 
 - **iPhone, the installed app**: Organize (the table scrolling, the side sheet swiped down, Apply), and with it what
   PR 85 changed on a phone (full screen and its toggle; the search panel centred with no dashed outline; the Kind marks
@@ -186,13 +186,17 @@ claimed: `claude/project-thread-kj3jgg`, 23 November 2026. **Done**: (1) the bro
 
 - **So far (23 November 2026)**: the user said the iPhone "looks fine" (not said which of the things above were tried). Windows: the build failed on the user's machine at `enum { OUT, TAG, BODY }` (`OUT` is a macro of the Windows headers); fixed on `claude/project-thread-kj3jgg`, to be run again there (`WINDOWS.md`).
 
-### [ ] G9. What the hub runs
+- **24 November 2026**: the user tried Organize's Apply themselves, with the hub out of reach and in reach, synced and applied: "its good". The Windows run is let go by the user ("dont worry about the windows test rerun"): the fix for `OUT` is in, **not built on Windows since**. Not said for each of the phone's things above one by one.
+
+### [~] G9. What the hub runs
 
 - **Do**: PR 85 merged into `claude/new-system`; `claude/new-system` brought up with `main` (merge `main` in and
   resolve); one joint pull request when the user decides ("Several threads at once"). The hub's computer runs a build
   with all of it. **An older hub drops the hub names silently** (`meta_fields` in `hub.cpp` keeps only the fields it
   knows), and the device takes them for sent.
 - **Done when**: the user's hub runs that build and every device has reloaded twice.
+
+- **24 November 2026, the joint branch**: `claude/project-thread-kj3jgg` holds `claude/new-system`, `main` (merged keeping this tree: its five commits are the revert of PR 71, whose work lives here, and the themes and affirmations already brought over), the migration gates, Writings (`claude/project-thread-xmakco`), the keyboard shortcuts, the Look menu and the phone's quick row (`claude/project-thread-d64x2z`) and step 8b with step 8's leftovers (`feature/step-8b`); the page-break highlights were in `claude/new-system` already. One pull request into `claude/new-system`. Left: the user merges it, the hub's computer pulls and builds it and the hub is restarted, every device reloads twice. Not in it (not asked for): `feature/organization-migration-readiness` (tag thumbnails from what is shown), `feature/collection-app-signs`, the crossfade (`claude/project-thread-sjesyo`), YouTube Shelf's themes (`claude/project-thread-co5vo9`).
 
 ## Decisions waiting on the user
 

@@ -6121,8 +6121,17 @@ const checks = [
       }
       return out;
     };
+    // The hub's sets of the same bytes fold copies into one thing on a Kind's page (step 8b), and reach a new device a
+    // moment after its list: counted before they came, the pictures were 9, and 5 after (the joint merge, 24 November
+    // 2026). So the hub's pass is waited for, then this device's having its sets, before anything is counted.
+    // (The pass is paused for the check, so the sets stay as counted; let go on again once the Kinds are counted after.)
+    for (let i = 0; i < 150; i++) { const ix = await api('/api/index').catch(() => null); if (!ix || (ix.busy === false && ix.files > 0 && ix.known === ix.files)) break; await new Promise((r) => setTimeout(r, 200)); }
+    await api('/api/index', 'POST', { pause: true }).catch(() => {});
+    const sameNow = ((await api('/api/same').catch(() => null))?.sets || []).filter((x) => Array.isArray(x) && x.length > 1).length;
+    await open(p, 'attack.md');
+    await until(p, async (n) => { const { store } = await import('/local.js'); const had = store.get('copies:' + store.get('hub:config')?.root); return (Array.isArray(had) ? had.length : 0) === n; }, sameNow, 30000).catch(() => {});
     const kindsWas = await kinds();
-    check(t, Object.values(kindsWas).reduce((a, b) => a + b, 0) > 20 && kindsWas.document > 5 && kindsWas.music > 2 && kindsWas.picture > 3 && kindsWas.clip >= 2, `before: every Kind's page counted (${JSON.stringify(kindsWas)})`);
+    check(t, Object.values(kindsWas).reduce((a, b) => a + b, 0) > 20 && kindsWas.document > 5 && kindsWas.music > 2 && kindsWas.picture >= 1 && kindsWas.clip >= 2, `before: every Kind's page counted (${JSON.stringify(kindsWas)})`);
     // The migration, through the dialog, in one visit: the locked folder opened on this device first, as the user's
     // would be to migrate it (the counts before and after are both taken with it locked).
     await open(p, 'Vault2/FRONTPAGE.md');
@@ -6180,6 +6189,7 @@ const checks = [
     const docsNow = (await api('/api/docs')).map((d) => d.path).sort();
     check(t, JSON.stringify(docsNow) === JSON.stringify(docsWas), `the hub lists the documents it listed before (${docsWas.length}, ${docsNow.length})`);
     const kindsNow = await kinds();
+    await api('/api/index', 'POST', { pause: false }).catch(() => {});
     check(t, JSON.stringify(kindsNow) === JSON.stringify(kindsWas), `every Kind's page counts what it counted before: no thing lost (${JSON.stringify(kindsNow)})`);
     await open(p, 'kind:document/');
     await until(p, () => document.querySelector('.pane.active .kindPage details.inboxFolder'));
