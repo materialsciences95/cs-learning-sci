@@ -18595,10 +18595,10 @@ function orgKeptBox() {
     let copies;
     try { copies = await api('/api/config/copies'); }
     catch { box.replaceChildren(el('h4', '', 'Kept from before'), el('p', 'sub', 'The hub is out of reach: what it keeps from before is shown when it answers.')); return; }
-    const kept = (Array.isArray(copies) ? copies : []).filter((c) => c.kept), list = el('ul', 'orgChanges');
+    const keptOnes = (Array.isArray(copies) ? copies : []).filter((c) => c.kept), list = el('ul', 'orgChanges');
     box.replaceChildren(el('h4', '', 'Kept from before'));
-    if (!kept.length) box.append(el('p', 'sub', 'Nothing yet. The next “Apply” keeps the hub’s settings, tags, names and details as they are then, on the hub, until you let them go here; later ones are among the last three copies only.'));
-    for (const c of kept) {
+    if (!keptOnes.length) box.append(el('p', 'sub', 'Nothing yet. The next “Apply” keeps the hub’s settings, tags, names and details as they are then, on the hub, until you let them go here; later ones are among the last three copies only.'));
+    for (const c of keptOnes) {
       const li = el('li');
       li.dataset.copy = c.copy;
       li.append(el('span', '', `The hub as it was ${new Date(c.at).toLocaleString()}`), el('small', 'sub', 'settings, tags' + (c.details ? ', names and details' : '') + '; kept on the hub until let go'));
@@ -18613,7 +18613,7 @@ function orgKeptBox() {
       }, true), 'No longer kept on the hub'));
       list.append(li);
     }
-    if (kept.length) box.append(list);
+    if (keptOnes.length) box.append(list);
     const now = orgBtn('Download a backup of the hub as it is now…', '', async () => {
       now.disabled = true;
       try { await orgBackup(await api('/api/config/copy', 'POST')); }
@@ -18692,11 +18692,11 @@ async function orgApplySteps(say) {
     // roll. Made whenever anything is to be written, details and names too (they are in the copy).
     if (settings || plan.meta.length || plan.names.length || plan.remove.length) {
       say('Keeping a copy of the hub’s settings…');
-      let kept = true;
-      try { kept = (await api('/api/config/copies')).some((c) => c.kept); } catch { /* an older hub: a copy as before */ }
+      let anyKept = true;
+      try { anyKept = (await api('/api/config/copies')).some((c) => c.kept); } catch { /* an older hub: a copy as before */ }
       let c;
-      try { c = await api('/api/config/copy' + (kept ? '' : '?keep=1'), 'POST'); }
-      catch (e) { if (kept || e?.status !== 409) throw e; c = await api('/api/config/copy', 'POST'); }
+      try { c = await api('/api/config/copy' + (anyKept ? '' : '?keep=1'), 'POST'); }
+      catch (e) { if (anyKept || e?.status !== 409) throw e; c = await api('/api/config/copy', 'POST'); }
       d.applying.copy = c.copy;
     }
     mark('copy');
@@ -23686,7 +23686,7 @@ function themeColours(v) {
 }
 function showLook() {
   const sel = $('theme');
-  let kept = sel.value;
+  let themeWas = sel.value;
   const groups = [];
   for (const o of sel.options) {
     const g = o.parentElement?.tagName === 'OPTGROUP' ? o.parentElement.label : 'Themes';
@@ -23699,7 +23699,7 @@ function showLook() {
     card.classList.add('lookMenu');
     const cols = el('div', 'lookCols'), btns = [];
     const section = (name) => { const s = el('section', 'lookSec'); s.append(el('h3', '', name)); cols.append(s); return s; };
-    const mark = () => btns.forEach((b) => b.setAttribute('aria-checked', b.dataset.value === kept));
+    const mark = () => btns.forEach((b) => b.setAttribute('aria-checked', b.dataset.value === themeWas));
     for (const g of groups) {
       const list = el('div', 'lookList');
       list.setAttribute('role', 'radiogroup');
@@ -23713,7 +23713,7 @@ function showLook() {
         Object.assign(sw.style, { background: paper, color: ink, borderColor: accent || ink });
         b.append(sw, el('span', 'pickName', it.name));
         b.onfocus = () => setTheme(it.value, false);
-        b.onclick = () => { kept = it.value; setTheme(kept); mark(); };
+        b.onclick = () => { themeWas = it.value; setTheme(themeWas); mark(); };
         btns.push(b);
         list.append(b);
       }
@@ -23726,7 +23726,7 @@ function showLook() {
     lend($('contrastToggle').parentElement, over);
     section('Over any theme').append(over);
     lend($('fontToggle').parentElement, section('Text'));
-    cols.addEventListener('focusout', (e) => { if (!touch.matches && e.target.closest?.('.lookList') && !e.relatedTarget?.closest?.('.lookList')) setTheme(kept, false); });   // with keys, a theme tried and left for another control: the one kept again (on a touch screen the one showing stays: gateLeave)
+    cols.addEventListener('focusout', (e) => { if (!touch.matches && e.target.closest?.('.lookList') && !e.relatedTarget?.closest?.('.lookList')) setTheme(themeWas, false); });   // with keys, a theme tried and left for another control: the one kept again (on a touch screen the one showing stays: gateLeave)
     card.append(cols, el('p', 'sub keyFoot', touch.matches ? 'A theme pressed is kept, and so is the one showing when this closes' : '↑ ↓ to try each theme · Enter or a press keeps it · Esc puts back the one kept'));
     card.addEventListener('keydown', (e) => {
       const n = btns.indexOf(e.target);
@@ -23737,11 +23737,11 @@ function showLook() {
       else if (e.key === 'Escape') { e.preventDefault(); closeGate(); }
     });
     mark();
-    queueMicrotask(() => { const b = btns.find((x) => x.dataset.value === kept) || btns[0]; b?.focus(); b?.scrollIntoView({ block: 'nearest' }); });
+    queueMicrotask(() => { const b = btns.find((x) => x.dataset.value === themeWas) || btns[0]; b?.focus(); b?.scrollIntoView({ block: 'nearest' }); });
   }, true);
   // On a touch screen the theme showing as it closes (swiped down, or "close") is kept (23 November 2026, asked: "keep
   // the theme tried"); with keys, Escape puts back the one kept.
-  gateLeave = () => { for (const [node, mark] of lent) mark.replaceWith(node); if (touch.matches && sel.value !== kept) setTheme(sel.value); else setTheme(kept, false); };
+  gateLeave = () => { for (const [node, mark] of lent) mark.replaceWith(node); if (touch.matches && sel.value !== themeWas) setTheme(sel.value); else setTheme(themeWas, false); };
 }
 // The apps, one list for the apps' cards (⌘⇧Space) and the search's "Apps" panel (drawNow): the hub's own, Music, the
 // Studio, the console, then the suite's and those added on this device (appList, as the file list's "Apps": outside
