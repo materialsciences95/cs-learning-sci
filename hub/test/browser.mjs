@@ -5509,6 +5509,65 @@ const checks = [
     const left = await api('/api/config');
     await api('/api/config', 'PUT', { base: left.rev, tags: (left.tags || []).filter((g) => !/^shelter/.test(g.tag)) });
   }],
+  ['organize: picking as a file manager does', async (t) => {
+    // 24 November 2026, asked: "explorer/finder controls, click the item to select it, shift click on one further down to
+    // select it and all in between, hold ctrl to select multiple, etc." (pickLines in js/organize.js).
+    for (let i = 1; i <= 6; i++) await fetch(base + '/api/upload?path=' + encodeURIComponent(`Pick/p${i}.md`), { method: 'POST', body: `# Pick ${i}\n\nLine ${i}.\n` });
+    const openIt = async (p) => {
+      await open(p, 'attack.md');
+      await p.evaluate(() => document.getElementById('settingsBtn').click());
+      await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
+      await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+      await until(p, () => document.querySelector('#organize .orgBar input[type="search"]'));
+      await p.fill('#organize .orgBar input[type="search"]', 'Pick/');
+      await until(p, () => { const r = [...document.querySelectorAll('#organize .orgSpace > .orgRow')]; return r.length === 6 && r.every((x) => x.dataset.path.startsWith('Pick/')); }, undefined, 15000);
+    };
+    const row = (n) => `#organize .orgSpace > .orgRow[data-path="Pick/p${n}.md"] .orgName`;
+    const picked = (p) => p.evaluate(() => [...document.querySelectorAll('#organize .orgSpace > .orgRow.sel')].map((r) => r.dataset.path.slice(5, 7)).join(','));
+    const p = await page(t);
+    await openIt(p);
+    const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+    await p.click(row(2));
+    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow.sel').length === 1);
+    check(t, (await picked(p)) === 'p2' && await p.evaluate(() => !document.querySelector('#organize .orgSide').hidden), `a click picks the line alone and shows its side (${await picked(p)})`);
+    await p.click(row(5), { modifiers: ['Shift'] });
+    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow.sel').length === 4);
+    check(t, (await picked(p)) === 'p2,p3,p4,p5', `Shift-click picks every line between (${await picked(p)})`);
+    await p.click(row(3), { modifiers: [mod] });
+    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow.sel').length === 3);
+    await p.click(row(6), { modifiers: [mod] });
+    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow.sel').length === 4);
+    check(t, (await picked(p)) === 'p2,p4,p5,p6' && /4 picked/.test(await p.evaluate(() => document.querySelector('#organize .orgSelBar').textContent)), `${mod}-click lets one go and adds another; the bar says how many (${await picked(p)})`);
+    await p.click(row(1));
+    await p.keyboard.press('Shift+ArrowDown');
+    await p.keyboard.press('Shift+ArrowDown');
+    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow.sel').length === 3);
+    check(t, (await picked(p)) === 'p1,p2,p3', `Shift and the down arrow stretch from the line clicked (${await picked(p)})`);
+    await p.keyboard.press('ArrowDown');
+    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow.sel').length === 1);
+    check(t, (await picked(p)) === 'p4' && await p.evaluate(() => document.querySelector('#organize .orgSide h3')?.textContent === 'p4.md'), 'the down arrow alone: the next line alone, the side following it');
+    await p.keyboard.press(mod + '+a');
+    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow.sel').length === 6);
+    check(t, true, `${mod}+A picks every line shown`);
+    await p.keyboard.press('Escape');
+    await until(p, () => !document.querySelector('#organize .orgSpace > .orgRow.sel'));
+    check(t, await p.evaluate(() => !!document.getElementById('organize')), 'Escape lets go of what is picked, and the dialog stays open');
+    // A phone: a tap opens the side as before; a long press picks; while anything is picked a tap picks or lets go.
+    const q = await page(t, PHONE);
+    await openIt(q);
+    await q.tap(row(2));
+    await until(q, () => document.querySelector('#organize .orgSide:not([hidden])'));
+    check(t, (await picked(q)) === '', 'on a phone a tap opens the line’s side, picking nothing');
+    await q.evaluate(() => document.querySelector('#organize .orgSideX').click());
+    const box = await q.locator(row(3)).boundingBox();
+    await q.evaluate(({ x, y }) => { const el = document.elementFromPoint(x, y).closest('.orgRow'); el.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', clientX: x, clientY: y, bubbles: true })); }, { x: box.x + 10, y: box.y + 10 });
+    await until(q, () => document.querySelectorAll('#organize .orgSpace > .orgRow.sel').length === 1, undefined, 3000);
+    await q.evaluate(() => document.querySelector('#organize .orgSpace > .orgRow[data-path="Pick/p3.md"]').dispatchEvent(new PointerEvent('pointerup', { pointerType: 'touch', bubbles: true })));
+    check(t, (await picked(q)) === 'p3', `a long press picks the line (${await picked(q)})`);
+    await q.tap(row(5));
+    await until(q, () => document.querySelectorAll('#organize .orgSpace > .orgRow.sel').length === 2);
+    check(t, (await picked(q)) === 'p3,p5' && await q.evaluate(() => document.querySelector('#organize .orgSide').hidden), 'then a tap picks one more, and opens nothing');
+  }],
   ['search terms', async (t) => {
     // The search by terms between ", " (22 November 2026, asked), each found as a string or as keywords: every term
     // must be found, or (the switch) any one; a line holding a term as typed comes first.

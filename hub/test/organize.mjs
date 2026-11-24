@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import {
   emptyDraft, validDraft, addTags, dropTags, setFields, renameInDraft, through, newCollection, addToNew, sayAlike, markRemove, keepHash, hashFresh,
   rowOf, filterRows, sortRows, sameSize, exactSets, keeperOf, planApply, tagsAfter, overLimits, HUB_COLLS_MOST, collectionsOf, draftCount, changeLines, dropChange, forgetPath,
-  afterApply, keepable, nextApply, APPLY_STEPS, PATHS_MOST, typeOf, rowSets, setNames, keepPattern, keepOne, matchSet,
+  afterApply, keepable, nextApply, APPLY_STEPS, PATHS_MOST, typeOf, rowSets, setNames, keepPattern, keepOne, matchSet, pickLines,
 } from '../js/organize.js';
 import { keptBy, keptSays, holdsKept, withoutKept } from '../js/keptby.js';
 let n = 0, bad = 0;
@@ -247,6 +247,44 @@ check(APPLY_STEPS.indexOf('names') > APPLY_STEPS.indexOf('details') && APPLY_STE
   check(!md.remove.length && !Object.keys(md.carry).length, 'kept after all: the same');
   const odd = validDraft({ remove: ['a.md'], carry: { 'a.md': 'a.md', 'b.md': 'c.md' } });
   check(!Object.keys(odd.carry).length, 'a carry onto itself, or for a copy not taken off, is dropped when read');
+}
+
+// ---- picking lines as a file manager does (24 November 2026, asked) ----------------------------------------------
+{
+  const o = ['a', 'b', 'c', 'd', 'e', 'f'], go = (st, act, opt) => pickLines(o, st, act, opt);
+  let st = go({ sel: ['x'] }, { how: 'one', path: 'b' });
+  check(eq(st.sel, ['b']) && st.anchor === 'b' && st.cursor === 'b', 'a click: that line alone, and the start of a range');
+  st = go(st, { how: 'range', path: 'e', mode: 'only' });
+  check(eq(st.sel, ['b', 'c', 'd', 'e']) && st.anchor === 'b' && st.cursor === 'e', `Shift-click: every line between, the anchor kept (${st.sel})`);
+  st = go(st, { how: 'range', path: 'a', mode: 'only' });
+  check(eq(st.sel, ['a', 'b']), 'Shift-click above the anchor: the range turns round it, what was below let go');
+  st = go(st, { how: 'toggle', path: 'e' });
+  check(eq(st.sel, ['a', 'b', 'e']) && st.anchor === 'e', '⌘/Ctrl-click: one more, the others kept, the anchor moved there');
+  st = go(st, { how: 'toggle', path: 'a' });
+  check(eq(st.sel, ['b', 'e']), '⌘/Ctrl-click on a picked line: let go');
+  st = go({ ...st, anchor: 'e' }, { how: 'range', path: 'f', mode: 'add' });
+  check(eq(st.sel, ['b', 'e', 'f']), '⌘-Shift-click: the range added to what was picked');
+  st = go({ sel: ['a', 'b', 'c', 'd'], anchor: 'a' }, { how: 'range', path: 'c', mode: 'off' });
+  check(eq(st.sel, ['d']), 'Shift on a tick taken off: the range let go');
+  st = go({ sel: [] }, { how: 'step', by: 1 });
+  check(eq(st.sel, ['a']) && st.cursor === 'a', 'the down arrow with nothing yet: the first line');
+  st = go(st, { how: 'step', by: 1, extend: true });
+  st = go(st, { how: 'step', by: 1, extend: true });
+  check(eq(st.sel, ['a', 'b', 'c']) && st.anchor === 'a' && st.cursor === 'c', `Shift and the arrows stretch from the anchor (${st.sel})`);
+  st = go(st, { how: 'step', by: Infinity });
+  check(eq(st.sel, ['f']) && st.cursor === 'f', 'End: the last line alone');
+  st = go(st, { how: 'step', by: 1 });
+  check(st.cursor === 'f', 'past the last line: it stays there');
+  st = go({ sel: ['zz'] }, { how: 'all' });
+  check(eq(st.sel, ['zz', ...o]), '⌘A: every line shown, what was picked under another filter kept');
+  check(eq(go(st, { how: 'none' }).sel, []), 'Escape: nothing picked');
+  st = go({ sel: [] }, { how: 'range', path: 'c', mode: 'only' }, { can: (p) => p !== 'b' });
+  check(eq(st.sel, ['c']), 'Shift-click with no anchor in sight: the line itself');
+  st = go({ sel: [], anchor: 'a' }, { how: 'range', path: 'd', mode: 'only' }, { can: (p) => p !== 'b' });
+  check(eq(st.sel, ['a', 'c', 'd']), 'a line never picked (another program\'s file) is left out of a range');
+  st = go({ sel: [], anchor: 'a' }, { how: 'range', path: 'f', mode: 'only' }, { most: 3 });
+  check(st.sel.length === 3 && st.over === 3, 'past the most at once: what could not be held is counted');
+  check(eq(go({ sel: ['b'] }, { how: 'one', path: 'gone' }).sel, ['b']), 'a line no longer shown: nothing changes');
 }
 
 console.log(`${n - bad} of ${n} checks passed`);

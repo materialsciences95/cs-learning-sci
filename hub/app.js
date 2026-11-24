@@ -19,7 +19,7 @@ import { bringCollections, collChangesOf, renameAsks, addAsks, askKey, keptBoth 
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf, isGroup, groupMembers, translate as translateCollection, placeIn as placeInGroup, cleanTags } from './js/collections.js';
 import { asTag, innerFolders, mostlySound, innerTag, freeFolder, existingTag, folderTargets, mergedTargets, worthAsking } from './js/uploads.js';
 import { moveReport, reviewed, moveWrites, withTags, STARTER_TAG, INNER_TICKED_MOST, SKIP_TOPS } from './js/moveover.js';
-import { validDraft, keepable as orgKeepable, draftCount as orgCount, addTags, dropTags, setFields, renameInDraft, through as orgThrough, newCollection, addToNew, sayAlike, markRemove, keepOne, matchSet, keepHash, hashFresh, rowOf, rowSets, filterRows, sortRows, sameSize, setNames, keepPattern, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, changeLines, dropChange, forgetPath, afterApply, topOf, overLimits, SELECTED_MOST, PATHS_MOST, COLLS_MOST } from './js/organize.js';
+import { validDraft, keepable as orgKeepable, draftCount as orgCount, addTags, dropTags, setFields, renameInDraft, through as orgThrough, newCollection, addToNew, sayAlike, markRemove, keepOne, matchSet, pickLines, keepHash, hashFresh, rowOf, rowSets, filterRows, sortRows, sameSize, setNames, keepPattern, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, changeLines, dropChange, forgetPath, afterApply, topOf, overLimits, SELECTED_MOST, PATHS_MOST, COLLS_MOST } from './js/organize.js';
 import { audioMeta, detailsOf, applyEdit, cleanField, shared as sharedDetails, SEVERAL, FIELDS, NUMBER_FIELDS, FIELD_MOST, EDITS_AT_ONCE, albumsOf, trackOrder, STUDIO, studioPanels, valueOf, NAME_FIELD } from './js/meta.js';
 import { parse as parseFind, found as foundFind, where as whereFind, markupAway, said as saidFind, fold as foldFind, QUERY_MOST } from './js/find.js';
 const FIND_HEAD = 2 << 20;   // how much of a kept copy is searched with the hub out of reach: the hub's own 2 MB
@@ -17816,7 +17816,7 @@ function openOrganize() {
   // a dialog over it is open or a field is being typed in.
   root.addEventListener('keydown', (e) => {
     e.stopPropagation();
-    if (e.key === 'Escape' && !gateOpen() && !(e.target.matches?.('input[type="search"]') && e.target.value)) { e.preventDefault(); if (org?.side && !org.side.hidden) orgCloseSide(); else closeOrganize(); }
+    if (e.key === 'Escape' && !e.defaultPrevented && !gateOpen() && !(e.target.matches?.('input[type="search"]') && e.target.value)) { e.preventDefault(); if (org?.side && !org.side.hidden) orgCloseSide(); else closeOrganize(); }
   });
   document.body.append(root);
   document.body.classList.add('organizing');
@@ -18012,12 +18012,52 @@ function orgFiles(host) {
     headRow.append(b);
   }
   scroll.append(headRow, space);   // the heading in the scrolling box, held at its top: a narrow window scrolls both sideways together
+  scroll.tabIndex = 0;   // the keys of a file manager: the arrows, Shift with them, ⌘A / Ctrl+A, Space, Enter, Escape
+  scroll.setAttribute('role', 'listbox');
+  scroll.setAttribute('aria-multiselectable', 'true');
+  scroll.setAttribute('aria-label', 'The files: click picks one, Shift-click the lines between, ⌘ or Ctrl-click one more; the arrow keys move');
   table.append(scroll);
   host.append(bar, ...(pat.on ? [patBox] : []), count, selBar, table);
   const ROW = () => (phone.matches ? 56 : 34);
-  let shown = [], drawn = new Map(), last = -1;
+  let shown = [], drawn = new Map(), placeOf = new Map();
   const sel = () => new Set(v.sel);
   const setSel = (s) => { v.sel = [...s].filter((p) => !keptBy(p)).slice(0, SELECTED_MOST); orgView(); };   // a file another program keeps is never picked
+  // Picking as a file manager does (24 November 2026, asked; pickLines in js/organize.js): a click picks the line alone,
+  // Shift-click every line from the last one clicked, ⌘-click (Ctrl-click elsewhere) one more or one less; the arrow
+  // keys move, with Shift they stretch; ⌘A / Ctrl+A picks every line shown; Escape lets go. On a phone a tap opens the
+  // line's side as before, a long press picks it, and while anything is picked a tap picks or lets go.
+  org.pickAt ||= { anchor: '', cursor: '' };
+  const pickAct = (act, open = false) => {
+    const r = pickLines(shown.map((x) => x.path), { sel: v.sel, ...org.pickAt }, act, { can: (p) => !keptBy(p), at: placeOf });
+    org.pickAt = { anchor: r.anchor, cursor: r.cursor };
+    v.sel = r.sel;
+    if (r.over) orgSay(`${SELECTED_MOST} lines at most are picked at once: tag these, then pick the rest.`);
+    orgView();
+    if (open && r.cursor) orgOpenSide(r.cursor);
+    else if (r.cursor && org.side && !org.side.hidden && !act.extend && act.how === 'step') orgOpenSide(r.cursor);   // the side follows the keys, as a preview does
+    if (act.how === 'step') showCursor();
+  };
+  const showCursor = () => {
+    const i = placeOf.get(org.pickAt.cursor);
+    if (i == null) return;
+    const h = ROW(), top = headRow.offsetHeight + i * h;
+    if (top - headRow.offsetHeight < scroll.scrollTop) scroll.scrollTop = top - headRow.offsetHeight;
+    else if (top + h > scroll.scrollTop + scroll.clientHeight) scroll.scrollTop = top + h - scroll.clientHeight;
+  };
+  const mod = (e) => (MAC ? e.metaKey : e.ctrlKey);
+  scroll.addEventListener('keydown', (e) => {
+    if (e.target !== scroll) return;   // a tick or a field keeps its own keys
+    const page = Math.max(1, Math.floor(scroll.clientHeight / ROW()) - 1);
+    const by = { ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page, Home: -Infinity, End: Infinity }[e.key];
+    if (by) { e.preventDefault(); pickAct({ how: 'step', by, extend: e.shiftKey }); return; }
+    if (e.key.toLowerCase() === 'a' && mod(e)) { e.preventDefault(); pickAct({ how: 'all' }); return; }
+    const at = org.pickAt.cursor;
+    if (e.key === ' ' && at) { e.preventDefault(); pickAct({ how: 'toggle', path: at }); return; }
+    if (e.key === 'Enter' && at) { e.preventDefault(); orgOpenSide(at); return; }
+    if (e.key === 'Escape' && v.sel.length) { e.preventDefault(); pickAct({ how: 'none' }); }   // the dialog closes only on the next
+  });
+  // A press below the last line lets go of what is picked, as on a file manager's empty space.
+  scroll.addEventListener('click', (e) => { if ((e.target === scroll || e.target === space) && v.sel.length && !phone.matches) pickAct({ how: 'none' }); });
   const paintSel = () => {
     const s = sel(), n = shown.filter((r) => s.has(r.path)).length, pickable = shown.filter((r) => !r.keptBy).length;
     allBox.checked = n > 0 && n === pickable;
@@ -18034,7 +18074,7 @@ function orgFiles(host) {
       orgBtn('Collection…', '', () => orgAskCollection(paths), 'Make a collection of the picked files'),
       orgBtn('Clear', 'quiet', () => setSel(new Set())));
   };
-  allBox.onchange = () => { const s = sel(); if (allBox.checked) for (const r of shown) s.add(r.path); else for (const r of shown) s.delete(r.path); setSel(s); };
+  allBox.onchange = () => { if (allBox.checked) pickAct({ how: 'all' }); else { const s = sel(); for (const r of shown) s.delete(r.path); setSel(s); } };
   const cell = (cls, text, title) => { const c = el('span', cls, text); if (title) c.title = title; return c; };
   const line = (r, i) => {
     const row = el('div', 'orgRow' + (r.pending ? ' pending' : '') + (r.remove ? ' removing' : '') + (r.keptBy ? ' theirs' : ''));
@@ -18045,13 +18085,9 @@ function orgFiles(host) {
     ck.checked = sel().has(r.path);
     ck.setAttribute('aria-label', 'Pick ' + r.name);
     if (r.keptBy) { ck.disabled = true; ck.checked = false; ck.title = `This file is ${r.keptBy}: nothing is changed on it here`; ck.setAttribute('aria-label', `${r.name}, ${r.keptBy}: not picked`); }
-    ck.onclick = (e) => {
+    ck.onclick = (e) => {   // a tick picks or lets go of one line, the others as they are; with Shift, every line from the last
       e.stopPropagation();
-      const s = sel();
-      if (e.shiftKey && last >= 0) { const [a, b] = [Math.min(last, i), Math.max(last, i)]; for (let k = a; k <= b; k++) (ck.checked ? s.add(shown[k].path) : s.delete(shown[k].path)); }
-      else if (ck.checked) s.add(r.path); else s.delete(r.path);
-      last = i;
-      setSel(s);
+      pickAct(e.shiftKey ? { how: 'range', path: r.path, mode: ck.checked ? 'add' : 'off' } : { how: 'toggle', path: r.path });
     };
     const c0 = el('span', 'orgCk');
     c0.append(ck);
@@ -18076,7 +18112,37 @@ function orgFiles(host) {
     // On a phone, one line under the name: the time ordered by first, when the order is by one.
     const byTime = ({ changed: 'changed', added: 'added', opened: 'opened' })[v.sort.col], first = byTime ? (r[byTime] ? `${byTime} ${whenText(r[byTime])}` : `not ${byTime === 'opened' ? 'opened here' : byTime === 'added' ? 'known when added' : 'dated'}`) : '';
     row.append(cell('orgLine2', [first, kindText(r.kind), sizeText(r.size), r.folder ? r.folder + '/' : '', live.map((t) => '#' + t.tag).concat(r.adds.map((t) => '+#' + t)).join(' '), r.keptBy].filter(Boolean).join(' · ')));
-    row.onclick = () => orgOpenSide(r.path);
+    const on = sel().has(r.path);
+    row.classList.toggle('sel', on);
+    row.classList.toggle('cur', org.pickAt.cursor === r.path);
+    row.setAttribute('role', 'option');
+    row.setAttribute('aria-selected', String(on));
+    row.onmousedown = (e) => { if (e.shiftKey || mod(e)) e.preventDefault(); };   // no words selected by a Shift-click
+    row.onclick = (e) => {
+      if (held) { held = false; return; }   // the finger lifted after a long press
+      if (phone.matches || (touch.matches && !e.shiftKey && !mod(e))) {   // a phone: a tap opens, unless picking
+        if (v.sel.length) pickAct({ how: 'toggle', path: r.path }); else { org.pickAt = { anchor: r.path, cursor: r.path }; orgOpenSide(r.path); }
+        return;
+      }
+      if (e.shiftKey) pickAct({ how: 'range', path: r.path, mode: mod(e) ? 'add' : 'only' });
+      else if (mod(e)) pickAct({ how: 'toggle', path: r.path });
+      else pickAct({ how: 'one', path: r.path }, true);   // the line alone, its side shown beside the table
+      scroll.focus({ preventScroll: true });
+    };
+    // On a Mac, Control and a click is the menu's: here it is one more line, as ⌘ is.
+    row.oncontextmenu = (e) => { if (MAC && e.ctrlKey && !phone.matches) { e.preventDefault(); pickAct({ how: 'toggle', path: r.path }); } };
+    let pressT = 0, held = false;
+    row.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse') return;
+      held = false;
+      const x0 = e.clientX, y0 = e.clientY;
+      pressT = setTimeout(() => { held = true; pickAct({ how: 'toggle', path: r.path }); navigator.vibrate?.(10); }, 500);
+      const stop = () => { clearTimeout(pressT); row.removeEventListener('pointermove', moved); };
+      const moved = (m) => { if (Math.hypot(m.clientX - x0, m.clientY - y0) > 8) stop(); };
+      row.addEventListener('pointermove', moved);
+      row.addEventListener('pointerup', stop, { once: true });
+      row.addEventListener('pointercancel', stop, { once: true });
+    });
     return row;
   };
   const paint = () => {
@@ -18098,6 +18164,7 @@ function orgFiles(host) {
       patSay.classList.toggle('bad', !!(patC?.error || (pat.to && patT?.error)));
       patParts.textContent = first ? 'The first: ' + patC.names.map((n) => `${n} = “${first[n]}”`).join(' · ') : '';
     }
+    placeOf = new Map(shown.map((r, i) => [r.path, i]));
     orderSel.value = `${v.sort.col}:${v.sort.dir}`;   // the menu follows a heading pressed
     for (const b of headRow.querySelectorAll('.orgSort')) { b.classList.toggle('on', b.dataset.col === v.sort.col); b.setAttribute('aria-sort', b.dataset.col === v.sort.col ? (v.sort.dir === 1 ? 'ascending' : 'descending') : 'none'); }
     space.style.height = shown.length * ROW() + 'px';
