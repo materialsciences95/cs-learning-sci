@@ -1,3 +1,12 @@
+## Internal links: a new tab or to the side, Gauntlet links in a tab of their own (25 November 2026, asked)
+
+Findings and plan: `docs/threads/internal-links-new-tab-or-side.md`.
+
+- [ ] `openLink` with `how` (`here`, `tab`, `side`); a Gauntlet page's link to another Gauntlet page opens in a new tab
+- [ ] the tiny flyout over an internal link (hover or right-click on a computer, long press on a phone), in frames too
+- [ ] a browser check with the server stopped; docs (REVIEW.md, CLAUDE.md, hub/README.md)
+- [ ] after: external links in the system browser (asked: one at a time)
+
 ## The apps latest opened first (24 November 2026, asked; `REVIEW.md` 213)
 
 - [x] `byLatest` over `state.appSeen` in every list of apps: the file list's Apps, ⌘⇧Space and the search (`appItems`), the short home. `test:apps`.
