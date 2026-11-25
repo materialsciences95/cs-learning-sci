@@ -8392,6 +8392,7 @@ async function drawDoc(pane, hash, keepScroll) {
     // hands over no copy without that), as for a gallery (cardsFrame).
     frame.setAttribute('sandbox', app ? 'allow-scripts allow-downloads allow-popups allow-modals allow-forms' + (navigator.serviceWorker?.controller ? ' allow-same-origin' : '') : frameSandbox());   // see framesHear
     if (app) frame.allow = 'clipboard-write; picture-in-picture; fullscreen';
+    if (app) { frame.dataset.runs = path; frame.dataset.pane = String(pane); }   // its links come back as hubOpen messages (below)
     frame.referrerPolicy = 'no-referrer';
     let bounced = false;
     // A page of a book: drawn from the engine where it can be (see bookChapter), else as the server sends it.
@@ -11656,6 +11657,24 @@ window.addEventListener('message', (e) => {
   }
   if (typeof e.data?.cardSize === 'number') setCardSize(e.data.cardSize);
   if (typeof e.data?.openOutside === 'string' && outsideUrl(e.data.openOutside)) goOutside(e.data.openOutside);   // a link out of the gallery: asked about first
+});
+// A page that runs (runsItself: the reader cannot reach into it, so it cannot catch its links) may ask for another page of
+// the workspace the way a link would: postMessage({ hubOpen: '<link relative to the page>', side }). It opens only what
+// the list holds (a locked or unknown path is not in it), in the page's pane, or beside it as a ⌘-click would: what any
+// link in a page the reader can reach does (the frame's click handler in showDoc). Nothing else is done for it.
+window.addEventListener('message', (e) => {
+  const want = e.data?.hubOpen;
+  if (typeof want !== 'string' || !want || want.length > 2000) return;
+  const frame = [...document.querySelectorAll('iframe[data-runs]')].find((f) => f.contentWindow === e.source);
+  if (!frame) return;
+  let url;
+  try { url = new URL(want, 'https://page.invalid/' + frame.dataset.runs.split('/').map(encodeURIComponent).join('/')); } catch { return; }
+  if (url.origin !== 'https://page.invalid') return;   // an address elsewhere is not this message's to open
+  let rel, hash = '';
+  try { rel = decodeURIComponent(url.pathname.slice(1)); hash = decodeURIComponent(url.hash.slice(1)); } catch { return; }
+  if (!docOf(rel)) return;
+  const pane = Number(frame.dataset.pane);
+  openDoc(rel, { pane: state.panes[pane] ? pane : state.active, hash, side: e.data.side === true });
 });
 // A card takes the shape of its picture once that is known (kept within reason).
 const shapeCard = (m) => { const w = m.naturalWidth || m.videoWidth, h = m.naturalHeight || m.videoHeight; if (w && h) m.parentNode.style.aspectRatio = String(Math.min(2.5, Math.max(0.4, w / h))); };
