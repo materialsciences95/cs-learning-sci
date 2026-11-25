@@ -5703,7 +5703,27 @@ const gauntletEntry = () => {
   return own.sort((a, b) => a.split('/').length - b.split('/').length || a.length - b.length)[0] || '';
 };
 // The app a path belongs to: an app's own page, or a page of the Gauntlet's.
-const appOf = (path) => hubAppOf(path) || (gauntletPage(path) ? GAUNTLET : null);
+// The Studio is an app too (24 November 2026, asked: "Studio should be an app and where it is, both places, same app,
+// two doors"): the same page, studio:/, under Apps and under the Kinds, opening on the right as apps do.
+const STUDIO_APP = { id: 'studio', name: 'Studio', page: STUDIO_PATH };
+const appOf = (path) => hubAppOf(path) || (path === STUDIO_PATH ? STUDIO_APP : null) || (gauntletPage(path) ? GAUNTLET : null);
+// The apps in order of when each was last opened on this device (24 November 2026, asked: "Order apps in app displays,
+// all of them in order of latest accessed"): `state.appSeen`, an app's page (or a site's address) → when. Every list of
+// apps (the file list's "Apps", ⌘⇧Space, the search's "Apps", the short home's) goes through `byLatest`; one never
+// opened keeps its place after those that were. Something new that lists apps sorts them so too.
+const appKey = (path) => appOf(path)?.page || ([CONSOLE, STUDIO_PATH, kindPath('music')].includes(path) ? path : '');
+function seenApp(key) {
+  if (!key) return;
+  state.appSeen = state.appSeen || {};
+  state.appSeen[key] = Date.now();
+  save();
+  const keys = Object.keys(state.appSeen);
+  if (keys.length > 60) for (const k of keys.sort((a, b) => state.appSeen[a] - state.appSeen[b]).slice(0, keys.length - 60)) delete state.appSeen[k];
+}
+const byLatest = (list, key) => {
+  const at = (it) => (state.appSeen || {})[key(it)] || 0;
+  return list.map((it, i) => [it, i]).sort((a, b) => at(b[0]) - at(a[0]) || a[1] - b[1]).map(([it]) => it);
+};
 const hubAppOf = (path) => HUB_APPS.find((a) => a.page === path);
 // What each folder holds of its own: { shots, songs, other } (see applyLocks).
 let holds = new Map();
@@ -7884,6 +7904,7 @@ async function goBack(pane = state.active) {
 async function openDoc(path, { pane = state.active, side = false, hash, keep = false, back = false, starting = false } = {}) {
   if (path === GAUNTLET.page && docOf(path)) { const entry = gauntletEntry(); if (entry) path = entry; }   // the app is its site's front page
   if (!docOf(path)) return;
+  if (!back && !starting) seenApp(appKey(path));   // byLatest: the apps' lists, latest first
   closePlaySheet();   // the player's sheet, if it was up: something else is being gone to
   // A link is being picked for a note (startLooking): on a computer what is opened from the pane the note is in goes
   // beside it, so the note's document stays where it is.
@@ -14488,9 +14509,15 @@ function drawKinds(section) {
   // The collections last added to were a part here ("Lately") until 24 November 2026: "Collections" is above, open.
   part(':apps', 'Apps', 'Your other apps and sites: each opens in a tab of its own', false, (kids, sum) => {
     sum.prepend(kSign('app'));
-    for (const a of HUB_APPS) kids.append(line(a.page, a.name, null, null, (e) => { away(); openDoc(a.page, { side: e.metaKey || e.ctrlKey || e.altKey }); }));   // the hub's own, first
-    kids.append(consoleLine());   // the console (Devbox): an app here, its old heading "Code" gone (24 November 2026, asked)
-    for (const a of appList()) { const row = line('', a.name, null, null, () => goOutside(a.url)); row.title = a.url; kids.append(row); }
+    // The hub's own, the Studio (also under the Kinds: two doors, one page), the console (Devbox: an app here, its old
+    // heading "Code" gone, 24 November 2026, asked), then the sites: latest opened first (byLatest).
+    const rows = [
+      ...HUB_APPS.map((a) => [a.page, () => line(a.page, a.name, null, null, (e) => { away(); openDoc(a.page, { side: e.metaKey || e.ctrlKey || e.altKey }); })]),
+      [STUDIO_PATH, () => line(STUDIO_PATH, 'Studio', null, null, (e) => { away(); openDoc(STUDIO_PATH, { side: e.metaKey || e.ctrlKey || e.altKey }); })],
+      [CONSOLE, consoleLine],
+      ...appList().map((a) => [a.url, () => { const row = line('', a.name, null, null, () => { seenApp(a.url); goOutside(a.url); }); row.title = a.url; return row; }]),
+    ];
+    for (const [, make] of byLatest(rows, (r) => r[0])) kids.append(make());
     const add = line('', 'Add an app or a site…', null, null, () => askApp(renderTree));
     add.classList.add('appAdd');
     kids.append(add);
@@ -14595,18 +14622,18 @@ function shortHome(article, pane) {
   addLibrary(article, pane, 'pins');   // what is pinned: a panel of its own, as it was
   const apps = el('div', 'library home homeApps'), row = el('div', 'tags');
   apps.append(el('h5', '', 'Apps'), row);
-  for (const a of HUB_APPS) {
+  // Latest opened first, the hub's own and the sites together (byLatest).
+  for (const a of byLatest([...HUB_APPS, ...appList()], (a) => a.page || a.url)) {
     const b = el('button', 'tag', a.name);
     b.type = 'button';
-    b.title = a.data ? 'An app of the hub: what it keeps is “' + a.data + '”, on the hub' : 'An app of the hub';
-    b.onclick = (e) => openDoc(a.page, { side: e.metaKey || e.ctrlKey || e.altKey });
-    row.append(b);
-  }
-  for (const a of appList()) {
-    const b = el('button', 'tag', a.name);
-    b.type = 'button';
+    if (a.page) {
+      b.title = a.data ? 'An app of the hub: what it keeps is “' + a.data + '”, on the hub' : 'An app of the hub';
+      b.onclick = (e) => openDoc(a.page, { side: e.metaKey || e.ctrlKey || e.altKey });
+      row.append(b);
+      continue;
+    }
     b.title = a.url;
-    b.onclick = () => goOutside(a.url);
+    b.onclick = () => { seenApp(a.url); goOutside(a.url); };
     if (!a.suite) { const x = el('button', 'qlink appOut', '×'); x.type = 'button'; x.title = `Take “${a.name}” off this list`; x.setAttribute('aria-label', x.title); x.onclick = (e) => { e.stopPropagation(); dropApp(a, () => { showDoc(pane, null, true); renderTree(); }); }; b.append(x); }
     row.append(b);
   }
@@ -25747,18 +25774,18 @@ const appSvg = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor
 function appItems() {
   const sign = { 'yt-shelf': KIND_ICONS.video, writings: KIND_ICONS.notes, chordbook: KIND_ICONS.audio, gauntlet: KIND_ICONS.docs || KIND_ICONS.mixed };
   const host = (u) => { try { return new URL(u).host; } catch { return ''; } };
-  return [
+  return byLatest([
     ...HUB_APPS.map((a) => ({ name: a.name, page: a.page, small: 'app', icon: appSvg(sign[a.id] || KIND_ICONS.app) })),
     { name: 'Music', page: kindPath('music'), small: 'kind', icon: appSvg(KIND_ICONS.audio) },
     { name: 'Studio', page: STUDIO_PATH, small: 'music studio', icon: appSvg(KIND_ICONS.mic) },
     { name: 'Console', page: CONSOLE, small: 'devbox', icon: appSvg(KIND_ICONS.code) },
     ...appList().map((a) => ({ name: a.name, url: a.url, small: a.suite ? 'of the suite' : host(a.url), icon: appSvg(KIND_ICONS.web) })),
-  ].filter((it) => it.url || docOf(it.page));
+  ].filter((it) => it.url || docOf(it.page)), (it) => it.page || it.url);
 }
 // One opened: in a new tab of the main pane (on a phone, the pane in use), or on the right when asked (⇧Enter, a
 // ⌘/Ctrl/Alt press: from the main pane, so "the other side" is the right one whichever pane was last pressed).
 function openApp(it, right) {
-  if (it.url) return goOutside(it.url);
+  if (it.url) { seenApp(it.url); return goOutside(it.url); }
   if (right && !phone.matches) return openDoc(it.page, { pane: 0, side: true, keep: true });
   openDoc(it.page, { pane: phone.matches ? state.active : 0, keep: true });
 }

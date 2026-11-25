@@ -1,3 +1,8 @@
+## The apps latest opened first (24 November 2026, asked; `REVIEW.md` 213)
+
+- [x] `byLatest` over `state.appSeen` in every list of apps: the file list's Apps, ⌘⇧Space and the search (`appItems`), the short home. `test:apps`.
+- [ ] Seen on the iPhone.
+
 ## Gauntlet volumes about building the hub and a reader like Acrobat (24 November 2026, asked)
 
 Asked: "Quick set of gauntlet overviews for building this type of hub UI … UI and the upload flow, database … UI and UX components and building, working with the complexity building a large application, performance, memory, the c++ and the react, in pieces for learning, reverse engineering it type thing"; and "do another if I was to build the annotation engine with a UI as basically what looks like a PDF reader … like a plain adobe acrobat but with better features".
@@ -6,7 +11,7 @@ Asked: "Quick set of gauntlet overviews for building this type of hub UI … UI 
 - [x] Built with the workbook's own builder (`klyle-11/gauntlet-html-reader` at 2a167d4, cloned read-only); its tests pass with them. A scratch hub lists the built pages as `"site": "gauntlet"` and draws them Classic with the bar, at a computer's and an iPhone's size.
 - [ ] Not in the workbook's repository (not reachable for writing from these sessions): copy the two files and the `volumes.json` lines there and build. Not in `data/`: upload the built site, or copy it into the Gauntlet's folder.
 - [x] Then (asked: "add it all to the gauntlet in a way that preserves them but ties them all together … survives past the interviews … I really need to learn db"): X "Databases, From the Inside" (M99–M106, each tied to where the hub does the same) and XII "The Grid Card Viewer" (M128–M139, from the user's grid card viewer build) in `sample/gauntlet/`. The rest of that set (XI, a three-week interview track from the user's own plan, and a companion book tying the volumes together) is the user's own and kept out of git, in the project's files with the built site. The workbook's tests pass with all of them (13 of 13), no link between the built pages is broken, and a scratch hub draws them Classic with the bar at a computer's and an iPhone's size.
-- [x] A page that runs (a trusted script) opens another page by asking the reader: `{ hubOpen }` messages, `REVIEW.md` 211 (25 November 2026, asked: the three-week tracker's days link to Volume XI's modules). Not seen on the iPhone or in Safari.
+- [x] A page that runs (a trusted script) opens another page by asking the reader: `{ hubOpen }` messages, `REVIEW.md` 214 (25 November 2026, asked: the three-week tracker's days link to Volume XI's modules). Not seen on the iPhone or in Safari.
 - [ ] Seen while checking, not changed: on a phone in full screen, the small buttons over the page's top left (`#bareBar`) lie over a Gauntlet page's bar ("‹ The Gauntlet", Classic, dark).
 
 ## Back: Ctrl+←, a ‹ over a full-screen page, the phone's full-screen row; the tab bar's scroll bar; the iPhone's keyboard; kept ripples (24 November 2026, asked; `REVIEW.md` 202)
