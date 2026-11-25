@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,back,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
+// HUB_TEST_ONLY=internallinks,scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,back,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -4266,8 +4266,103 @@ async function ownOff(name, userAgent) {
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
+// Internal links: actual reader tabs and panes, from kept HTML and markdown, with the hub's process stopped.
+async function internalLinksOff(phoneMode) {
+  label = phoneMode ? '[internal links, a phone] ' : '[internal links, a computer] ';
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  const page = (body) => '<!doctype html><html data-skin="classic"><head><title>Link workbook</title></head><body><main>' + body + '</main></body></html>';
+  writeFileSync(join(ws, 'kept', 'links-a.html'), page('<h1>Page A</h1><a id="next" href="links-b.html#target">Page B</a><a id="outside" href="https://example.com/">Outside</a><a id="unknown" href="missing.html">Unknown</a>'));
+  writeFileSync(join(ws, 'kept', 'links-b.html'), page('<h1 id="target">Page B</h1>'));
+  writeFileSync(join(ws, 'kept', 'links.md'), '# Link source\n\n[Page B](links-b.html#target)\n');
+  await startHub();
+  const addNote = async (body) => (await fetch(base + '/api/notes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+  const targetNote = await addNote({ doc: 'kept/links-b.html', text: 'The destination note.' });
+  await fetch(base + '/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ collections: [{ id: 'linkset', name: 'Link set', ts: 1, items: [] }] }) });
+  await addNote({ doc: 'kept/links.md', text: '[Note document](kept/links-b.html) and [Annotation](ann:' + targetNote.id + ') and [Collection](collection%3Alinkset/)' });
+  const ctx = await browser.newContext({ viewport: phoneMode ? { width: 390, height: 844 } : { width: 1280, height: 800 }, isMobile: phoneMode, hasTouch: phoneMode, serviceWorkers: 'allow' });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg) => p.waitForFunction(fn, arg, { timeout: 20000 });
+  const start = async (path) => {
+    await p.goto(base + '/?doc=' + encodeURIComponent(path));
+    await until(() => document.querySelector('#tree .file, #tree summary'));
+  };
+  const frame = async () => {
+    await until(() => document.querySelector('.pane.active iframe')?.contentDocument?.querySelector('#next'));
+    return (await p.$('.pane.active iframe')).contentFrame();
+  };
+  const tabs = () => p.evaluate(() => [...document.querySelectorAll('section.pane .tab')].map((t) => t.title));
+  try {
+    await start('kept/links-a.html');
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => navigator.serviceWorker.controller))) await start('kept/links-a.html');
+    await frame();
+    if (phoneMode) await p.click('#mFiles');
+    await p.click('#settingsBtn');
+    await p.getByRole('button', { name: 'keep all documents', exact: true }).evaluate((b) => b.click());
+    await until(() => { const s = [...document.querySelectorAll('#settings .sub')].find((d) => d.textContent.includes(' documents copied')); const m = s && /(\d+) of (\d+)/.exec(s.textContent); return m && m[1] === m[2]; });
+    await p.waitForTimeout(1200);
+    await stopHub();
+    await start('kept/links-a.html');
+    let f = await frame();
+    await f.click('#next');
+    await until(() => document.querySelector('.pane.active .tab.active')?.title === 'kept/links-b.html');
+    const opened = await tabs();
+    check(opened.includes('kept/links-a.html') && opened.includes('kept/links-b.html'), 'a Gauntlet link keeps its source and opens a tab with the hub stopped');
+
+    await start('kept/links-a.html'); f = await frame();
+    if (phoneMode) {
+      await f.locator('#next').evaluate((a) => a.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: 20, clientY: 80 })));
+      await p.waitForTimeout(650);
+      await f.locator('#next').evaluate((a) => { a.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' })); a.click(); });
+      check(await p.locator('#linkFly').isVisible() && await p.evaluate(() => document.querySelector('.pane.active .tab.active')?.title) === 'kept/links-a.html', 'long press offers choices and swallows its following click');
+    } else {
+      await f.hover('#next');
+      await until(() => document.querySelector('#linkFly:not([hidden])'));
+      check(true, 'hover offers the tiny flyout inside a frame');
+    }
+    if (shots) await p.screenshot({ path: join(shots, phoneMode ? 'internal-link-phone.png' : 'internal-link-desktop.png') });
+    await p.getByRole('button', { name: 'New tab', exact: true }).click();
+    await until(() => document.querySelector('.pane.active .tab.active')?.title === 'kept/links-b.html');
+    check((await tabs()).includes('kept/links-a.html'), 'New tab keeps the source');
+
+    await start('kept/links-a.html'); f = await frame();
+    await f.click('#next', { button: 'right' });
+    await p.getByRole('button', { name: phoneMode ? 'Here' : 'To the side', exact: true }).click();
+    await until(() => document.querySelector('.pane.active .tab.active')?.title === 'kept/links-b.html');
+    check(await p.evaluate((phone) => phone ? document.querySelectorAll('section.pane').length === 1 : [...document.querySelectorAll('section.pane')].some((s) => s.querySelector('.tab.active')?.title === 'kept/links-a.html'), phoneMode), 'the second choice opens here on a phone or leaves the source beside it on a computer');
+
+    await start('kept/links.md');
+    await until(() => document.querySelector('.pane.active article a'));
+    await p.locator('.pane.active article a').click({ button: 'middle' });
+    await until(() => document.querySelector('.pane.active .tab.active')?.title === 'kept/links-b.html');
+    check((await tabs()).includes('kept/links.md'), 'middle click on a markdown link opens a reader tab');
+
+    for (const words of ['Note document', 'Annotation', 'Collection']) {
+      await start('kept/links.md');
+      await until((words) => [...document.querySelectorAll('#notes .text a')].some((a) => a.textContent === words), words);
+      await p.evaluate((words) => [...document.querySelectorAll('#notes .text a')].find((a) => a.textContent === words).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })), words);
+      await p.getByRole('button', { name: 'New tab', exact: true }).click();
+      await until((path) => document.querySelector('.pane.active .tab.active')?.title === path, words === 'Collection' ? 'collection:linkset/' : 'kept/links-b.html');
+      check((await tabs()).includes('kept/links.md'), words + ' in a note opens in a new tab from its flyout');
+    }
+
+    await start('kept/links-a.html'); f = await frame();
+    await f.click('#next', { button: 'right' }); await p.keyboard.press('Escape');
+    check(await p.locator('#linkFly').isHidden(), 'Escape dismisses the flyout');
+    await f.click('#unknown', { button: 'right' });
+    check(await p.locator('#linkFly').isHidden(), 'an unknown path has no internal-link flyout');
+    await f.click('#outside');
+    await until(() => !document.getElementById('gate').hidden);
+    check(await p.locator('#linkFly').isHidden(), 'an external link still asks through the existing dialog');
+  } finally {
+    await ctx.close();
+    if (server.exitCode === null && server.signalCode === null) await stopHub();
+  }
+}
 const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => !only.length || only.includes(what);
 try {
+  if (runs('internallinks')) { await internalLinksOff(false); await internalLinksOff(true); }
   if (runs('scanned')) await scanned('[scanned] ', null);
   if (runs('scanned')) await scanned('[scanned, as an iPhone] ', IPHONE);
   if (runs('edited')) await editedScan('[edited scan] ', null);

@@ -2,9 +2,10 @@
 
 Findings and plan: `docs/threads/internal-links-new-tab-or-side.md`.
 
-- [ ] `openLink` with `how` (`here`, `tab`, `side`); a Gauntlet page's link to another Gauntlet page opens in a new tab
-- [ ] the tiny flyout over an internal link (hover or right-click on a computer, long press on a phone), in frames too
-- [ ] a browser check with the server stopped; docs (REVIEW.md, CLAUDE.md, hub/README.md)
+- [x] `openLink` with `how` (`here`, `tab`, `side`); a Gauntlet page's link to another Gauntlet page opens in a new tab
+- [x] the tiny flyout over an internal link (hover or right-click on a computer, long press on a phone), in frames too
+- [x] a browser check with the server stopped (`HUB_TEST_ONLY=internallinks`), desktop and phone size; docs (REVIEW.md 216, CLAUDE.md, hub/README.md)
+- [ ] Seen on an actual iPhone or in WebKit (phone checks use Chromium).
 - [ ] after: external links in the system browser (asked: one at a time)
 
 ## The apps latest opened first (24 November 2026, asked; `REVIEW.md` 213)
@@ -102,7 +103,7 @@ Asked: "Chordbook should be an app, since its already so integrated"; "The Gaunt
 - [x] "HTML" in the app saves the song as `Apps/Chordbook/Songs/<name>.html` (`shelf: 'song'` → `addFiles`), its player trusted by its hash, so it is in the Studio's Songs (named by its file: `nameAlike`); "Download a copy" beside it.
 - [x] The app follows the hub away and back (`shelf: 'net'`), hands the reader's keys over (`hubKey`), and its links out go through `goOutside`.
 - [x] **The Gauntlet**: the server lists a page whose `<html>` has `data-skin` with `"site": "gauntlet"` (`is_gauntlet` in `hub.cpp`; `server-cpp/API.md`, "Listing"). `HUB_APPS` has `{ id: 'gauntlet', drawn: 'gauntlet' }`, under Apps everywhere apps are. First made as a page of cards; then, asked ("just make it display the actual html app, and let user navigate the whole gauntlet through the gauntlet-html web app ui - pages are treated like documents and their notes stay on each page"), it is its site: opening it opens the front page, `index.html` (`gauntletEntry`), a document whose links open the other pages in place (the frame's click handler), each with its own notes, its place over the way back the app (`placeSteps`) and its bar beginning "‹ The Gauntlet" (`.toApp`, not on the front page). Only with no `index.html` is the app a list of its pages (`gauntletAppBody`).
-- [x] **Apps open on the right**, half the room beside the list (`applyLayout`: while an app is in front there), every time and each as a tab of its own there (asked: "even consecutively, even multiple tabs on the right side"; `keep`), unless moved to the main pane with "← main", remembered per app (`state.appsMain`); "to the right →" undoes it; from a page of the same app a link goes on in place. Not on a phone (one pane). Opening from the reader's start (`?doc=`) is as before.
+- [x] **Apps open on the right**, half the room beside the list (`applyLayout`: while an app is in front there), every time and each as a tab of its own there (asked: "even consecutively, even multiple tabs on the right side"; `keep`), unless moved to the main pane with "← main", remembered per app (`state.appsMain`); "to the right →" undoes it; links between Gauntlet pages open reader tabs (25 November 2026, `REVIEW.md` 216). Not on a phone (one pane). Opening from the reader's start (`?doc=`) is as before.
 - [x] Checked: `npm run test:apps` (48, as a computer and as an iPhone by its name, the hub's process stopped and started); `make test`, the small profile; `npm run test:changed` (see the line below).
 - [ ] Chordbook's own instruments (its SoundFont, 32 MB, and its audio worklet) in the hub: the page would need the SoundFont's bytes from the reader by message and a worklet the policy allows. Its two typefaces (Inter, Source Serif 4) served by the hub, as YouTube Shelf's need too.
 - [ ] Not seen on the iPhone, in Safari, or on Windows; `make memory` and the Windows build not run for `is_gauntlet`.

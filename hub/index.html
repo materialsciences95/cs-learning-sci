@@ -1860,6 +1860,11 @@
   .linksAsk .fly small { display: inline-block; width: 3.6em; color: var(--muted); }
   #itemMenu { position: fixed; z-index: 40; display: flex; flex-direction: column; min-width: 220px; max-width: min(320px, calc(100vw - 16px)); padding: 4px; border: 1px solid var(--rule); border-radius: var(--r-card); background: var(--paper); box-shadow: 0 6px 24px rgba(0, 0, 0, .18); }
   #itemMenu[hidden] { display: none; }
+  #linkFly { position: fixed; z-index: 41; display: flex; gap: 2px; padding: 4px; border: 1px solid var(--rule); border-radius: var(--r-ctl); background: var(--paper); color: var(--ink); box-shadow: 0 6px 24px rgba(0, 0, 0, .18); }
+  #linkFly[hidden] { display: none; }
+  #linkFly button { padding: 8px 10px; border: 0; border-radius: var(--r-ctl); background: none; color: inherit; font: 14px var(--head); cursor: pointer; }
+  #linkFly button:hover, #linkFly button:focus-visible { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  @media (pointer: coarse) { #linkFly button { padding: 12px; font-size: 16px; } .md a.ref, .md a:not([href^="http"]):not([href^="mailto:"]) { -webkit-touch-callout: none; } }
   /* The connection flyout: from the front page's mark, which stands where its keep button was (it always stays on this device). */
   #statusFly { position: fixed; z-index: 41; width: min(300px, calc(100vw - 16px)); padding: 10px 12px 12px; border: 1px solid var(--rule); border-radius: var(--r-card); background: var(--paper); color: var(--ink); box-shadow: 0 6px 24px rgba(0, 0, 0, .18); font: 13px var(--head); }
   #statusFly[hidden] { display: none; }

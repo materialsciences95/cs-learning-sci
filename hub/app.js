@@ -7961,7 +7961,145 @@ async function goBack(pane = state.active) {
 // Ctrl+← and Alt+← (⌃← and ⌥← on a Mac) go back too: the shortcut `back` in js/keys.js, run by runKey (24 November 2026,
 // asked; it was an Alt+← listener of its own here).
 
-async function openDoc(path, { pane = state.active, side = false, hash, keep = false, back = false, starting = false } = {}) {
+// All document links share the reader's three destinations. Reusing an existing tab remains openDoc's job.
+function openLink(path, { pane = state.active, hash, how, from = state.panes[pane]?.active } = {}) {
+  if (!docOf(path) || gateOf(path)) return;
+  how ||= gauntletPage(from) && gauntletPage(path) && from !== path ? 'tab' : 'here';
+  return openDoc(path, { pane, hash, keep: how === 'tab', side: how === 'side' && !phone.matches, link: true });
+}
+const linkHow = (e) => e.button === 1 ? 'tab' : e.metaKey || e.ctrlKey || e.altKey ? 'side' : undefined;
+
+// Resolve only links the reader can open. Frames use their original path even when drawn from a kept srcdoc.
+function internalLinkAt(target, { pane, path, frame } = {}) {
+  const a = target.closest?.('a[href], area[href], [data-mg-href]');
+  if (!a || a.hasAttribute('download') || a.hasAttribute('data-mg-external')) return;
+  if (pane == null) {
+    const section = a.closest('section.pane');
+    pane = section ? views.findIndex((v) => v.root === section) : state.active;
+    if (pane < 0) pane = state.active;
+  }
+  path ||= state.panes[pane]?.active;
+  const raw = a.dataset.linkTarget ?? a.getAttribute('data-mg-href') ?? a.getAttribute('href') ?? '';
+  const ann = annId(raw);
+  if (ann) {
+    const n = notes.find((n) => n.id === ann);
+    if (n && docOf(n.doc) && !gateOf(n.doc)) return { a, go: (how) => followLink(ann, { pane, how }) };
+    return;
+  }
+  if (a.dataset.linkTarget != null) {
+    if (/^[a-z][a-z\d+.-]*:/i.test(raw) && !raw.startsWith('collection:')) return;
+    let p;
+    try { p = decodeURIComponent(raw.split('#')[0]); } catch { return; }
+    const folder = p.endsWith('/') ? p.slice(0, -1) : null;
+    const to = p.startsWith('collection:') ? collPath(collIdOf(p)) : folder != null ? (docOf(frontOf(folder)) ? frontOf(folder) : pageOf(folder)) : realPath(p);
+    if (!to || gateOf(to) || (!docOf(to) && !bookSet.has(to))) return;
+    return { a, go: (how) => openRef(raw, false, { pane, how }) };
+  }
+  if (!frame && !a.closest('.md')) return;
+  // Ordinary fragment links keep the browser/reader's local jump behavior.
+  if (!raw || raw.startsWith('#')) return;
+  let to, hash;
+  try {
+    if (a.hasAttribute('data-mg-href')) {
+      const [file, frag = ''] = raw.split('#'); to = bookOf(path) + '/' + file; hash = decodeURIComponent(frag);
+    } else if (frame) {
+      const base = new URL('/raw/' + path.split('/').map(encodeURIComponent).join('/'), location.origin);
+      const url = new URL(raw, base);
+      if (url.origin !== location.origin || !url.pathname.startsWith('/raw/')) return;
+      to = decodeURIComponent(url.pathname.slice(5)); hash = decodeURIComponent(url.hash.slice(1));
+    } else {
+      if (/^[a-z][a-z\d+.-]*:/i.test(raw) || raw.startsWith('//')) return;
+      const [file, frag = ''] = raw.split('#'); to = resolve(path, file); hash = decodeURIComponent(frag);
+    }
+  } catch { return; }
+  if (!docOf(to) || gateOf(to)) return;
+  return { a, go: (how) => openLink(to, { pane, hash, how, from: path }) };
+}
+
+let linkFly, linkAnchor, linkHover, linkLeave;
+function closeLinkFly() {
+  clearTimeout(linkHover); clearTimeout(linkLeave);
+  if (linkFly) linkFly.hidden = true;
+  linkAnchor = null;
+}
+function showLinkFly(link, frame, focus = false) {
+  closeLinkFly();
+  if (!link.a.isConnected || (frame && !frame.isConnected)) return;
+  if (!linkFly) {
+    linkFly = el('div'); linkFly.id = 'linkFly'; linkFly.setAttribute('role', 'group'); linkFly.setAttribute('aria-label', 'Open link');
+    document.body.append(linkFly);
+    linkFly.addEventListener('pointerenter', () => clearTimeout(linkLeave));
+    linkFly.addEventListener('pointerleave', () => { linkLeave = setTimeout(closeLinkFly, 250); });
+  }
+  linkAnchor = link.a;
+  linkFly.replaceChildren(...[['New tab', 'tab'], [phone.matches ? 'Here' : 'To the side', phone.matches ? 'here' : 'side']].map(([label, how]) => {
+    const b = el('button', '', label); b.type = 'button';
+    b.onclick = () => { closeLinkFly(); link.go(how); };
+    return b;
+  }));
+  linkFly.hidden = false;
+  const r = link.a.getBoundingClientRect(), f = frame?.getBoundingClientRect();
+  const left = r.left + (f?.left || 0), bottom = r.bottom + (f?.top || 0);
+  linkFly.style.left = Math.max(8, Math.min(left, innerWidth - linkFly.offsetWidth - 8)) + 'px';
+  linkFly.style.top = Math.max(8, Math.min(bottom + 4, innerHeight - linkFly.offsetHeight - 8)) + 'px';
+  if (focus) linkFly.querySelector('button').focus();
+}
+function bindInternalLinks(root, context = {}) {
+  let hold, start, swallowed, until = 0;
+  if (context.frame) {
+    for (const a of root.querySelectorAll('a[href], area[href], [data-mg-href]')) {
+      if (internalLinkAt(a, context)) a.style.setProperty('-webkit-touch-callout', 'none');
+    }
+  }
+  const cancel = () => { clearTimeout(hold); hold = null; };
+  root.addEventListener('pointerover', (e) => {
+    if (e.pointerType === 'touch') return;
+    const link = internalLinkAt(e.target, context);
+    if (!link || link.a.contains(e.relatedTarget)) return;
+    clearTimeout(linkHover); clearTimeout(linkLeave);
+    linkHover = setTimeout(() => showLinkFly(link, context.frame), 500);
+  });
+  root.addEventListener('pointerout', (e) => {
+    const a = e.target.closest?.('a, area, [data-mg-href]');
+    if (!a || a.contains(e.relatedTarget)) return;
+    clearTimeout(linkHover);
+    if (linkAnchor === a) linkLeave = setTimeout(closeLinkFly, 250);
+  });
+  root.addEventListener('contextmenu', (e) => {
+    const link = internalLinkAt(e.target, context); if (!link) return;
+    e.preventDefault(); e.stopImmediatePropagation(); cancel(); showLinkFly(link, context.frame, true);
+    // iOS may dispatch contextmenu after its long press, followed by a click.
+    if (touch.matches) { swallowed = link.a; until = Date.now() + 1500; }
+  }, true);
+  root.addEventListener('pointerdown', (e) => {
+    if (!e.target.closest?.('#linkFly')) closeLinkFly();
+    cancel();
+    if (e.pointerType !== 'touch') return;
+    const link = internalLinkAt(e.target, context); if (!link) return;
+    start = { x: e.clientX, y: e.clientY };
+    hold = setTimeout(() => { swallowed = link.a; until = Date.now() + 1500; showLinkFly(link, context.frame); }, 550);
+  }, true);
+  root.addEventListener('pointermove', (e) => { if (hold && start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) cancel(); }, { passive: true });
+  root.addEventListener('pointerup', cancel, true);
+  root.addEventListener('pointercancel', () => { cancel(); closeLinkFly(); }, true);
+  root.addEventListener('click', (e) => {
+    if (Date.now() < until && swallowed?.contains(e.target)) { e.preventDefault(); e.stopImmediatePropagation(); swallowed = null; }
+  }, true);
+  root.addEventListener('auxclick', (e) => {
+    if (e.button !== 1) return;
+    const link = internalLinkAt(e.target, context); if (!link) return;
+    e.preventDefault(); e.stopImmediatePropagation(); closeLinkFly(); link.go('tab');
+  }, true);
+  root.addEventListener('scroll', () => { cancel(); closeLinkFly(); }, { capture: true, passive: true });
+  root.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && linkFly && !linkFly.hidden) {
+      const a = linkAnchor; closeLinkFly(); a?.focus(); e.preventDefault(); e.stopImmediatePropagation();
+    }
+  }, true);
+}
+bindInternalLinks(document);
+
+async function openDoc(path, { pane = state.active, side = false, hash, keep = false, back = false, starting = false, link = false } = {}) {
   if (path === GAUNTLET.page && docOf(path)) { const entry = gauntletEntry(); if (entry) path = entry; }   // the app is its site's front page
   if (!docOf(path)) return;
   if (!back && !starting) seenApp(appKey(path));   // byLatest: the apps' lists, latest first
@@ -7978,10 +8116,10 @@ async function openDoc(path, { pane = state.active, side = false, hash, keep = f
   // "Apps maybe should open as a half of the right tab by default, and can move"): "← main" on its tab moves it and is
   // remembered for that app on this device (`state.appsMain`), "to the right →" undoes that. An app open already is
   // gone to where it is; going back and starting up are taken as they are.
-  if (appOf(path) && !phone.matches && !back && !starting && !side && !state.appsMain?.[appOf(path).id] && !state.panes.some((p) => p.tabs.includes(path)) && appOf(state.panes[pane]?.active || '')?.id !== appOf(path).id) {   // not from a page of the same app: its links go on in place
+  if (appOf(path) && !link && !phone.matches && !back && !starting && !side && !state.appsMain?.[appOf(path).id] && !state.panes.some((p) => p.tabs.includes(path)) && appOf(state.panes[pane]?.active || '')?.id !== appOf(path).id) {   // apps opened from their lists default to the right; a link chooses its own destination
     if (state.panes.length > 1) { pane = 1; keep = true; } else { pane = 0; side = true; }   // `side` is the other pane from `pane`; every app on the right is a tab of its own (asked: "even consecutively, even multiple tabs on the right side")
   }
-  else if (appOf(path) && side && !back) {
+  else if (appOf(path) && side && !back && !link) {
     const from = state.panes.findIndex((p) => p.tabs.includes(path)), id = appOf(path).id;
     if (from === 1) state.appsMain = { ...(state.appsMain || {}), [id]: true };
     else if (from === 0 && state.appsMain?.[id]) { const m = { ...state.appsMain }; delete m[id]; state.appsMain = m; }
@@ -8592,6 +8730,7 @@ async function drawDoc(pane, hash, keepScroll) {
           if (touch.matches) { clearTimeout(touchTimer); touchTimer = setTimeout(() => offerFlyout(true), 400); }
         });
         d.addEventListener('pointerup', () => setTimeout(() => offerFlyout(false)));
+        bindInternalLinks(d, { pane, path, frame });
         d.addEventListener('click', (e) => {
           const mark = e.target.closest?.('mark[data-note]');
           if (mark) { e.preventDefault(); return selectHighlight(mark.dataset.note, where(mark.getBoundingClientRect())); }
@@ -8606,7 +8745,7 @@ async function drawDoc(pane, hash, keepScroll) {
             try { id = decodeURIComponent(frag); } catch { /* as written */ }
             const to = bookOf(path) + '/' + file;
             if (to === path) { if (id) d.getElementById(id)?.scrollIntoView(); }
-            else if (docOf(to)) openDoc(to, { pane, hash: id, side: e.metaKey || e.ctrlKey || e.altKey });
+            else if (docOf(to)) openLink(to, { pane, hash: id, how: linkHow(e), from: path });
             return;
           }
           // Links never take the frame somewhere else. Another document in the
@@ -8633,7 +8772,7 @@ async function drawDoc(pane, hash, keepScroll) {
             return;
           }
           const rel = url.pathname.startsWith('/raw/') ? decodeURIComponent(url.pathname.slice(5)) : null;
-          if (rel && docOf(rel)) openDoc(rel, { pane, hash: decodeURIComponent(url.hash.slice(1)), side: e.metaKey || e.ctrlKey || e.altKey });
+          if (rel && docOf(rel)) openLink(rel, { pane, hash: decodeURIComponent(url.hash.slice(1)), how: linkHow(e), from: path });
           else if (rel) openOut(url.href, rel.split('/').pop());
         }, true);
         const follow = perFrame(() => track(pane));
@@ -11744,7 +11883,7 @@ window.addEventListener('message', (e) => {
   if (typeof e.data?.openOutside === 'string' && outsideUrl(e.data.openOutside)) goOutside(e.data.openOutside);   // a link out of the gallery: asked about first
 });
 // A page that runs (runsItself: the reader cannot reach into it, so it cannot catch its links) may ask for another page of
-// the workspace the way a link would: postMessage({ hubOpen: '<link relative to the page>', side }). It opens only what
+// the workspace the way a link would: postMessage({ hubOpen: '<link relative to the page>', side, how }). It opens only what
 // the list holds (a locked or unknown path is not in it), in the page's pane, or beside it as a ⌘-click would: what any
 // link in a page the reader can reach does (the frame's click handler in showDoc). Nothing else is done for it.
 window.addEventListener('message', (e) => {
@@ -11759,7 +11898,8 @@ window.addEventListener('message', (e) => {
   try { rel = decodeURIComponent(url.pathname.slice(1)); hash = decodeURIComponent(url.hash.slice(1)); } catch { return; }
   if (!docOf(rel)) return;
   const pane = Number(frame.dataset.pane);
-  openDoc(rel, { pane: state.panes[pane] ? pane : state.active, hash, side: e.data.side === true });
+  const how = ['here', 'tab', 'side'].includes(e.data.how) ? e.data.how : e.data.side === true ? 'side' : undefined;
+  openLink(rel, { pane: state.panes[pane] ? pane : state.active, hash, how, from: frame.dataset.runs });
 });
 // A card takes the shape of its picture once that is known (kept within reason).
 const shapeCard = (m) => { const w = m.naturalWidth || m.videoWidth, h = m.naturalHeight || m.videoHeight; if (w && h) m.parentNode.style.aspectRatio = String(Math.min(2.5, Math.max(0.4, w / h))); };
@@ -16687,7 +16827,7 @@ function onDocClick(e, pane) {
   // A link to a note or a highlight by its id (`ann:<id>`, drawn as `#note:<id>`: safeHtml), as a piece published from
   // Writings cites one: followed as a note's is.
   const ann = href.startsWith('#note:') ? annId(href) : '';
-  if (ann && notes.some((n) => n.id === ann)) { e.preventDefault(); return followLink(ann, { side: e.metaKey || e.ctrlKey || e.altKey }); }
+  if (ann && notes.some((n) => n.id === ann)) { e.preventDefault(); return followLink(ann, { pane, how: linkHow(e) }); }
   if (href.startsWith('#')) { e.preventDefault(); return jumpTo(pane, decodeURIComponent(href.slice(1))); }
   if (/^[a-z]+:/i.test(href)) { a.target = '_blank'; a.rel = 'noopener'; return; }
   const [file, hash] = href.split('#');
@@ -16696,7 +16836,7 @@ function onDocClick(e, pane) {
   const target = docOf(resolved);
   e.preventDefault();
   if (!target) { if (!hub.url) openOut(rawUrl(resolved), resolved.split('/').pop()); return; }
-  openDoc(resolved, { pane, hash, side: target.side || e.metaKey || e.ctrlKey || e.altKey });
+  openLink(resolved, { pane, hash, how: linkHow(e) || (target.side ? 'side' : undefined) });
 }
 
 // ---- outline, and which heading the reader is under ---------------------------
@@ -23488,6 +23628,7 @@ function noteText(text, opts = {}) {
   const chips = [];
   for (const a of box.querySelectorAll('a[href]')) {
     const target = a.getAttribute('href'), ann = annId(target);
+    a.dataset.linkTarget = target;
     a.className = 'ref';
     if (ann) chips.push(linkChip(a, ann, box, opts));   // a link to an annotation: opened in place, or followed
     else if (/^[a-z][a-z\d+.-]*:/i.test(target)) { a.target = '_blank'; a.rel = 'noopener noreferrer'; a.onclick = (e) => e.stopPropagation(); }
@@ -23647,13 +23788,13 @@ function showBacklinks(id) {
 // Follow a link to the annotation `id`: its document in this pane, at the highlight, the note marked in the panel;
 // where the reader was (and the note the link was in, `from`) is left on the way back. `side`: beside instead (a
 // computer), with nothing to go back from.
-async function followLink(id, { side = false, from = '' } = {}) {
+async function followLink(id, { side = false, from = '', pane = state.active, how = side ? 'side' : undefined } = {}) {
   const n = notes.find((x) => x.id === id);
   if (!n || gateOf(n.doc) || !docOf(n.doc)) return;   // its card, or its link, says why
-  const beside = side && !phone.matches;
+  const beside = how === 'side' && !phone.matches;
   hideFlyout();
   if (!beside) way.leave({ ...paneSpot(state.active), pane: state.active, note: from });
-  await openDoc(n.doc, { side: beside });
+  await openLink(n.doc, { pane, how });
   linkedTo = id;
   if (!phone.matches && !state.notesOpen) setNotesOpen(true);
   showNote(id);
@@ -24263,18 +24404,21 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeGallery(); }
   else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); e.stopImmediatePropagation(); gallery.show(gallery.at + (e.key === 'ArrowLeft' ? -1 : 1)); }
 }, true);
-async function openRef(target, side) {
+async function openRef(target, side, { pane = state.active, how = side ? 'side' : undefined } = {}) {
   if (/^https?:/i.test(target)) return void goOutside(target);
   const cut = target.indexOf('#'), hash = cut < 0 ? '' : target.slice(cut + 1), id = hash.startsWith('note:') ? hash.slice(5) : '';
   let path;
   try { path = decodeURIComponent(cut < 0 ? target : target.slice(0, cut)); } catch { return; }
-  if (path.endsWith('/') && cut < 0) return openFolder(path.slice(0, -1), side);
-  if (path.startsWith('collection:')) return collById(collIdOf(path)) ? openDoc(collPath(collIdOf(path)), { side }) : undefined;
+  if (path.startsWith('collection:')) return collById(collIdOf(path)) ? openLink(collPath(collIdOf(path)), { pane, how }) : undefined;
+  if (path.endsWith('/') && cut < 0) {
+    const folder = path.slice(0, -1), page = docOf(frontOf(folder)) ? frontOf(folder) : pageOf(folder);
+    return page ? openLink(page, { pane, how }) : openFolder(folder, how === 'side');
+  }
   path = realPath(path);
   // A book is one thing to open (the page last read, or its first), as the item menu's "Open" does.
-  if (!docOf(path) && bookSet.has(path)) { const pages = docs.filter((d) => inBook(path, d.path) && inView(d)); return pages.length ? openDoc(bookTarget({ book: path, pages }), { side }) : undefined; }
+  if (!docOf(path) && bookSet.has(path)) { const pages = docs.filter((d) => inBook(path, d.path) && inView(d)); return pages.length ? openLink(bookTarget({ book: path, pages }), { pane, how }) : undefined; }
   if (!docOf(path)) return;
-  await openDoc(path, { side, hash: id ? undefined : hash || undefined });
+  await openLink(path, { pane, how, hash: id ? undefined : hash || undefined });
   if (id) showNote(id);
 }
 // A folder (in a group, or referred to in a note): its front page if it has one; otherwise it is opened in the file

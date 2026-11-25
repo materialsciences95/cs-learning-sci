@@ -289,3 +289,12 @@ Pasting the same application's prompts again (23 November 2026) brings the ones 
 Requirements that got shorter (23 November 2026): the Notebook sends long requirements as several prompts, and pasting them again after they were edited leaves no old part behind. A part no longer asked goes when nothing was written under it; one with an answer stays, faint, "From an earlier version of the requirements", with "Take this prompt out (your answer stays)"; a part whose words changed under an answer says "The requirements changed since this was answered" until dismissed. Copying other fields alone removes nothing. The toast says what happened ("1 updated, 2 taken out, 1 kept because answered."). `npm run test:writings` is 26 checks (the six new ones: each case, both orders of merging, an answer typed on another device while the part was taken out, an older reader's copy); the browser suite's "Writings requirements pasted again shorter" does it in the page on a computer and at a phone's size, with a reload from the hub. The job app's `npm run test:prompts` reads `js/weave.js` from a hub checked out beside it and checks the same from its side. Not seen on the iPhone, a Mac or Windows.
 
 A piece's link names the workspace by the hub's id for it, not its folder (23 November 2026; the older kind is still read), and one made at `localhost` says in its sheet that it opens on this computer alone. `npm run test:writings` is 20 checks: the last builds the prompts as the job app's code does (its label in the text, a UUID, the companion's address) and reads them with CR LF, pastes them again without their link, and tells prompts that cannot be read from ordinary text.
+
+## Internal-link check (25 November 2026)
+
+`HUB_TEST_ONLY=internallinks node test/offline.mjs` runs only internal-link navigation, at desktop and phone sizes,
+against a scratch workspace with its server process stopped. Set `HUBD` to the separately built server when needed.
+On Windows PowerShell: `$env:HUB_TEST_ONLY='internallinks'; $env:HUBD='../server-cpp/build/hubd-own.exe'; node test/offline.mjs`.
+It checks Gauntlet links opening reader tabs, hover/right-click and long-press choices, suppression of the click after
+a long press, opening beside or here, middle-click markdown links, note and annotation flyouts, Escape, unknown
+destinations and the existing external-link dialog. Chromium at phone size does not verify WebKit or an actual iPhone.

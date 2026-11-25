@@ -6,8 +6,21 @@ should open in the browser externally, but links to internal places and items sh
 in a new tab or to the side." Then: "Prioritize one at a time, preferably internal links". So internal links are this
 piece; external links are left for after (they already go through `goOutside`, below).
 
-Status: findings and plan only. No code changed yet. Branch `claude/project-thread-trxkmd`, from `claude/new-system`
-at `675cb01`.
+Status: implemented on `claude/project-thread-trxkmd` (25 November 2026), from `claude/new-system`
+at `675cb01`. The findings below describe the starting behavior; the plan is now implemented.
+
+`openLink` routes document, book, markdown, note and annotation links; framed trusted pages may request `how` in their
+existing `hubOpen` message. Gauntlet-to-Gauntlet links default to a reader tab. The flyout offers New tab and To the side
+(Here on a phone), on hover, context menu or long press; middle click opens a tab. Existing tabs are reused.
+
+Verified on Windows in Chromium: `HUB_TEST_ONLY=internallinks node test/offline.mjs` against `build/hubd-own.exe`,
+22 checks at desktop and phone sizes with the scratch server stopped, including note, annotation and collection flyouts;
+the existing browser checks `tabs` and `gauntlet pages`; `test:links` (24), `test:pagemd` (9), `test:scale`, `test:shell`
+and JavaScript syntax checks. No actual iPhone or WebKit run.
+
+The Windows server built successfully. Its unchanged contract suite did not pass: 569 requests, with differences
+starting at unlocking `collection:lockc` (404 instead of 200), then lock/migration-copy failures. Expected answers
+were left untouched. Server sources were not changed by this reader work.
 
 ## Findings: where an internal link is followed today (`hub/app.js`, at `675cb01`)
 
