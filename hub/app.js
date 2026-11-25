@@ -27,6 +27,7 @@ import { compile as compileName, partsOf as nameParts, plan as namePlan, format 
 import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
 import Weave from './js/weave.js';
 import { shapedQuote, richQuote, charStyles, pdfRuns, pdfLinkBoxes } from './js/lines.js';
+import { wholeGauntletPage, wholeMarkdown, fileNameOf as wholeFileName } from './js/pagemd.js';
 import { SHORTCUTS, FLYOUT_KEYS, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap, TOUCH } from './js/keys.js';
 import { tintCss, tintTheme, cleanHex, cleanHue, cleanRipple, RIPPLE_PHONE, cleanSeed, newSeed, clothOf, SPEEDS as DRAPE_SPEEDS, cleanSpeed, fromOklch, addFavourite, removeFavourite, cleanFavourites, cleanRipples, addRipple, removeRipple, drawDrape, drapeAlphas, DEFAULT as OWN_DEFAULT } from './js/tint.js';
 import { CLIPS_DIR, TYPED_CLIPS_DIR } from './js/kinds.js';
@@ -502,10 +503,61 @@ async function gauntletBar(v, frame, d, path = '') {
   toApp.title = 'Back to the pages of The Gauntlet, an app of the hub';
   toApp.onclick = () => openDoc(GAUNTLET.page, { pane: Math.max(0, views.indexOf(v)) });
   bar.append(...(path === gauntletEntry() ? [] : [toApp]), pick, night);
+  // A whole page (a volume, By stack) can be had as one markdown file (25 November 2026, asked; js/pagemd.js).
+  if (wholeGauntletPage(path)) {
+    const out = el('button', '', 'Export markdown');
+    out.type = 'button';
+    out.title = 'Every page this one gathers, in order, as one markdown file to save';
+    out.onclick = () => exportWhole(path, out);
+    pick.before(out);   // before the look's controls: the page's top right is TAATAP's
+  }
   if (!styled) bar.append(el('span', 'pageLookWhy', 'no styles of its own'));
   v.body.prepend(bar);
   v.gauntlet = { d, skin: 'classic', styled, bar, pick, night };
   dressGauntlet(v);
+}
+
+// A whole Gauntlet page (a volume, every build by stack) as one markdown file (25 November 2026, asked: "give each full
+// gauntlet page … a button to export markdown"): the page and each page it links to, in order, read from the hub, or with
+// it out of reach from the copies kept here, made markdown on the device (js/pagemd.js) and handed to the browser to
+// save. Only pages the list holds are read (never a locked one: it is named in the file as missing). Not said to be
+// saved: where a download goes is the browser's. The three-week tracker runs itself and has its own button.
+async function exportWhole(path, btn) {
+  if (btn.disabled) return;
+  const was = btn.textContent, dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : '';
+  const parse = (t) => new DOMParser().parseFromString(t, 'text/html');
+  const textOf = async (p) => {
+    if (net.online) { try { const r = await call(rawUrl(p)); if (r.ok) return await r.text(); } catch { /* the kept copy, below */ } }
+    return docText(p);
+  };
+  const resolve = (href) => {
+    try { return decodeURIComponent(new URL(href, 'https://page.invalid/' + dir.split('/').map(encodeURIComponent).join('/')).pathname.slice(1)); }
+    catch { return null; }
+  };
+  const done = (words) => { btn.textContent = words; setTimeout(() => { btn.textContent = was; btn.disabled = false; }, 3000); };
+  btn.disabled = true;
+  btn.textContent = 'Exporting…';
+  try {
+    const own = await textOf(path);
+    if (own == null) { done('Not to be had here'); return; }
+    const md = await wholeMarkdown(parse(own), async (href) => {
+      const p = resolve(href);
+      if (!p || !docOf(p)) return null;
+      const t = await textOf(p);
+      return t == null ? null : parse(t);
+    }, { source: path, onStep: (a, b) => { btn.textContent = `Exporting ${a} of ${b}…`; } });
+    const title = (md.match(/^# (.*)/) || [])[1] || path.split('/').pop();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown;charset=utf-8' }));
+    a.download = wholeFileName(title);
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    btn.title = `Handed to the browser to save as ${a.download}: look for it where downloads go.`;
+    done('Handed to the browser ✓');
+  } catch (e) {
+    console.warn('export markdown', e);
+    done('Could not export');
+  }
 }
 
 // High contrast (1 November 2026): a switch in the settings that works over any theme, as "soft edges" does, rather

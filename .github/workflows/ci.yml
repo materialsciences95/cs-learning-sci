@@ -71,6 +71,8 @@ jobs:
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/copy.mjs
       - name: A PDF highlight's words keep their lines (hub/js/lines.js)
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/lines.mjs
+      - name: A whole Gauntlet page as one markdown file (hub/js/pagemd.js)
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/pagemd.mjs
       - name: Timestamps (hub/js/stamps.js)
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/stamps.mjs
       - name: Pictures written into a markdown document (hub/js/pictures.js)
