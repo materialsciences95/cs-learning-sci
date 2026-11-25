@@ -81,6 +81,8 @@ down('Shift', 0, { shiftKey: true }); check(up('Shift', 100, {}) === false, '⇧
 const w = chordTap(false); w.down({ key: 'Control', timeStamp: 0, ctrlKey: true }); w.down({ key: 'Shift', timeStamp: 30, ctrlKey: true, shiftKey: true }); w.up({ key: 'Control', timeStamp: 120, shiftKey: true }); check(w.up({ key: 'Shift', timeStamp: 160 }) === true, 'Ctrl and Shift elsewhere, let go in any order');
 
 check(shortcutOf(ev('Digit4', ctrl), false) === 'fullscreen' && shortcutOf(ev('KeyW', ctrl), false, true) === 'closeTab', 'Ctrl+4 full screen and Ctrl+W close the active tab, including while typing');
+// The page's own full screen (25 November 2026, asked: "ctrl . (cmd period)"): ⌘. or Ctrl+., the window's full screen staying Ctrl+4.
+check(shortcutOf(ev('Period', ctrl), false) === 'readFull' && shortcutOf(ev('Period', meta), true) === 'readFull' && shortcutOf(ev('Period', ctrl), false, true) === 'readFull' && keyLabel('mod+.', true) === '⌘.' && keyLabel('mod+.', false) === 'Ctrl+.', 'Ctrl+. (⌘. on a Mac) is the page\'s full screen, also while typing');
 // Back (24 November 2026, asked: "ctrl <- arrow"): Ctrl+← and Alt+← (⌃← and ⌥← on a Mac), never while typing.
 { const L = (m) => ev('ArrowLeft', m, 'ArrowLeft');
   check(shortcutOf(L(ctrl), false) === 'back' && shortcutOf(L(alt), false) === 'back', 'Ctrl+← and Alt+← go back');

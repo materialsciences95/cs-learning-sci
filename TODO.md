@@ -2773,3 +2773,9 @@ The browser and server-off suites take about an hour whole. `hub/test/changed.mj
 - [x] Documented: `hub/README.md`, `CLAUDE.md` ("The reader on a phone, offline").
 - Checked: the plan for seven earlier commits of this branch looked sensible by reading (a tab-bar button change: the tab and keys checks, not 100+; a `package.json`/`sw.js` change: everything); the quick checks run through it; the end-to-end suites it picks were not run here (the server is not built in this container). Not tried on Windows.
 - [ ] It is a guess from names: a check reaching code by a path no name shows is missed. CI still runs everything. If it misses one in use, add that word to the check (a string or a comment naming the function), not a case in the script.
+
+
+### A line found's ⋯ and → (25 November 2026, asked: "the nav/search closes … it wont let me open the gauntlet pages context menu really from the search")
+
+- [x] The search no longer closes on a press on the ⋯ or its menu; the tucked list keeps its peek while they are used; "Open beside" and → open a page not yet open on the right in a tab of its own, never over the main pane's document (`REVIEW.md` 214; browser check `search result menu`).
+- [ ] Not seen on a Mac, in Safari, on the iPhone or on Windows.

@@ -1100,7 +1100,12 @@ $('settingsBtn').onclick = () => setSettingsOpen($('settings').hidden);
 $('netBrief').onclick = () => setSettingsOpen(true);
 $('sideEdge').onclick = () => { setSideOpen(true); save(); focusTree(); };
 $('sideEdge').addEventListener('mouseenter', () => { if (!document.body.classList.contains('side-peek')) focusTree(); document.body.classList.add('side-peek'); });
-$('side').addEventListener('mouseleave', () => document.body.classList.remove('side-peek'));
+// The ⋯ over a line of the list and the menu it opens lie outside the sidebar (in the body): going onto them is not
+// leaving it, and the peek goes only once the pointer is off all three (25 November 2026, asked: the list slid away
+// under its own menu). `peekOff` is that test, for the sidebar's leaving and theirs.
+const peekKeep = (t) => !!t?.closest?.('#side, #sideEdge, #itemDots, #itemMenu');
+const peekOff = (e) => { if (!peekKeep(e.relatedTarget) && document.getElementById('itemMenu')?.hidden !== false) document.body.classList.remove('side-peek'); };
+$('side').addEventListener('mouseleave', peekOff);
 
 // Lets a touch screen show the pressed look (iOS only does with a touch listener present).
 document.addEventListener('touchstart', () => {}, { passive: true });
@@ -7775,7 +7780,10 @@ document.addEventListener('keydown', (e) => {
     else if (seekEl.hidden) openSeek(); else findBox.focus();
   }
 });
-document.addEventListener('pointerdown', (e) => { if (!seekEl.hidden && !e.target.closest('#seek, .seekB, #bareSeek, #mFiles, #flyout, #gate, #problems')) closeSeek(); });
+// The ⋯ of a line found and the menu it opens are the search's own, though they lie over the page (in the body: the ⋯
+// lies over a line found, not in it): a press on either is not a press outside it (25 November 2026, asked: pressing a
+// result's ⋯ closed the search, its line was drawn away and the menu came up empty or not at all).
+document.addEventListener('pointerdown', (e) => { if (!seekEl.hidden && !e.target.closest('#seek, .seekB, #bareSeek, #mFiles, #flyout, #gate, #problems, #itemDots, #itemMenu')) closeSeek(); });
 // Files dragged over the reader: the search opens to take them, as the sidebar would (see dropTarget).
 dropTarget(seekEl);
 document.addEventListener('dragenter', (e) => { if (seekOn() && seekEl.hidden && e.dataTransfer?.types.includes('Files') && !e.target.closest?.('#composer')) openSeek(); });   // over the note box a picture goes into the note (notePictures)
@@ -7925,6 +7933,10 @@ async function openDoc(path, { pane = state.active, side = false, hash, keep = f
     const from = state.panes.findIndex((p) => p.tabs.includes(path)), id = appOf(path).id;
     if (from === 1) state.appsMain = { ...(state.appsMain || {}), [id]: true };
     else if (from === 0 && state.appsMain?.[id]) { const m = { ...state.appsMain }; delete m[id]; state.appsMain = m; }
+    // Not open yet (a line found's →, "Open beside"): the right pane, in a tab of its own, whichever pane is in use
+    // (25 November 2026, asked: with a page of the Gauntlet in front on the right, "the other pane" was the main one,
+    // and the page took the place of the document read there).
+    else if (from < 0 && !phone.matches) { if (state.panes.length > 1) { pane = 1; keep = true; side = false; } else pane = 0; }
   }
   if (phone.matches) { side = false; keep ||= adding; if (adding) drawer(null); else away(); }   // one document at a time on a phone; after the tab bar's +, in a tab of its own
   if (!starting) closeSeek();   // what was found, opened: the search has done its work (not the reader starting, which may come after it was opened)
@@ -15347,8 +15359,9 @@ itemDots.hidden = true;
 itemDots.title = 'What can be done with this';
 itemDots.setAttribute('aria-label', itemDots.title);
 document.body.append(itemDots);
+itemDots.addEventListener('mouseleave', peekOff);
 let dotsFor = null;   // the element the ⋯ is over
-function closeItemMenu() { itemMenu.hidden = true; itemMenu.replaceChildren(); }
+function closeItemMenu() { itemMenu.hidden = true; itemMenu.replaceChildren(); if (!document.querySelector('#side:hover, #itemDots:hover')) document.body.classList.remove('side-peek'); }   // a peek kept for the menu (peekOff) goes with it
 // "Open" (14 November 2026, asked: "open (its page) should be one of the first most prominent options"): what opening an
 // item does, its own page in the pane where the reader is, as a tap on its line would. Every menu of an item that has a
 // page begins with it (itemActions), drawn as the menu's main line (showMenu), and a phone's selecting bar offers it as
@@ -25523,6 +25536,7 @@ function runKey(id) {
       if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
       else document.documentElement.requestFullscreen?.().catch(() => sayHere('The browser did not allow full screen.'));
       return;
+    case 'readFull': if (!phone.matches || readingKey()) setBare(!bareOn()); return;   // the page's own full screen (the bars away), as the button over it (#bare, a phone's #bareFull)
     case 'nav': return toggleNav();
     case 'searchMode': return setNav('search');
     case 'listMode': return setNav('list');

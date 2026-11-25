@@ -3805,6 +3805,61 @@ const checks = [
     for (const n of await api('/api/notes')) if (n.doc.startsWith('Focus Aid clips/sheettest/')) await fetch(base + '/api/notes/' + n.id, { method: 'DELETE' });
     rmSync(join(ws, 'Focus Aid clips', 'sheettest'), { recursive: true, force: true });   // its own folder: the fixture's clips are another check's
   }],
+  // A line found's ⋯ and its menu, and its → (25 November 2026, asked: on a computer, pressing a Gauntlet page's ⋯ in the
+  // search closed the search and the menu came up empty or not at all; its → and "Open beside", with the Gauntlet in
+  // front on the right, put the page in place of the document read in the main pane). In Search mode and with the list.
+  // Ctrl+. is the page's own full screen (25 November 2026, asked), the window's staying on Ctrl+4.
+  ['page full screen key', async (t) => {
+    const p = await page(t);
+    await open(p, 'discrete-math/sources/1-functions-and-proofs.md');
+    await p.waitForTimeout(500);
+    const bare = () => p.evaluate(() => document.body.classList.contains('bare'));
+    const was = await bare();
+    await p.keyboard.press('Control+.');
+    await until(p, (w) => document.body.classList.contains('bare') !== w, was);
+    check(t, (await bare()) !== was, `Ctrl+. takes the bars away or brings them back (${was} to ${!was})`);
+    await p.keyboard.press('Control+.');
+    await until(p, (w) => document.body.classList.contains('bare') === w, was);
+    check(t, (await bare()) === was, 'and again puts them as they were');
+    check(t, await p.evaluate(() => !document.fullscreenElement), 'the window itself is not made full screen');
+  }],
+  ['search result menu', async (t) => {
+    for (const nav of ['search', 'list']) {
+      const p = await page(t);
+      await p.addInitScript((n) => { try { if (!localStorage.getItem('view')) localStorage.setItem('view', JSON.stringify({ nav: n })); } catch {} }, nav);
+      await open(p, 'discrete-math/sources/1-functions-and-proofs.md');
+      const tabs = () => p.evaluate(() => [...document.querySelectorAll('.pane')].map((x) => [...x.querySelectorAll('.tab')].map((b) => b.title)));
+      const find = async (q, end) => {
+        if (nav === 'search') { await openSearch(p); await until(p, () => !document.getElementById('seek').hidden); } else await p.keyboard.press('Control+k');
+        await p.fill('#find', q);
+        await until(p, (e) => document.querySelector(`#found .hit[data-path$="${e}"]`), end);
+        return `#found .hit[data-path$="${end}"]`;
+      };
+      await p.click(await find('export', 'gauntlet/export.html'));
+      await until(p, () => document.querySelectorAll('.pane').length === 2);
+      const before = await tabs();
+      check(t, before[0].some((x) => x.endsWith('1-functions-and-proofs.md')) && before[1].some((x) => x.endsWith('export.html')), `${nav}: a Gauntlet page opens on the right (${JSON.stringify(before)})`);
+      const line = await find('site', 'gauntlet/site.html');
+      await p.hover(line);
+      await until(p, () => !document.getElementById('itemDots').hidden);
+      await p.click('#itemDots');
+      await until(p, () => !document.getElementById('itemMenu').hidden).catch(() => {});
+      const s = await p.evaluate(() => ({ seek: !document.getElementById('seek').hidden, found: !!document.querySelector('#found .hit[data-path$="site.html"]'), menu: [...document.querySelectorAll('#itemMenu:not([hidden]) button')].map((b) => b.textContent) }));
+      check(t, s.found && (nav === 'list' || s.seek) && s.menu.includes('Open beside') && s.menu.includes('Open in a new tab'), `${nav}: the ⋯ of a line found opens its menu, the search left open (${JSON.stringify(s)})`);
+      await p.locator('#itemMenu button', { hasText: 'Open beside' }).click();
+      await until(p, () => [...document.querySelectorAll('.pane')][1]?.querySelectorAll('.tab').length === 2).catch(() => {});
+      let now = await tabs();
+      check(t, now[0].some((x) => x.endsWith('1-functions-and-proofs.md')) && now[1].some((x) => x.endsWith('export.html')) && now[1].some((x) => x.endsWith('site.html')), `${nav}: "Open beside" puts it in a tab of its own on the right, the main pane's document left (${JSON.stringify(now)})`);
+      await p.evaluate(() => [...document.querySelectorAll('.pane')][1].querySelector('.tab[title$="export.html"]')?.click());
+      await p.waitForTimeout(200);
+      const arrow = await find('functions', '1-functions-and-proofs.md');
+      await p.hover(arrow);
+      await p.click(arrow + ' .sideB');
+      await p.waitForTimeout(400);
+      now = await tabs();
+      check(t, now.flat().filter((x) => x.endsWith('1-functions-and-proofs.md')).length === 1 && now[1].some((x) => x.endsWith('site.html')), `${nav}: → on a line found for what is open goes to it, nothing taken away (${JSON.stringify(now)})`);
+    }
+  }],
   ['item menu', async (t) => {
     // The same few actions wherever a thing is seen: from the context menu on a computer, a long press on a phone.
     const p = await page(t);
