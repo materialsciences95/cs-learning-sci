@@ -123,8 +123,9 @@ async function run(name, phone) {
     const gframe = () => p.frameLocator(phone ? '#panes iframe' : '#rightDoc iframe');
     await gframe().locator('a#go').click();
     await until(() => [...document.querySelectorAll('.tab.active')].some((t) => t.title === 'lessons/module-1.html'), null, 15000).catch(() => {});
-    check(await p.evaluate(() => [...document.querySelectorAll('.tab.active')].some((t) => t.title === 'lessons/module-1.html')), `its link opens the next page as a document, in place (${await right()})`);
-    if (!phone) check((await right()).split(' ').length === 1, 'not as a tab of its own');
+    check(await p.evaluate(() => [...document.querySelectorAll('.tab.active')].some((t) => t.title === 'lessons/module-1.html')), `its link opens the next page as a document (${await right()})`);
+    // Since 25 November 2026 (REVIEW.md 216, asked) a link between Gauntlet pages opens a reader tab of its own, the page it was on kept beside it.
+    if (!phone) check((await right()).split(' ').length === 2 && /lessons\/index\.html(?!\*)/.test(await right()), `as a tab of its own, its source kept (${await right()})`);
     await p.waitForTimeout(600);
     await shot(phone ? 'gauntlet-page-phone.png' : 'gauntlet-page-desktop.png');
     await until(() => [...document.querySelectorAll('.pageLook .toApp')].some((b) => b.offsetParent), null, 15000).catch(() => {});
@@ -146,7 +147,7 @@ async function run(name, phone) {
       // Moved to the main pane, it opens there next time.
       await p.click('#rightDoc .rightActs .toMain');
       await until(() => document.querySelector('#panes .tab.active')?.title === 'lessons/index.html', null, 10000).catch(() => {});
-      check(await paneOf('lessons/index.html') === 0, '"← main" moves it to the main pane');
+      check(await paneOf('lessons/index.html') === 0, `"← main" moves it to the main pane (${await right()} / main: ${await p.evaluate(() => [...document.querySelectorAll('#panes .tab')].map((t) => t.title).join(' '))})`);
       await p.evaluate(() => [...document.querySelectorAll('.tab')].find((t) => t.title === 'lessons/index.html')?.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, button: 1 })));
       await until(() => ![...document.querySelectorAll('.tab')].some((t) => t.title === 'lessons/index.html'), null, 10000).catch(() => {});
       await homeApp('The Gauntlet');

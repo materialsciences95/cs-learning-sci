@@ -4274,6 +4274,8 @@ async function internalLinksOff(phoneMode) {
   writeFileSync(join(ws, 'kept', 'links-a.html'), page('<h1>Page A</h1><a id="next" href="links-b.html#target">Page B</a><a id="outside" href="https://example.com/">Outside</a><a id="unknown" href="missing.html">Unknown</a>'));
   writeFileSync(join(ws, 'kept', 'links-b.html'), page('<h1 id="target">Page B</h1>'));
   writeFileSync(join(ws, 'kept', 'links.md'), '# Link source\n\n[Page B](links-b.html#target)\n');
+  mkdirSync(join(ws, 'Shut'), { recursive: true });
+  writeFileSync(join(ws, 'Shut', 's.md'), '# Behind a lock\n');
   await startHub();
   const addNote = async (body) => (await fetch(base + '/api/notes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
   const targetNote = await addNote({ doc: 'kept/links-b.html', text: 'The destination note.' });
@@ -4302,6 +4304,14 @@ async function internalLinksOff(phoneMode) {
     await p.getByRole('button', { name: 'keep all documents', exact: true }).evaluate((b) => b.click());
     await until(() => { const s = [...document.querySelectorAll('#settings .sub')].find((d) => d.textContent.includes(' documents copied')); const m = s && /(\d+) of (\d+)/.exec(s.textContent); return m && m[1] === m[2]; });
     await p.waitForTimeout(1200);
+    // A locked folder (27 November 2026): a note's link to it opens the lock's form, as a press on it always did (openLink
+    // had made it do nothing), and has no flyout. The reader lists only the folder's stand-in front page, locked.
+    const salt = Buffer.from('saltsaltsaltsalt').toString('base64'), hash = pbkdf2Sync('open sesame', Buffer.from(salt, 'base64'), 100000, 32, 'sha256').toString('base64');
+    const conf = await (await fetch(base + '/api/config')).json();
+    await fetch(base + '/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ base: conf.rev, locks: { Shut: { salt, hash } } }) });
+    await addNote({ doc: 'kept/links.md', text: 'And [Shut away](Shut/)' });
+    await start('kept/links-a.html');
+    await p.waitForTimeout(800);
     await stopHub();
     await start('kept/links-a.html');
     let f = await frame();
@@ -4334,7 +4344,7 @@ async function internalLinksOff(phoneMode) {
 
     await start('kept/links.md');
     await until(() => document.querySelector('.pane.active article a'));
-    await p.locator('.pane.active article a').click({ button: 'middle' });
+    await p.locator('.pane.active article a').first().click({ button: 'middle' });
     await until(() => document.querySelector('.pane.active .tab.active')?.title === 'kept/links-b.html');
     check((await tabs()).includes('kept/links.md'), 'middle click on a markdown link opens a reader tab');
 
@@ -4355,9 +4365,23 @@ async function internalLinksOff(phoneMode) {
     await f.click('#outside');
     await until(() => !document.getElementById('gate').hidden);
     check(await p.locator('#linkFly').isHidden(), 'an external link still asks through the existing dialog');
+    await p.keyboard.press('Escape');
+
+    await start('kept/links.md');
+    await until(() => [...document.querySelectorAll('#notes .text a')].some((a) => a.textContent === 'Shut away'));
+    const shut = (what) => p.evaluate((what) => { const a = [...document.querySelectorAll('#notes .text a')].find((a) => a.textContent === 'Shut away'); if (what === 'menu') a.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); else a.click(); }, what);
+    await shut('menu');
+    check(await p.locator('#linkFly').isHidden(), 'a link into a locked folder has no flyout');
+    await shut('click');
+    const got = await p.waitForFunction(() => document.querySelector('.pane.active .lockbox') ? 'lock' : null, null, { timeout: 8000 }).then(() => 'lock', () => p.evaluate(() => (document.querySelector('.pane.active .tab.active')?.title || '?')));
+    check(got === 'lock', `a link into a locked folder opens the lock's form, the hub stopped (${got})`);
   } finally {
     await ctx.close();
     if (server.exitCode === null && server.signalCode === null) await stopHub();
+    // The locked folder taken away again, so the parts after this one see the workspace as they always did.
+    const hj = join(ws, 'hub.json'), c = existsSync(hj) ? JSON.parse(readFileSync(hj, 'utf8')) : null;
+    if (c?.locks?.Shut) { delete c.locks.Shut; writeFileSync(hj, JSON.stringify(c, null, 2)); }
+    rmSync(join(ws, 'Shut'), { recursive: true, force: true });
   }
 }
 const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => !only.length || only.includes(what);

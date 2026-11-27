@@ -8,6 +8,18 @@ Findings and plan: `docs/threads/internal-links-new-tab-or-side.md`.
 - [ ] Seen on an actual iPhone or in WebKit (phone checks use Chromium).
 - [ ] after: external links in the system browser (asked: one at a time)
 
+Review and follow-up (27 November 2026, `REVIEW.md` 217):
+
+- [x] A link to a locked folder or tag (its stand-in front page, the only locked path the reader lists) opens the lock's form again: `openLink` had refused every locked path, so a note's `[x](Folder/)` did nothing. Still no flyout for it.
+- [x] "To the side" (and ⌘/Ctrl/Alt) on a link goes in a tab of its own in the other pane, never in place of the document read there.
+- [x] The flyout under a link's first line (a link over two lines had it at the left edge), and put away when the page changes.
+- [x] `internallinks` checks the locked link at both sizes with the hub stopped (fails on the code before, passes after) and leaves the scratch workspace as it found it.
+- [x] "← main" on an app's tab (a Gauntlet page, YouTube Shelf…) moved it again: 214's "not open yet → the right pane" branch caught `moveAcross`'s own `openDoc`, the tab already taken out, and put it back on the right. `moveAcross` passes `across`, which that branch skips. `test:apps` had failed on it since 25 November.
+- [x] `test:apps` expected a link between Gauntlet pages in place; it now expects a tab of its own with its source kept (216). 65 of 65.
+- [ ] `test:offline` parts `back` and `lockkin` hang (never finish) in a Linux container on `claude/new-system` as it stood at `411cd82`, before this review's changes: find out why.
+- [ ] A phone's long press on a link inside text: whether iOS also starts a selection (and the highlight flyout) under the link's flyout. Not seen in WebKit.
+- [ ] The Windows contract failure written in 216 (`collection:lockc` unlock 404): `make test` passes on Linux on this branch (569), so it is Windows's or that build's; not run on Windows.
+
 ## The apps latest opened first (24 November 2026, asked; `REVIEW.md` 213)
 
 - [x] `byLatest` over `state.appSeen` in every list of apps: the file list's Apps, ⌘⇧Space and the search (`appItems`), the short home. `test:apps`.

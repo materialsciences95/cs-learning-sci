@@ -7962,10 +7962,15 @@ async function goBack(pane = state.active) {
 // asked; it was an Alt+← listener of its own here).
 
 // All document links share the reader's three destinations. Reusing an existing tab remains openDoc's job.
+// A locked destination is opened too, as a press on it always was: its page is the lock's form (drawDoc's showLock),
+// which names nothing behind it (27 November 2026: openLink had left such a link doing nothing at all). Only the flyout
+// is withheld from it (internalLinkAt). "To the side" goes in a tab of its own there, so the document read in the other
+// pane is not put out of its tab by a link pressed in this one.
 function openLink(path, { pane = state.active, hash, how, from = state.panes[pane]?.active } = {}) {
-  if (!docOf(path) || gateOf(path)) return;
+  if (!docOf(path)) return;
   how ||= gauntletPage(from) && gauntletPage(path) && from !== path ? 'tab' : 'here';
-  return openDoc(path, { pane, hash, keep: how === 'tab', side: how === 'side' && !phone.matches, link: true });
+  const side = how === 'side' && !phone.matches;
+  return openDoc(path, { pane, hash, keep: how === 'tab' || side, side, link: true });
 }
 const linkHow = (e) => e.button === 1 ? 'tab' : e.metaKey || e.ctrlKey || e.altKey ? 'side' : undefined;
 
@@ -8038,7 +8043,8 @@ function showLinkFly(link, frame, focus = false) {
     return b;
   }));
   linkFly.hidden = false;
-  const r = link.a.getBoundingClientRect(), f = frame?.getBoundingClientRect();
+  // A link over two lines: under its first line, where it begins, not under the box of both (which starts at the left edge).
+  const r = link.a.getClientRects()[0] || link.a.getBoundingClientRect(), f = frame?.getBoundingClientRect();
   const left = r.left + (f?.left || 0), bottom = r.bottom + (f?.top || 0);
   linkFly.style.left = Math.max(8, Math.min(left, innerWidth - linkFly.offsetWidth - 8)) + 'px';
   linkFly.style.top = Math.max(8, Math.min(bottom + 4, innerHeight - linkFly.offsetHeight - 8)) + 'px';
@@ -8099,9 +8105,10 @@ function bindInternalLinks(root, context = {}) {
 }
 bindInternalLinks(document);
 
-async function openDoc(path, { pane = state.active, side = false, hash, keep = false, back = false, starting = false, link = false } = {}) {
+async function openDoc(path, { pane = state.active, side = false, hash, keep = false, back = false, starting = false, link = false, across = false } = {}) {
   if (path === GAUNTLET.page && docOf(path)) { const entry = gauntletEntry(); if (entry) path = entry; }   // the app is its site's front page
   if (!docOf(path)) return;
+  try { closeLinkFly(); } catch { /* the reader starting, before the flyout's names are made */ }   // a link's flyout left up over the page being left
   if (!back && !starting) seenApp(appKey(path));   // byLatest: the apps' lists, latest first
   closePlaySheet();   // the player's sheet, if it was up: something else is being gone to
   // A link is being picked for a note (startLooking): on a computer what is opened from the pane the note is in goes
@@ -8119,7 +8126,9 @@ async function openDoc(path, { pane = state.active, side = false, hash, keep = f
   if (appOf(path) && !link && !phone.matches && !back && !starting && !side && !state.appsMain?.[appOf(path).id] && !state.panes.some((p) => p.tabs.includes(path)) && appOf(state.panes[pane]?.active || '')?.id !== appOf(path).id) {   // apps opened from their lists default to the right; a link chooses its own destination
     if (state.panes.length > 1) { pane = 1; keep = true; } else { pane = 0; side = true; }   // `side` is the other pane from `pane`; every app on the right is a tab of its own (asked: "even consecutively, even multiple tabs on the right side")
   }
-  else if (appOf(path) && side && !back && !link) {
+  // `across`: moveAcross itself, the tab already taken out of its pane, so "not open yet" below would send it back to the
+  // right pane it was moved out of (27 November 2026: "← main" on an app's tab did nothing since the line below came in).
+  else if (appOf(path) && side && !back && !link && !across) {
     const from = state.panes.findIndex((p) => p.tabs.includes(path)), id = appOf(path).id;
     if (from === 1) state.appsMain = { ...(state.appsMain || {}), [id]: true };
     else if (from === 0 && state.appsMain?.[id]) { const m = { ...state.appsMain }; delete m[id]; state.appsMain = m; }
@@ -8213,7 +8222,7 @@ async function moveAcross(from, at, path, hash) {
   scrollMem.delete(from + ':' + old);
   if (src.active === old) src.active = src.tabs[Math.min(at, src.tabs.length - 1)];
   const split = state.panes.length > 1;
-  await openDoc(path, { pane: from, side: true, keep: true, hash });
+  await openDoc(path, { pane: from, side: true, keep: true, hash, across: true });
   if (split) { renderTabs(from); await showDoc(from); chrome(); }   // made on the right, both were drawn anew (buildPanes)
 }
 
