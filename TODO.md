@@ -14,6 +14,9 @@ Review and follow-up (27 November 2026, `REVIEW.md` 217):
 - [x] "To the side" (and ⌘/Ctrl/Alt) on a link goes in a tab of its own in the other pane, never in place of the document read there.
 - [x] The flyout under a link's first line (a link over two lines had it at the left edge), and put away when the page changes.
 - [x] `internallinks` checks the locked link at both sizes with the hub stopped (fails on the code before, passes after) and leaves the scratch workspace as it found it.
+- [x] "← main" on an app's tab (a Gauntlet page, YouTube Shelf…) moved it again: 214's "not open yet → the right pane" branch caught `moveAcross`'s own `openDoc`, the tab already taken out, and put it back on the right. `moveAcross` passes `across`, which that branch skips. `test:apps` had failed on it since 25 November.
+- [x] `test:apps` expected a link between Gauntlet pages in place; it now expects a tab of its own with its source kept (216). 65 of 65.
+- [ ] `test:offline` parts `back` and `lockkin` hang (never finish) in a Linux container on `claude/new-system` as it stood at `411cd82`, before this review's changes: find out why.
 - [ ] A phone's long press on a link inside text: whether iOS also starts a selection (and the highlight flyout) under the link's flyout. Not seen in WebKit.
 - [ ] The Windows contract failure written in 216 (`collection:lockc` unlock 404): `make test` passes on Linux on this branch (569), so it is Windows's or that build's; not run on Windows.
 
