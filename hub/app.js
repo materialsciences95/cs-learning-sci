@@ -7962,10 +7962,15 @@ async function goBack(pane = state.active) {
 // asked; it was an Alt+← listener of its own here).
 
 // All document links share the reader's three destinations. Reusing an existing tab remains openDoc's job.
+// A locked destination is opened too, as a press on it always was: its page is the lock's form (drawDoc's showLock),
+// which names nothing behind it (27 November 2026: openLink had left such a link doing nothing at all). Only the flyout
+// is withheld from it (internalLinkAt). "To the side" goes in a tab of its own there, so the document read in the other
+// pane is not put out of its tab by a link pressed in this one.
 function openLink(path, { pane = state.active, hash, how, from = state.panes[pane]?.active } = {}) {
-  if (!docOf(path) || gateOf(path)) return;
+  if (!docOf(path)) return;
   how ||= gauntletPage(from) && gauntletPage(path) && from !== path ? 'tab' : 'here';
-  return openDoc(path, { pane, hash, keep: how === 'tab', side: how === 'side' && !phone.matches, link: true });
+  const side = how === 'side' && !phone.matches;
+  return openDoc(path, { pane, hash, keep: how === 'tab' || side, side, link: true });
 }
 const linkHow = (e) => e.button === 1 ? 'tab' : e.metaKey || e.ctrlKey || e.altKey ? 'side' : undefined;
 
@@ -8038,7 +8043,8 @@ function showLinkFly(link, frame, focus = false) {
     return b;
   }));
   linkFly.hidden = false;
-  const r = link.a.getBoundingClientRect(), f = frame?.getBoundingClientRect();
+  // A link over two lines: under its first line, where it begins, not under the box of both (which starts at the left edge).
+  const r = link.a.getClientRects()[0] || link.a.getBoundingClientRect(), f = frame?.getBoundingClientRect();
   const left = r.left + (f?.left || 0), bottom = r.bottom + (f?.top || 0);
   linkFly.style.left = Math.max(8, Math.min(left, innerWidth - linkFly.offsetWidth - 8)) + 'px';
   linkFly.style.top = Math.max(8, Math.min(bottom + 4, innerHeight - linkFly.offsetHeight - 8)) + 'px';
@@ -8102,6 +8108,7 @@ bindInternalLinks(document);
 async function openDoc(path, { pane = state.active, side = false, hash, keep = false, back = false, starting = false, link = false } = {}) {
   if (path === GAUNTLET.page && docOf(path)) { const entry = gauntletEntry(); if (entry) path = entry; }   // the app is its site's front page
   if (!docOf(path)) return;
+  try { closeLinkFly(); } catch { /* the reader starting, before the flyout's names are made */ }   // a link's flyout left up over the page being left
   if (!back && !starting) seenApp(appKey(path));   // byLatest: the apps' lists, latest first
   closePlaySheet();   // the player's sheet, if it was up: something else is being gone to
   // A link is being picked for a note (startLooking): on a computer what is opened from the pane the note is in goes

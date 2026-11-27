@@ -297,4 +297,5 @@ against a scratch workspace with its server process stopped. Set `HUBD` to the s
 On Windows PowerShell: `$env:HUB_TEST_ONLY='internallinks'; $env:HUBD='../server-cpp/build/hubd-own.exe'; node test/offline.mjs`.
 It checks Gauntlet links opening reader tabs, hover/right-click and long-press choices, suppression of the click after
 a long press, opening beside or here, middle-click markdown links, note and annotation flyouts, Escape, unknown
-destinations and the existing external-link dialog. Chromium at phone size does not verify WebKit or an actual iPhone.
+destinations, a note's link to a locked folder (no flyout; a press opens the lock's form: 27 November 2026, `REVIEW.md` 217)
+and the existing external-link dialog. The part takes its lock and folder out of the scratch workspace again after itself. Chromium at phone size does not verify WebKit or an actual iPhone.
