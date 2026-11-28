@@ -16,6 +16,7 @@ import { spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { covered } from './cover.mjs';   // HUB_TEST_COVER=<folder>: which code this suite runs (test:map)
 
 const here = dirname(fileURLToPath(import.meta.url)), hubDir = resolve(here, '..'), repo = resolve(hubDir, '..');
 const work = join(repo, 'server-cpp', 'build', 'playback-test'), ws = join(work, 'ws');
@@ -79,6 +80,7 @@ for (const t of [process.env.HUB_TEST_BROWSER && { executablePath: process.env.H
   try { browser = await chromium.launch({ headless: true, args: ['--autoplay-policy=no-user-gesture-required'], ...t }); break; } catch { /* the next */ }
 }
 if (!browser) throw new Error('no browser found');
+covered(browser, 'playback');
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Mobile/15E148 Safari/604.1';
 
 async function run(name, iphone) {
