@@ -1,4 +1,4 @@
-## The Studio's Ideas, and clips from any page (28 November 2026, asked; `REVIEW.md` 221)
+## The Studio's Ideas, and clips from any page (28 November 2026, asked; `REVIEW.md` 222)
 
 Asked: "Review the Ideas section in Studio, evaluate the UX of studio as a whole, see if it should be pulled out", then "Review its implementation first, bug free and good UX/UI", then, of the review's order of work, "Do all that pls". The review's answer: the Studio stays in the hub (it is four rules over tags and Kinds, with nothing of its own to carry out), what moves is capture, to the whole hub.
 
@@ -11,12 +11,25 @@ Asked: "Review the Ideas section in Studio, evaluate the UX of studio as a whole
 - [x] The Clips page: the box and "Written here", lines, over the Kind's tags (`clipPart` in `kindBody`). Only a `.md` under `Clips/` is a typed clip (`kindOf`, `isClip`, `typedClip`).
 - [x] "Edit…" on a clip (`saveClipEdit`): the same file, `id` and `created` kept, sent in place of the hub's only if it is still the version the box was filled from (`replaceScan`, `sendReplace`); a tag taken off a clip is taken out of its file too (`clipUntag`).
 - [x] `npm run test:clips` (`hub/test/clips.mjs`; CI; `test:changed` runs it whole when `clips.mjs` or what it reaches changes).
-- [x] A second review of the change, its findings fixed (`REVIEW.md` 221).
+- [x] A second review of the change, its findings fixed (`REVIEW.md` 222).
 - [ ] Seen on the iPhone, or in any WebKit: the sheet over the keyboard, the caret in a box drawn again, a long press on a clip's line.
 - [ ] A check of its own for an edit made while the clip's first sending is on its way (`op.again` in `flush`).
 - [ ] A keyboard shortcut and a quick-row button for "Write a clip…": the row is full, so which button gives way is the user's to say.
 - [ ] Music paused while a memo is recorded (the microphone hears it).
 - [ ] An already sent clip, edited with the hub away, shows its new first words in the list at once (now only once sent; its page shows them).
+
+## Ground Floor opened from a Gauntlet page (28 November 2026, asked; `REVIEW.md` 221; 218 on its branch)
+
+Asked: *"cs-learning should have a way to open it without having to run the terminal … I want to be able to open it like a desktop app, and flow from cs-learning hub UI"*. Ground Floor is the user's practice companion for the Gauntlets (a Python program with a floating card, not in this repository; since its 0.9.0, `gf install` adds it to the computer's apps and it answers `groundfloor://open?volume=XI&module=M107`). The same change was first merged to `main` by mistake (pull request 96, 28 November 2026); it belongs here, on `claude/new-system`, and this is it written again on this branch's code.
+
+- [x] The bar over a Gauntlet page (`gauntletBar` in `hub/app.js`) has "Practise in Ground Floor", before the look's controls as "Export markdown" is, on a computer only (`phone.matches` hides it: the app is not on the phone). The link is made from the file's name (`groundFloorLink`: `vol-XI.html` gives the volume, `XI-M107.html` the volume and the module, a book's chapter its volume).
+- [x] It goes through `goOutside`, as every address out of the hub does: a dialog with the whole address, "Open" and "Cancel". `outsideUrl` now lets `groundfloor:` through beside `http`, `https`, `mailto` and `tel`, so a `groundfloor://` link written in a document asks the same way. An app's address is handed to the system from the page itself (`location.href`), not opened in a tab.
+- [x] Checked: `node --check` on `hub/app.js`; `npm run test:scale`; `groundFloorLink` run alone in Node on the site's file names.
+- [ ] **Not run**: the reader in a browser (the document engine's private package could not be installed in that session), so the button has not been pressed anywhere; `npm run test:browser`, `test:offline` (its part `outside` should gain a case for a `groundfloor:` link: asked, and no tab opened), `test:apps`; macOS, Windows and the iPhone. Whether the system opens the app depends on Ground Floor's own install, which has only been run on Linux.
+- [ ] On a wide tablet the button shows though the app is not there, and pressing "Open" then does nothing: hide it on any touch device, or have the dialog say so.
+- [ ] If the app is not installed the browser does nothing, or says the address cannot be opened: the dialog could say where to get it.
+- [x] Joint branch (28 November, with the pane in focus, the search box and the memo keys, for `claude/new-system`): browser check "gauntlet pages" pressed the bar's first button for ◐, which is now "Practise in Ground Floor"; it presses the button named "Dark" now. The page itself was right
+
 ## Keys for a voice memo and the "+" menu (28 November 2026, asked; `REVIEW.md` 220)
 
 Asked: "keyboard shortcuts to start voice recording and to add a file ( bring up the context menu, file, folder, idea note etc that already exists) cmd v for voice memo, cmd I to add". Built on the pane-focus thread's keys (`claude/project-thread-ltl6t4`, merged into this branch first: its scopes and its "?" list).
