@@ -347,6 +347,33 @@ async function run(name, iphone) {
   await p.evaluate(() => [...document.querySelectorAll('#queueFly .after button')].find((b) => b.textContent === 'Play on').click());
   check((await saved('view')).oneAtATime === false, '  and "play on" turns it back');
   await p.keyboard.press('Escape');
+
+  // "Play next" with nothing queued while the last track of its folder plays: the folder that comes next follows, so
+  // the music does not come down to two tracks going back and forth.
+  await p.evaluate(() => document.querySelector('.pane.active .player .qhead .qclear').click());
+  await menu(qBtn(A));
+  await pick('Play next');
+  check((await saved('queue:')).list.join() === [C, A, ART].join(), `"play next" with nothing queued, the last of its folder playing: it, then the folder that comes next (${(await saved('queue:')).list.join()})`);
+  // A menu kept through a redraw says what holds now: the queue cleared under it, "take out" becomes "add last".
+  const was = (await menu(qBtn(A))).map((x) => x.t).join();
+  await p.evaluate(() => document.querySelector('.pane.active .player .qhead .qclear').click());
+  const is = await p.evaluate(() => ({ open: !document.getElementById('trackFly').hidden, lines: [...document.querySelectorAll('#trackFly .item')].map((b) => b.textContent).join() }));
+  check(was === 'Play next,Take out of the queue' && is.open && is.lines === 'Play next,Add last', `a menu kept through a redraw has its lines brought up to date (${was} → ${JSON.stringify(is)})`);
+  await pick('Add last');
+  check((await saved('queue:')).list.join() === A, `  and the line pressed does what it now says (${(await saved('queue:')).list.join()})`);
+
+  // Repeat one, the track taken as ended at a pause by the system: it begins again, and at its real end once more
+  // (the mark of an end taken at a pause is let go when it plays again).
+  for (let i = 0; i < 3 && (await saved('queue:')).repeat !== 'one'; i++) await rep();
+  await p.evaluate(() => window.__ms.play());
+  await until(() => window.__auds.some((a) => !a.paused && a.currentTime > 0.2));
+  const one = await title();
+  await p.evaluate(() => { const a = window.__auds.find((x) => !x.paused && x.src); a.currentTime = a.duration - 0.3; a.pause(); });
+  await until(() => window.__auds.some((a) => !a.paused && a.currentTime > 0.2 && a.currentTime < 5), null, 8000).catch(() => {});
+  await p.evaluate(() => { const a = window.__auds.find((x) => !x.paused && x.src); if (a) a.currentTime = a.duration - 0.4; });
+  await p.waitForTimeout(1500);
+  await until(() => window.__auds.some((a) => !a.paused && a.currentTime > 0.2 && a.currentTime < 5), null, 8000)
+    .then(async () => check(await title() === one, `repeat one: taken as ended at a pause it begins again, and again at its real end (${one})`), async () => check(false, `repeat one: taken as ended at a pause it begins again, and again at its real end (${JSON.stringify(await now())})`));
   await ctx.close();
 }
 

@@ -2413,6 +2413,7 @@ function setOnline(on) {
   document.body.classList.toggle('offline', !on);
   renderNet();
   renderPlayers();
+  try { readyNext(); } catch {}   // what follows may have changed: a track on the hub only is in the list or out of it (the music is made further down this file: not yet, at a first failure)
   if (on) cameBack();
   appsNet(on);
 }
@@ -7206,6 +7207,7 @@ function renderTree() {
   stickFolders();
   treeEl.scrollTop = y;
   pinNext();
+  try { keepTrackFly(); } catch {}   // a track's menu open under a line of the list: beside that line drawn again (the menu is made further down this file: not yet, at the very first draw)
 }
 // What a closed folder holds is drawn when it is first opened, not with the list: a workspace of 20,000 files was
 // 100,000 lines and buttons in the sidebar, nearly all inside folders nobody had opened. Rows are marked (open,
@@ -9226,16 +9228,32 @@ function undoClear() {
 // "Play next" (14 November 2026, asked): a file put straight after what is playing, whether it was in the queue or
 // not; with nothing of the queue playing, at its top, which is what plays next. With nothing queued the player was
 // going through every track, so the queue becomes what is playing, this after it, and then the rest of the playing
-// track's folder (`restOf`), so the music goes on after it as it would have (28 November 2026, asked: until then the
-// queue became those two alone, and the player went back and forth between them). Shuffle keeps it there: the
+// track's folder, or the folder that comes next when it was its folder's last (`goesOn`), so the music goes on after
+// it as it would have (28 November 2026, asked: until then the queue became those two alone, and the player went back
+// and forth between them). Shuffle keeps it there: the
 // order before the shuffle has it at its end if it was not in it.
 const nextAt = () => queue.indexOf(nowPath()) + 1;
+// What the player was going on to with nothing queued, for "play next" to keep after the track put next: the tracks
+// that follow what is playing in its folder, in the order every track is gone through (the same bytes once, nothing
+// locked); what is playing the last of its folder, or a video, the folder that order comes to next (at the very end,
+// the first), so the music never comes down to two tracks going back and forth. Never `path`, which goes before them.
+function goesOn(path) {
+  const now = nowPath(), all = oncePerSet(tracks().map((t) => t.path).filter((p) => docOf(p) && !gateOf(p)), now), at = all.indexOf(now);
+  const here = at < 0 ? [] : all.slice(at + 1).filter((p) => p !== path && folderOf(p) === folderOf(now));
+  if (here.length) return here;
+  const after = [...all.slice(at + 1), ...all.slice(0, Math.max(0, at))].filter((p) => p !== path && p !== now);
+  return after.filter((p) => folderOf(p) === folderOf(after[0]));
+}
 const isNext = (path) => queue[nextAt()] === path && queue.indexOf(path) === nextAt();
 function playNext(path) {
   const now = nowPath();
   if (path === now) return;
   cleared = null;
-  if (!queue.length && now && docOf(now)) queue = [now, ...restOf().filter((p) => p !== path)];
+  if (!queue.length && now && docOf(now)) {
+    const rest = goesOn(path);
+    queue = [now, ...(shuffled ? mix([...rest]) : rest)];
+    if (shuffled) unshuffled = [now, path, ...rest];   // the order to go back to: as it would have been with shuffle off
+  }
   queue = queue.filter((p) => p !== path);
   queue.splice(nextAt(), 0, path);
   if (shuffled && !unshuffled.includes(path)) unshuffled = [...unshuffled, path];
@@ -9476,22 +9494,26 @@ trackFly.id = 'trackFly';
 trackFly.hidden = true;
 trackFly.setAttribute('role', 'menu');
 document.body.append(trackFly);
+let trackFlyItems = null;   // what makes the menu's lines, asked again when it is kept through a redraw
 let trackFlyFor = null, trackFlyAt = null;   // the button it is open under; how to find that button again once drawn anew
-function closeTrackFly() { trackFly.hidden = true; trackFly.replaceChildren(); trackFlyFor?.setAttribute('aria-expanded', 'false'); trackFlyFor = null; trackFlyAt = null; }
+function closeTrackFly() { trackFly.hidden = true; trackFly.replaceChildren(); trackFlyFor?.setAttribute('aria-expanded', 'false'); trackFlyFor = null; trackFlyAt = null; trackFlyItems = null; }
 // Where a button of a track's line is: the player (or the list's foot) it is in, and its place among the same buttons
 // there (a queue button by its track, a ⋯ of the queue by its line), which a redraw gives the button drawn in its place.
 function trackFlyPlace(anchor) {
-  const box = anchor.closest('.player, #mini');
+  const box = anchor.closest('.player, #mini, #tree, .pane') || document.body;   // a queue button is on the file list's lines and a folder's page too
   const line = anchor.closest('.track[data-path]');
   const sel = anchor.dataset.q != null ? `[data-q="${CSS.escape(anchor.dataset.q)}"]` : line && anchor.classList.contains('more') ? `.track[data-path="${CSS.escape(line.dataset.path)}"] .mvs button.more` : '';
-  return box && sel ? { box, sel, nth: [...box.querySelectorAll(sel)].indexOf(anchor) } : null;
+  return sel ? { box, sel, nth: [...box.querySelectorAll(sel)].indexOf(anchor) } : null;
 }
 function placeTrackFly() {
   const r = trackFlyFor.getBoundingClientRect(), w = trackFly.offsetWidth, h = trackFly.offsetHeight;
   trackFly.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
   trackFly.style.top = (r.bottom + h + 14 > innerHeight && r.top > h + 14 ? r.top - h - 6 : r.bottom + 6) + 'px';
 }
-// After the players are drawn again: the menu beside the button now in its button's place, or closed if there is none.
+// After the players (or the file list) are drawn again: the menu beside the button now in its button's place, or
+// closed if there is none, or if that button is out of sight (its box hidden, or its line scrolled out of the small
+// queue as the track changed). Its lines are brought up to date in the buttons they have (what is off, what each
+// says and does: the track playing or the queue may have changed), never made anew, so a press under way lands.
 function keepTrackFly() {
   if (trackFly.hidden || !trackFlyFor) return;
   if (!trackFlyFor.isConnected) {
@@ -9500,16 +9522,27 @@ function keepTrackFly() {
     trackFlyFor = b;
     b.setAttribute('aria-expanded', 'true');
   }
+  const r = trackFlyFor.getBoundingClientRect(), clip = trackFlyFor.closest('.mini-q')?.getBoundingClientRect(), mid = (r.top + r.bottom) / 2;
+  if (!r.width || !r.height || (clip && (mid < clip.top || mid > clip.bottom))) return closeTrackFly();
+  const items = trackFlyItems?.() || [], lines = [...trackFly.querySelectorAll('.item')];
+  if (items.length !== lines.length) return closeTrackFly();
+  items.forEach((it, i) => fillTrackLine(lines[i], it));
   placeTrackFly();
 }
+function fillTrackLine(b, [label, go, off]) {
+  if (b.textContent !== label) b.textContent = label;
+  b.disabled = !!off;
+  b.onclick = (e) => { e.stopPropagation(); closeTrackFly(); go(); };
+}
+// `items`: a function answering the lines, [label, what it does, off], as they are now.
 function showTrackFly(anchor, items) {
   if (trackFlyFor === anchor) return closeTrackFly();
   closeTrackFly();
-  for (const [label, go, off] of items) {
-    const b = el('button', 'item', label);
+  trackFlyItems = items;
+  for (const it of items()) {
+    const b = el('button', 'item');
     b.setAttribute('role', 'menuitem');
-    b.disabled = !!off;
-    b.onclick = (e) => { e.stopPropagation(); closeTrackFly(); go(); };
+    fillTrackLine(b, it);
     trackFly.append(b);
   }
   trackFlyFor = anchor;
@@ -9570,8 +9603,7 @@ function queueBtn(path) {
   b.setAttribute('aria-haspopup', 'menu');
   b.onclick = (e) => {
     e.stopPropagation();
-    const first = ['Play next', () => playNext(path), nowPath() === path || isNext(path)];
-    showTrackFly(b, [first, queue.includes(path) ? ['Take out of the queue', () => toggleQueue(path)] : ['Add last', () => toggleQueue(path)]]);
+    showTrackFly(b, () => [['Play next', () => playNext(path), nowPath() === path || isNext(path)], queue.includes(path) ? ['Take out of the queue', () => toggleQueue(path)] : ['Add last', () => toggleQueue(path)]]);
   };
   return b;
 }
@@ -9627,6 +9659,7 @@ async function playTrack(path, start = true) {
   }
   if (!src) src = await srcOf(path);
   if (turn !== playTurn) { if (url) URL.revokeObjectURL(url); return; }
+  if (!start && wanted) { start = true; cut = false; }   // play pressed while this was being read (one at a time, the next made ready): the press is for this track
   let old = music.url;
   if (fadeFrom && !player.paused && !player.ended) { crossfadeFrom(); old = null; }   // the fade lets its address go
   if (mend.path !== path) mend = { path, n: 0 };
@@ -9774,10 +9807,21 @@ function onPlayerError() {
   if (!path || !err) return;
   if (mend.path !== path) mend = { path, n: 0 };
   if (mend.n >= 2 || !playable(path)) {
-    wanted = false;
-    net.said = `“${path.split('/').pop()}” stopped and could not be started again (${err.message || 'media error ' + err.code}).`;
+    // A track on the hub only that cannot be had (the phone away from the hub, the reader still taking it as in reach:
+    // nothing says otherwise until a request fails): what follows it on this device plays, rather than the music
+    // ending there with a queue left (28 November 2026, asked: "songs often just play one at a time on mobile").
+    // Said all the same. Not from a track that is on this device: one that cannot be read stops, as before.
+    let next = '';
+    if (wanted && !onDevice(path) && repeat !== 'one' && !oneAtATime()) {
+      const list = (queue.length ? queue : oncePerSet(tracks().map((t) => t.path), path)).filter((p) => docOf(p)), at = list.indexOf(path);
+      const after = at < 0 ? list : repeat === 'off' ? list.slice(at + 1) : [...list.slice(at + 1), ...list.slice(0, at)];
+      next = after.find((p) => isAudio(p) && onDevice(p)) || '';
+    }
+    if (!next) wanted = false;
+    net.said = `“${path.split('/').pop()}” stopped and could not be started again (${err.message || 'media error ' + err.code})${next ? `: playing “${next.split('/').pop()}”, which is on this device` : ''}.`;
     renderNet();
     setTimeout(() => { net.said = ''; renderNet(); }, 20000);
+    if (next) playTrack(next);
     return;
   }
   mend.n++;
@@ -9820,14 +9864,14 @@ const togglePlay = () => {
   tickPlayers();
 };
 const onPlayerEnded = () => { if (endedAt === music.path) { endedAt = ''; return; } ended(player); };   // taken as ended at its pause already
-const onPlayerPlay = () => { cut = false; const was = lastMedia; lastMedia = 'music'; if (bg && !bg.el.paused) bg.el.pause(); if (was !== 'music') renderPlayers(); else tickPlayers(); sayPlace(); };
+const onPlayerPlay = () => { cut = false; endedAt = ''; const was = lastMedia; lastMedia = 'music'; if (bg && !bg.el.paused) bg.el.pause(); if (was !== 'music') renderPlayers(); else tickPlayers(); sayPlace(); };
 // Paused (by its button, a video, the system) in a crossfade: the one ending stops too. Paused while sound was wanted:
 // the system did it (`cut`), and `wake` starts it again.
 const onPlayerPause = () => {
   endFade();
   // Stopped by the system within a moment of the end, the end not said (as an iPhone may do with a file whose length
   // is only estimated, a VBR MP3 above all): taken as the end, so what follows plays, rather than waiting to be looked at.
-  if (wanted && !player.ended && music.path && isFinite(player.duration) && player.duration > 2 && player.duration - player.currentTime < 0.5 && endedAt !== music.path) { endedAt = music.path; sayHeard(true); return ended(player); }
+  if (wanted && !player.ended && music.path && isFinite(player.duration) && player.duration > 2 && player.duration - player.currentTime < 0.5 && endedAt !== music.path) { endedAt = music.path; sayHeard(true); ended(player); if (!wanted) sayPlace(); return; }   // nothing follows (the end of the list, one at a time): the system's controls say paused
   if (wanted && !player.ended) cut = true;
   sayHeard(true);
   sayPlace();
@@ -10087,7 +10131,7 @@ function queueRows(where) {
     }
     const more = iconBtn('more', 'Play next, to the top, to the bottom', 'q mv more');
     more.setAttribute('aria-haspopup', 'menu');
-    more.onclick = (e) => { e.stopPropagation(); showTrackFly(more, [['Play next', () => playNext(p), now || isNext(p)], ['To the top of the queue', () => moveQueue(p, 'top'), first], ['To the bottom of the queue', () => moveQueue(p, 'bottom'), last]]); };
+    more.onclick = (e) => { e.stopPropagation(); showTrackFly(more, () => [['Play next', () => playNext(p), p === nowPath() || isNext(p)], ['To the top of the queue', () => moveQueue(p, 'top'), p === queue[0]], ['To the bottom of the queue', () => moveQueue(p, 'bottom'), p === queue[queue.length - 1]]]); };
     moves.append(more);
     row.append(moves);
     const out = iconBtn('remove', 'Take out of the queue', 'q');
