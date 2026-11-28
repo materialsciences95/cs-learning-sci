@@ -28,7 +28,7 @@ import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts,
 import Weave from './js/weave.js';
 import { shapedQuote, richQuote, charStyles, pdfRuns, pdfLinkBoxes } from './js/lines.js';
 import { wholeGauntletPage, wholeMarkdown, fileNameOf as wholeFileName } from './js/pagemd.js';
-import { SHORTCUTS, FLYOUT_KEYS, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap, TOUCH } from './js/keys.js';
+import { SHORTCUTS, FLYOUT_KEYS, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap, TOUCH, SCOPES, SCOPE_SAYS } from './js/keys.js';
 import { tintCss, tintTheme, cleanHex, cleanHue, cleanRipple, RIPPLE_PHONE, cleanSeed, newSeed, clothOf, SPEEDS as DRAPE_SPEEDS, cleanSpeed, fromOklch, addFavourite, removeFavourite, cleanFavourites, cleanRipples, addRipple, removeRipple, drawDrape, drapeAlphas, DEFAULT as OWN_DEFAULT } from './js/tint.js';
 import { CLIPS_DIR, TYPED_CLIPS_DIR } from './js/kinds.js';
 import { attachTagSuggest, suggestTags } from './js/tagsuggest.js';
@@ -8281,6 +8281,54 @@ function setActive(pane) {
   state.active = pane;
   chrome();
 }
+// ---- The pane in focus (28 November 2026, asked: "some shortcuts effect the 'focused' one but it seems like the focus
+// is accidental, so we need an intentional system for it") -------------------------------------------------------------
+// One pane is in focus, `state.active`: the keys of keys.js's `pane` scope act on it (back, close, ⌥\, ⌘3, the size,
+// find, and Ctrl+Tab starts from it), what is opened from the list or the search goes into it, and the notes and the
+// outline are its document's. The rest (`global`) act the same whichever it is. It is where the keyboard is, and it
+// changes only by something done on purpose:
+//   - a press in the pane: its tabs, its page, or a page or an app in a frame there (`root`'s pointerdown in
+//     buildPanes; a frame's own pointerdown for a page drawn in one; `frameFocus` for an app's frame, which tells the
+//     page nothing but that the window lost the focus to it);
+//   - Tab moving the keyboard into it (`focusin`, only within `TAB_MS` of a Tab: code focusing something there never
+//     moves it);
+//   - ⌥⇧← and ⌥⇧→ (Alt+Shift elsewhere: `focusMain`, `focusRight`), which also put the keyboard in it (`focusPane`);
+//   - a tab stepped to (Ctrl+Tab, ⌥] ⌥[: goToTab) or something opened into it (openDoc).
+// Never a pointer passing over, a selection's redraw, or a dialog. With two panes on a computer it is marked: the accent
+// line over its tabs and its tab's name in ink, the other pane's muted; with the bars away a line along its top
+// (`.pane.active`, index.html, "The pane in focus"); and moved by a key, a ring round it for a moment (`flashPane`).
+const TAB_MS = 400;
+let tabbedAt = -1e9;
+addEventListener('keydown', (e) => { if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) tabbedAt = performance.now(); }, true);
+const paneOfNode = (n) => (n ? views.findIndex((v) => v.root.contains(n)) : -1);
+function flashPane(pane) {
+  const root = views[pane]?.root;
+  if (!root || state.panes.length < 2) return;
+  root.classList.remove('flash');
+  void root.offsetWidth;   // the ring again, if it was still on from a press before
+  root.classList.add('flash');
+  clearTimeout(root.flashTimer);
+  root.flashTimer = setTimeout(() => root.classList.remove('flash'), 700);
+}
+// ⌥⇧← and ⌥⇧→: that pane in focus, the keyboard put in it (an app's frame, a book's or a page's frame, else the page's
+// scroller, so the arrows and Page Down move it), and the ring shown.
+function focusPane(pane) {
+  if (phone.matches) return;
+  if (!state.panes[pane]) return sayHere(`Only the main pane is open: ${keyLabel('alt+\\', MAC)} moves the tab in front to the right.`);
+  setActive(pane);
+  const v = views[pane], app = v.body.querySelector('iframe.hubApp');
+  const to = app || v.frame || v.scroller || v.body;
+  if (to && !to.matches('iframe') && !to.hasAttribute('tabindex')) to.tabIndex = -1;
+  to?.focus({ preventScroll: true });
+  flashPane(pane);
+}
+// A frame given the focus (pressed or tabbed into): the window loses it, and the frame is then the element in focus.
+addEventListener('blur', () => setTimeout(() => {
+  const f = document.activeElement;
+  if (f?.tagName !== 'IFRAME') return;
+  const pane = paneOfNode(f);
+  if (pane >= 0) setActive(pane);
+}, 0));
 
 async function buildPanes() {
   for (const v of views) parkVideo(v.body);
@@ -8294,6 +8342,7 @@ async function buildPanes() {
     bar.append(el('i'));
     root.append(tabsEl, bar, body);
     root.addEventListener('pointerdown', () => setActive(i), true);
+    root.addEventListener('focusin', () => { if (performance.now() - tabbedAt < TAB_MS) setActive(i); });   // Tab into it (The pane in focus)
     // The tab bar shows no scroll bar (24 November 2026, asked: a Mac's scroll bar came up over the tabs' foot while
     // pointed at, so the bar looked as if it changed height): a trackpad and a touch still scroll it sideways, and so does
     // a mouse's wheel, turned here from up and down to sideways when the bar is wider than its room.
@@ -8692,6 +8741,7 @@ async function drawDoc(pane, hash, keepScroll) {
           d.addEventListener('pointermove', (e) => frameHere(v, e.target), { passive: true });   // focus: the block under the pointer
         }
         d.addEventListener('keydown', keysIn, true);   // the shortcuts and the flyout's keys, pressed inside the page (see keysIn)
+        d.addEventListener('pointerdown', () => { const at = paneOfNode(frame); if (at >= 0) setActive(at); }, true);   // a press in the page is a press in its pane (The pane in focus)
         if (frame.step) d.addEventListener('keydown', (e) => { if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) stepKey(e); });
         // Find from inside the page too (a key pressed in a frame is the frame's), and what was found painted on it again.
         d.addEventListener('keydown', (e) => { if (e.key === 'f' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && openFind()) e.preventDefault(); });
@@ -17365,6 +17415,7 @@ let focused = null;   // the pane and document chrome() last drew for
 // it is unless the document in focus is another.
 function chrome({ notes: withNotes = true } = {}) {
   views.forEach((v, i) => v.root.classList.toggle('active', i === state.active));
+  document.body.classList.toggle('twoPanes', views.length > 1);   // the pane in focus is marked only where there are two (index.html)
   // TAATAP's word sits over the top right of the page, where an app of the hub has its own buttons (Writings' search):
   // put away while an app is in front in either pane.
   document.getElementById('taatap')?.classList.toggle('onApp', state.panes.some((p) => !!hubAppOf(p.active || '')));
@@ -25762,6 +25813,8 @@ function runKey(id) {
     case 'otherSide': if (a && !phone.matches) openDoc(a, { pane: state.active, side: true }); return;
     case 'closeTab': if (a) closeTab(state.active, a); return;
     case 'closeRight': return closeRightPane();
+    case 'focusMain': return focusPane(0);
+    case 'focusRight': return focusPane(1);
     case 'help': if (keysShown()) return closeGate(); if (!gateOpen()) showKeys(); return;
   }
 }
@@ -25829,7 +25882,8 @@ function cycleTab(step) {
   if (all.length < 2) return;
   const at = Math.max(0, all.findIndex(([i, t]) => i === state.active && t === state.panes[i].active));
   const [pane, path] = all[(at + step + all.length) % all.length];
-  goToTab(pane, path);
+  const crossing = pane !== state.active;
+  goToTab(pane, path).then(() => { if (crossing) flashPane(pane); });   // the step went into the other pane: say so where it went
 }
 async function goToTab(pane, path) {
   const p = state.panes[pane];
@@ -26037,7 +26091,9 @@ function showKeys() {
       for (const r of SHORTCUTS) { const tr = el('tr'), w = el('td'), how = el('td', 'keyKeys'); how.append(TOUCH[r.id] || ''); w.append(r.says); tr.append(w, how); t.append(tr); }
       card.append(el('div', 'label', 'On this phone'), t);
     }
-    card.append(el('div', 'label', 'Anywhere'), table(SHORTCUTS));
+    // In three groups by where each acts (keys.js, SCOPES): the focus between the panes, the pane in focus, anywhere.
+    if (state.panes.length > 1 && !phone.matches) card.append(el('p', 'sub keyFocusNow', `In focus now: the ${state.active ? 'right' : 'main'} pane.`));
+    for (const scope of ['focus', 'pane', 'global']) card.append(el('div', 'label', SCOPE_SAYS[scope]), table(SHORTCUTS.filter((s) => s.scope === scope)));
     card.append(el('div', 'label', 'Over the flyout (words selected, or a highlight)'), table(FLYOUT_KEYS));
     const [lettersRow, letters] = switchRow('Show these letters over the flyout\'s buttons', store.get('flyKeys') !== false);
     letters.onchange = () => store.set('flyKeys', letters.checked);

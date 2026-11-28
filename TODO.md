@@ -1,3 +1,23 @@
+## The pane in focus, deliberate (28 November 2026, asked; `REVIEW.md` 218)
+
+Asked: "Need to make a clearer system for using keyboard shortcuts on tabs open on middle and right pane - some shortcuts effect the 'focused' one but it seems like the focus is accidental, so we need an intentional system for it, for establishing focus with shortcuts and the rules of whats affected depending on whats focused". The audit and what was done: `REVIEW.md` 218.
+
+The rules (`app.js`, "The pane in focus"; `js/keys.js`, `SCOPES`):
+- One pane is in focus (`state.active`). It is where the keyboard is. It changes only by a press in it (its tabs, its page, a page or an app in a frame there), a Tab into it, ⌥⇧← / ⌥⇧→ (Alt+Shift+← / → elsewhere), a tab stepped to (Ctrl+Tab, ⌥] ⌥[) or something opened into it; never by code focusing something, a pointer passing over, or a dialog.
+- On the pane in focus (`pane`): back, next and previous tab (from it), ⌥\\ (its tab to the other pane), close the tab, ⌘3 tag it, the size, find. What is opened from the list or the search goes there too, and the notes and the outline are its document's.
+- Anywhere (`global`): the way around and its modes, full screen (the window's and the page's), Music (main pane), the look, the settings, the notes panel, the apps (the right pane), close the right pane, search, "?".
+- Marked with two panes: the accent line over its tabs, the other pane's tab name muted; with the bars away a line along its top; moved by a key, a ring for a moment.
+
+- [x] ⌥⇧← and ⌥⇧→ (`focusMain`, `focusRight`; `focusPane`), the keyboard put in the pane, the ring (`flashPane`)
+- [x] a press inside a page in a frame, an app's frame given the focus, and a Tab into a pane move the focus; code focusing does not
+- [x] the mark with two panes and with the bars away (`body.twoPanes`, index.html "The pane in focus")
+- [x] a scope for every shortcut, "?" in three groups with the pane in focus now; `test:keys` checks every shortcut has one
+- [x] YouTube Shelf and Writings hand ⌥⇧← ⌥⇧→ over; Chordbook's source (`apps/chordbook/hub.ts`) too
+- [x] `test:offline` part `focus`, the hub's process stopped
+- [ ] Chordbook's page built again (`npm run chordbook -- --from <its checkout>`) so it hands the two keys over
+- [ ] Tried on a Mac and in an installed window; Windows (Alt+Shift with an arrow)
+- [ ] Asked, not decided: whether a file pressed in the list should always open in the main pane rather than in the pane in focus (kept as it was: the pane in focus, now marked)
+
 ## Internal links: a new tab or to the side, Gauntlet links in a tab of their own (25 November 2026, asked)
 
 Findings and plan: `docs/threads/internal-links-new-tab-or-side.md`.
