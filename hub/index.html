@@ -1995,7 +1995,11 @@
      the page behind it blurred and dimmed. With "expand", and on a phone, it is the whole screen already. */
   #seekShade { display: none; position: absolute; z-index: 7; inset: 0; background: color-mix(in srgb, var(--paper) 62%, transparent); -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px); }
   body.seek.seeking #seekShade { display: block; }
-  body.seek #seek:not(.full) { top: min(14vh, 120px); width: min(760px, calc(100% - 28px)); max-height: min(76vh, calc(100% - min(14vh, 120px) - 16px)); padding: 16px 16px 10px; }
+  /* As tall as the room under its top allows (28 November 2026, asked: "it shouldn't scroll on any regular zoom or
+     resolution levels"): it was held to 76% of the height, so the panels scrolled inside it with the screen half
+     empty. Only on a short screen or at a large zoom does what is found scroll now, inside it, the box, the player and
+     the foot staying where they are. */
+  body.seek #seek:not(.full) { top: min(14vh, 120px); width: min(760px, calc(100% - 28px)); max-height: calc(100% - min(14vh, 120px) - 16px); padding: 16px 16px 10px; }
   body.seek #seek:not(.full) #find { font-size: 18px; padding: 12px 40px 12px 16px; border-radius: 999px; }
   #seek.full { inset: 0; transform: none; width: auto; max-height: none; border: 0; border-radius: 0; box-shadow: none; padding: 14px max(14px, calc(50% - 380px)) 10px; }
   #seek .seekHead { flex: none; display: flex; align-items: center; gap: 6px; }
@@ -2022,7 +2026,19 @@
   #seekNow details.seekSect > .seekIn.tags { padding: 0; }
   #seek.settingsOn .seekBody > :not(#settings) { display: none; }   /* the gear switches the search to its settings */
   #seek #settings { max-height: none; margin: 4px 0 10px; padding-bottom: 8px; border-bottom: 1px solid var(--rule); }   /* first under the search's box: its gear opens them */
-  #seek #mini { margin: 10px 0 0; padding: 6px 8px; border: 1px solid var(--rule); }
+  #seek .seekDock { flex: none; }   /* the player, pinned under what scrolls (seekDock in app.js) */
+  /* A short window (a laptop at 125% or 150%, a small phone): the box nearer the top and its panels a line each, so
+     the five of them, the player and the foot still fit without scrolling (28 November 2026, asked). */
+  @media (max-height: 760px) {
+    body.seek #seek:not(.full) { top: min(8vh, 48px); max-height: calc(100% - min(8vh, 48px) - 12px); padding-top: 12px; }
+    body.seek #seek:not(.full) #find { padding: 8px 40px 8px 16px; font-size: 16px; }
+    #seekNow details.seekSect { margin-bottom: 6px; }
+    #seekNow details.seekSect > summary { min-height: 40px; gap: 10px; padding: 2px 10px 2px 4px; }
+    #seekNow details.seekSect > summary .fpic { width: 32px; height: 32px; }
+    #seekNow details.seekSect > summary .fpic svg { width: 20px; height: 20px; }
+    #seek .seekPics .fp img { max-height: 72px; }
+  }
+  #seek #mini { margin: 8px 0 0; padding: 6px 8px; border: 1px solid var(--rule); }
   #seek #pickBar { padding: 6px 0; }
   #seekNotices #pickBar { width: min(520px, calc(100vw - 28px)); padding: 8px 10px; border: 1px solid var(--rule); border-radius: var(--r-card); }   /* while a group is made with the search closed (see openSeek) */
   .seekFoot { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--rule); }
@@ -2037,7 +2053,7 @@
     #seek, #seek.full { position: fixed; z-index: 30; inset: 0; transform: none; width: auto; max-height: none; border: 0; border-radius: 0; box-shadow: none; padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
     /* Search mode on a phone (22 November 2026: it stood against the left edge, a gap on the right): the box set down a
        little over what is behind, blurred, as on a computer, but as far from either side of the screen. */
-    body.seek #seek:not(.full):not(.half) { left: 12px; right: 12px; width: auto; }
+    body.seek #seek:not(.full):not(.half) { left: 12px; right: 12px; width: auto; top: min(10vh, 80px); bottom: auto; max-height: calc(100% - min(10vh, 80px) - 16px); }   /* just under the top bar, so the panels and the player fit without scrolling on a small phone too */
     #seek .seekX { width: 40px; height: 40px; font-size: 22px; }
     #seek .seekGear { width: 40px; height: 40px; padding: 8px; }
     #seek :is(.seekNotesB, .seekFullB), body.seek .tabs > .seekB { display: none; }   /* the top bar has Notes and Search; the search is the whole screen already */
@@ -3078,6 +3094,16 @@
      colours, in one column per kind of theme, then the panes, the switches over any theme and the text, the settings'
      own controls lent to it while it is open (showLook). Columns as many as fit, one on a phone. */
   #gate .card.lookMenu { width: min(1080px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 32px); overflow-y: auto; }
+  /* Its title and "close" are one line held at the top while the rest scrolls under it (28 November 2026, asked: "the
+     close button should float above it regardless of scroll position"): the card a grid, the two sticky on its first
+     row with the paper behind them, everything else across both columns under them. The veil's room above and below
+     is 16px while it is open, so the card (at most the height less 32px) is all on the screen and only it scrolls. */
+  #gate:has(> .card.lookMenu) { padding-top: 16px; padding-bottom: 16px; }
+  #gate .card.lookMenu { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; padding-top: 0; }
+  #gate .card.lookMenu > * { grid-column: 1 / -1; }
+  #gate .card.lookMenu > :is(h2, button.x) { position: sticky; z-index: 2; top: 0; grid-row: 1; margin: 0; padding-top: 16px; padding-bottom: 8px; background: var(--paper); }
+  #gate .card.lookMenu > h2 { grid-column: 1; padding-right: 0; }
+  #gate .card.lookMenu > button.x { grid-column: 2; right: auto; align-self: stretch; display: flex; align-items: center; }
   .lookCols { columns: 220px; column-gap: 24px; margin: 8px 0; }
   .lookSec { break-inside: avoid; padding-bottom: 16px; }
   .lookSec h3 { margin: 0 0 6px; font: 600 var(--fs-s) var(--head); color: var(--muted); }
@@ -3087,7 +3113,7 @@
   .lookList .pickLine[aria-checked="true"]::after { content: '✓'; margin-left: auto; color: var(--accent); }
   .lookSw { flex: none; display: grid; place-items: center; width: 32px; height: 20px; border: 1px solid; border-radius: var(--r-xs); font: 600 var(--fs-xs)/1 var(--head); }
   #gate .lookMenu .setGroup { grid-template-columns: 1fr; padding-bottom: 0; }
-  @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) { #gate .card.lookMenu { width: 100%; max-height: calc(92dvh - var(--kb, 0px)); } .lookList { display: grid; grid-template-columns: 1fr 1fr; } }   /* a phone's sheet, as every dialog there; its themes two to a line, so the text and the rest are near */
+  @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) { #gate:has(> .card.lookMenu) { padding: 0; } #gate .card.lookMenu { width: 100%; max-height: calc(92dvh - var(--kb, 0px)); } #gate .card.lookMenu > :is(h2, button.x) { padding-top: 24px; } #gate .card.lookMenu.swipes::before { z-index: 3; } .lookList { display: grid; grid-template-columns: 1fr 1fr; } }   /* a phone's sheet, as every dialog there; its themes two to a line, so the text and the rest are near */
   #gate .card.keysCard { width: min(100%, 640px); max-height: 86vh; overflow-y: auto; }
   .keyTable { width: 100%; border-collapse: collapse; margin: 4px 0 12px; font-size: var(--fs-xs); }
   .keyTable td { padding: 4px 8px 4px 0; border-top: 1px solid var(--rule); vertical-align: top; }

@@ -1,3 +1,14 @@
+## The search box and the Look on any screen (28 November 2026, asked; `REVIEW.md` 219)
+
+Asked: "Search mode modal UI fixes. It shouldnt scroll on any regular zoom or resolution levels. The music panel/playing or not, if its there, needs to be pinned to the bottom - maybe other items can scroll inside that container. Also on the theme panel brought up by the cmd 8 shortcut, there close button should float above it regardless of scroll position".
+
+- [x] The search (Search mode) as tall as the room under it, nearer the top and its panels a line each on a short window or a phone (`body.seek #seek:not(.full)`, `@media (max-height: 760px)` after `.seekDock` in `index.html`)
+- [x] The player pinned between what is found and the foot (`seekDock` in `app.js`); only what is found scrolls, inside
+- [x] ⌘8's Look: its title and "close" held at the top while the card scrolls (`#gate .card.lookMenu` as a grid, the two sticky); the card all on the screen
+- [x] Checked at three phones' and six computers' sizes (among them 125% and 150% zoom), on a phone with the hub's process stopped
+- [ ] Seen on the iPhone and in Safari
+- [ ] Other dialogs that scroll (the "?" list, `keysCard`, among them) keep "close" absolute too: give them the Look's sticky first row if asked (not done here: the "?" list is being changed on `claude/project-thread-ltl6t4`)
+
 ## Internal links: a new tab or to the side, Gauntlet links in a tab of their own (25 November 2026, asked)
 
 Findings and plan: `docs/threads/internal-links-new-tab-or-side.md`.

@@ -7556,7 +7556,10 @@ function lendSeek() {
   applySeek();
   openSeek();
 }   // a declaration: the list and the drawers ask it from the start
-const seekEl = el('div'), seekHead = el('div', 'seekHead'), seekBody = el('div', 'seekBody'), seekNow = el('div'), seekFoot = el('div', 'seekFoot'), seekNotices = el('div');
+// The player (#mini), while something plays, is in a dock of its own between what is found and the foot, so it stays
+// in sight however far the panels above it are scrolled (28 November 2026, asked: "the music panel … needs to be
+// pinned to the bottom - maybe other items can scroll inside that container").
+const seekEl = el('div'), seekHead = el('div', 'seekHead'), seekBody = el('div', 'seekBody'), seekNow = el('div'), seekDock = el('div', 'seekDock'), seekFoot = el('div', 'seekFoot'), seekNotices = el('div');
 seekEl.id = 'seek';
 if (frameTheme()) { seekEl.dataset.theme = frameTheme(); queueMicrotask(applyGrey); }   // the frame's theme (applyFrameTheme)
 seekNow.id = 'seekNow';
@@ -7565,7 +7568,7 @@ const SEEK_NOTICES = ['fresh', 'moved', 'keptOnly'];   // laid over the page; in
 seekEl.hidden = true;
 seekEl.setAttribute('role', 'dialog');
 seekEl.setAttribute('aria-label', 'Search');
-seekEl.append(seekHead, seekBody, seekFoot);
+seekEl.append(seekHead, seekBody, seekDock, seekFoot);
 // Behind the search while it is open in Search mode: the page blurred and dimmed, so the box stands alone as a search
 // engine's does (21 November 2026, asked: "blur or blank out whats behind it and make it larger like google home page
 // search"). A press on it closes the search, as a press on the page did (the pointerdown listener below).
@@ -7621,7 +7624,8 @@ function applySeek() {
     seekTake($('findWrap'), seekHead, true);
     for (const id of ['pickNote', 'pickBar']) seekTake($(id), seekBody);
     seekBody.append(seekNow);
-    for (const id of ['found', 'mini']) seekTake($(id), seekBody);
+    seekTake($('found'), seekBody);
+    seekTake($('mini'), seekDock);   // pinned under what scrolls (seekDock)
     // What needs attention (storage on this device full, changes refused) is in the search, under its settings, as it
     // is in the list's panel without it: never over the page. While the search is closed, its gear has a dot (renderNet).
     seekTake($('netBrief'), seekBody, true);
