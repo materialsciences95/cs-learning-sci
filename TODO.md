@@ -1,15 +1,5 @@
 # Hub — to do
 
-## Ground Floor opened from a Gauntlet page (28 November 2026, asked; `REVIEW.md` 154)
-
-Asked: *"cs-learning should have a way to open it without having to run the terminal … I want to be able to open it like a desktop app, and flow from cs-learning hub UI"*. Ground Floor is the user's practice companion for the Gauntlets (a Python program with a floating card, not in this repository; since its 0.9.0, `gf install` adds it to the computer's apps and it answers `groundfloor://open?volume=XI&module=M107`).
-
-- [x] The bar over a Gauntlet page (`gauntletBar` in `hub/app.js`) has "Practise in Ground Floor", on a computer only (`phone.matches` hides it: the app is not on the phone). The link is made from the file's name (`groundFloorLink`: `vol-XI.html` gives the volume, `XI-M107.html` the volume and the module, a book's chapter its volume).
-- [x] It goes through `goOutside`, as every address out of the hub does: a dialog with the whole address, "Open" and "Cancel". `outsideUrl` now lets `groundfloor:` through beside `http`, `https`, `mailto` and `tel`, so a `groundfloor://` link written in a document asks the same way. An app's address is handed to the system from the page itself (`location.href`), not opened in a tab.
-- [x] Checked: `node --check hub/app.js`; `npm run test:scale`; `groundFloorLink` run alone in Node on the site's file names.
-- [ ] **Not run**: the reader in a browser (the document engine's private package could not be installed in that session), so the button has not been pressed anywhere; `npm run test:browser`, `test:offline` (its part `outside` should gain a case for a `groundfloor:` link: asked, and no tab opened); macOS, Windows and the iPhone. Whether the system opens the app depends on Ground Floor's own install, which has only been run on Linux.
-- [ ] If the app is not installed the browser does nothing, or says the address cannot be opened: the dialog could say where to get it.
-
 ## TAATAP's affirmations, shared by the suite (22 November 2026, asked; `REVIEW.md` 153)
 
 The job app's TAATAP (a script word over its top bar; pressed, the affirmations; ▶ plays them full screen until pressed) is now in the reader and in Time and Money's phone app too, and the three share one list: what is added or removed in one reaches the others when they sync. The hub keeps the list (`/api/affirmations`, `affirmations.json` in its state folder); each app trades with it from the hub's computer, removals kept as removals so none comes back.
