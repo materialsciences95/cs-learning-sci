@@ -52,6 +52,7 @@ function baseRef() {
 const base = baseRef();
 if (!base && !ALL) { say('test:changed: no base branch found (tried claude/new-system and main; --base <ref> names one). Running everything.'); }
 const fork = base ? (git('merge-base', base, 'HEAD') || '').trim() : '';
+if (base && !fork && !ALL) say(`test:changed: no common commit with ${base} (a shallow clone? \`git fetch --unshallow\`). Running everything.`);
 // The working tree against where this branch left its base: commits, staged and unstaged at once; and new files.
 const changedFiles = ALL || !fork ? [] : [...new Set([
   ...(git('diff', '--name-only', fork) || '').split('\n'),
@@ -101,9 +102,14 @@ const appSrc = read('hub/app.js'), appLines = appSrc.split('\n');
 // The top-level functions of app.js: name, first and last line (up to the next one).
 const fns = [];
 appLines.forEach((l, i) => { const m = /^(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)/.exec(l); if (m) fns.push({ name: m[1], from: i + 1 }); });
-fns.forEach((f, i) => { f.to = i + 1 < fns.length ? fns[i + 1].from - 1 : appLines.length; f.body = appLines.slice(f.from - 1, f.to).join('\n'); });
+// Where a function ends: its closing brace in column 0 (else the line before the next one). The lines after it and before
+// the next are top level (a table, a listener): no function's, and not measured by the map (V8 counts them as the
+// script's own), so they are matched by names (28 November 2026, from the review: a change to HUB_APPS was answered by
+// the checks that ran the function above it).
+const endOf = (lines, from, to) => { for (let i = from; i <= to; i++) if (/^\}/.test(lines[i - 1])) return i; return to; };
+fns.forEach((f, i) => { f.to = i + 1 < fns.length ? fns[i + 1].from - 1 : appLines.length; f.end = endOf(appLines, f.from, f.to); f.body = appLines.slice(f.from - 1, f.end).join('\n'); });
 const fnNames = new Set(fns.map((f) => f.name));
-const fnAt = (line) => { let lo = 0, hi = fns.length - 1, at = null; while (lo <= hi) { const mid = (lo + hi) >> 1; if (fns[mid].from <= line) { at = fns[mid]; lo = mid + 1; } else hi = mid - 1; } return at; };
+const fnAt = (line) => { let lo = 0, hi = fns.length - 1, at = null; while (lo <= hi) { const mid = (lo + hi) >> 1; if (fns[mid].from <= line) { at = fns[mid]; lo = mid + 1; } else hi = mid - 1; } return at && line <= at.end ? at : null; };
 
 // A check: { suite, name, text, from, to } — text is its source with the comment above it.
 const checks = [];
@@ -121,7 +127,7 @@ offLines.forEach((l, i) => {
 const offFns = [];   // { name, from, to } top-level functions with their comment block
 offLines.forEach((l, i) => { const m = /^(?:async\s+)?function\s+(\w+)/.exec(l); if (m) { let from = i + 1; while (from > 1 && offLines[from - 2].startsWith('//')) from--; offFns.push({ name: m[1], from, head: i + 1 }); } });
 const offEnd = offLines.findIndex((l) => /^const only = /.test(l)) + 1 || offLines.length;
-offFns.forEach((f, i) => { f.to = i + 1 < offFns.length ? offFns[i + 1].from - 1 : offEnd - 1; });
+offFns.forEach((f, i) => { f.to = endOf(offLines, f.head, i + 1 < offFns.length ? offFns[i + 1].from - 1 : offEnd - 1); });
 for (const [part, names] of offParts) {
   const parts = offFns.filter((f) => names.has(f.name));
   checks.push({ suite: 'offline', name: part, spans: parts.map((f) => [f.from, f.to]), text: parts.map((f) => offLines.slice(f.from - 1, f.to).join('\n')).join('\n') });
@@ -134,7 +140,7 @@ for (let i = brStart; i < brEnd - 1; i++) { const m = /^  \['((?:\\.|[^'\\])*)',
 brEntries.forEach((e, i) => { e.to = i + 1 < brEntries.length ? brEntries[i + 1].from - 1 : brEnd - 1; });
 const brFns = [];   // the helpers above `const checks = [`: { name, from, to }
 brLines.forEach((l, i) => { if (i + 1 >= brStart) return; const m = /^(?:async\s+)?function\s+(\w+)/.exec(l); if (m) brFns.push({ name: m[1], from: i + 1 }); });
-brFns.forEach((f, i) => { f.to = i + 1 < brFns.length ? brFns[i + 1].from - 1 : brStart - 1; });
+brFns.forEach((f, i) => { f.to = endOf(brLines, f.from, i + 1 < brFns.length ? brFns[i + 1].from - 1 : brStart - 1); });
 for (const e of brEntries) {
   let from = e.from; while (from > brStart + 1 && brLines[from - 2].trim().startsWith('//')) from--;
   checks.push({ suite: 'browser', name: e.name, spans: [[e.from, e.to]], text: brLines.slice(from - 1, e.to).join('\n') });
@@ -168,12 +174,12 @@ const wordsOf = (text) => { const s = stringWords(text); for (const w of allWord
 // The text of a function's lines within NEAR of the given line numbers (of app.js as it is now).
 function nearText(f, lines) {
   const keep = new Set();
-  for (const n of lines) for (let i = Math.max(f.from, n - NEAR); i <= Math.min(f.to, n + NEAR); i++) keep.add(i);
+  for (const n of lines) for (let i = Math.max(f.from, n - NEAR); i <= Math.min(f.end, n + NEAR); i++) keep.add(i);
   return [...keep].sort((a, b) => a - b).map((i) => appLines[i - 1]).join('\n');
 }
 const callers = (name) => { const re = new RegExp(`\\b${name.replace(/\$/g, '\\$')}\\b`); return fns.filter((g) => g.name !== name && re.test(g.body)); };
 // The lines of g that name `name`, as line numbers of app.js.
-const callLines = (g, name) => { const re = new RegExp(`\\b${name.replace(/\$/g, '\\$')}\\b`), out = []; for (let i = g.from; i <= g.to; i++) if (re.test(appLines[i - 1])) out.push(i); return out; };
+const callLines = (g, name) => { const re = new RegExp(`\\b${name.replace(/\$/g, '\\$')}\\b`), out = []; for (let i = g.from; i <= g.end; i++) if (re.test(appLines[i - 1])) out.push(i); return out; };
 function hitsOf(words, label) {
   const hit = new Map();
   for (const w of words) if (rare(w)) for (const c of checksWith(w)) if (!hit.has(c)) hit.set(c, `${label}"${w}"`);
@@ -184,7 +190,7 @@ function matchFn(f, lines) {
   let hit = hitsOf(new Set([f.name, ...(lines.length ? wordsOf(nearText(f, lines)) : [])]), '');
   if (hit.size) return hit;
   // 2. A short function: all of it.
-  if (f.to - f.from < SMALL) { hit = hitsOf(wordsOf(f.body), '(its body) '); if (hit.size) return hit; }
+  if (f.end - f.from < SMALL) { hit = hitsOf(wordsOf(f.body), '(its body) '); if (hit.size) return hit; }
   // 3. Its callers, one step then two: each caller's name and the words near where it calls.
   let level = [f], seen = new Set([f.name]);
   for (let step = 0; step < 2; step++) {
@@ -232,16 +238,18 @@ for (const m of appSrc.matchAll(/^import\s+(?:(\w+)|\{([^}]*)\}|\*\s+as\s+(\w+))
 const jsImporters = (mod) => readdirSync(join(hubDir, 'js')).filter((f) => f.endsWith('.js') && read(`hub/js/${f}`).includes(`from './${mod}.js'`)).map((f) => f.slice(0, -3));
 
 const moduleMap = flag('--no-map') ? null : readMap();
+const topLines = [];
 const touched = new Map();   // app.js function -> { why, lines: the changed (or using) lines in it }
 const markFns = (list, why, linesOf = () => []) => { for (const f of list) { if (!touched.has(f)) touched.set(f, { why, lines: [] }); touched.get(f).lines.push(...linesOf(f)); } };
 
-const EVERYTHING = [/^hub\/sw\.js$/, /^hub\/local\.js$/, /^hub\/vault\.js$/, /^hub\/package-lock\.json$/, /^hub\/test\/phone-bars\.mjs$/, /^hub\/engine\.mjs$/, /^server-cpp\/(src|Makefile)/, /^start\.sh$/, /^sample\//];
+const EVERYTHING = [/^hub\/sw\.js$/, /^hub\/local\.js$/, /^hub\/vault\.js$/, /^hub\/package-lock\.json$/, /^hub\/test\/phone-bars\.mjs$/, /^hub\/test\/cover\.mjs$/, /^hub\/engine\.mjs$/, /^server-cpp\/(src|Makefile)/, /^start\.sh$/, /^sample\//];
 const NOTHING = [/\.md$/i, /\.(png|jpe?g|pdf|txt)$/i, /^SUITE\.html$/, /^\.github\//, /^\.gitignore$/, /(^|\/)LICENSE/];
 
 for (const file of changedFiles) {
   if (NOTHING.some((r) => r.test(file))) continue;
   if (file.startsWith('server-cpp/')) { plan.notes.push(`${file}: the server; also run \`make test\` in server-cpp/ (this does not build it)`); }
   if (EVERYTHING.some((r) => r.test(file))) { everything(`${file} is under everything`); for (const n of quickFor(file)) wantQuick(n, `names ${file}`); continue; }
+  if (file === 'hub/test/map.mjs') plan.notes.push('test/map.mjs changed: test:changed reads the map through it; check `npm run test:changed -- --list` and `npm run test:map -- --say`');
   if (file === 'hub/package.json') { plan.notes.push('hub/package.json changed: scripts only run nothing; if a dependency changed, use --all'); }
   if (!file.startsWith('hub/')) continue;
   for (const n of quickFor(file)) wantQuick(n, `names ${file}`);
@@ -250,20 +258,36 @@ for (const file of changedFiles) {
     for (const line of changedLines(file)) {
       const f = fnAt(line);
       if (f) markFns([f], `line ${line} changed`, () => [line]);
-      else plan.unmatched.push(`app.js line ${line}, outside any function`);
+      else topLines.push(line);
+    }
+    // Top-level lines: by the names on and near them; matching nothing, said.
+    for (const line of topLines) {
+      const near = appLines.slice(Math.max(0, line - 1 - NEAR), line + NEAR).join('\n');
+      const hit = hitsOf(wordsOf(near), `app.js line ${line} (top level): `);
+      if (!hit.size) { if ((appLines[line - 1] || '').trim() && !/^\s*\/\//.test(appLines[line - 1])) plan.unmatched.push(`app.js line ${line}, outside any function`); continue; }
+      for (const [c, w] of hit) want(c, w);
     }
   } else if (/^js\/[\w-]+\.js$/.test(rel)) {
     const mod = rel.slice(3, -3), mods = new Set([mod]);
+    // The map measures functions run, not tables read: a change outside the module's functions is matched by names.
+    const modLines = read(file).split('\n'), modFns = [];
+    modLines.forEach((l, i) => { if (/^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\b/.test(l)) modFns.push(i + 1); });
+    const inFns = changedLines(file).every((n) => { const st = modFns.filter((a) => a <= n).pop(); return st && n <= endOf(modLines, st, modLines.length) && n > st; });
+    const before = plan.checks.size;
     for (let grew = true; grew;) { grew = false; for (const m of [...mods]) for (const i of jsImporters(m)) if (!mods.has(i)) { mods.add(i); grew = true; } }
     for (const m of mods) {
       // Measured: the checks that ran anything of the module, when they are few.
       const unit = `js/${m}.js`, ranIt = moduleMap?.knows(unit) ? checks.filter((c) => moduleMap.ran(`${c.suite}/${c.name}`, unit)) : null;
-      if (ranIt && ranIt.length && ranIt.length <= moduleMap.size * 0.2) { for (const c of ranIt) want(c, `ran ${unit} (measured)`); for (const c of checks) if (!moduleMap.has(`${c.suite}/${c.name}`) && c.text.includes(`${m}.js`)) want(c, `names ${unit}`); continue; }
+      if (inFns && ranIt && ranIt.length && ranIt.length <= moduleMap.size * 0.2) { for (const c of ranIt) want(c, `ran ${unit} (measured)`); for (const c of checks) if (!moduleMap.has(`${c.suite}/${c.name}`) && c.text.includes(`${m}.js`)) want(c, `names ${unit}`); continue; }
       const names = imports.get(m) || [];
       const res = names.map((n) => new RegExp(`\\b${n.replace(/\$/g, '\\$')}\\b`));
-      markFns(fns.filter((f) => res.some((r) => r.test(f.body))), `uses js/${m}.js${m === mod ? '' : ` (which uses js/${mod}.js)`}`, (f) => { const out = []; for (let i = f.from; i <= f.to; i++) if (res.some((r) => r.test(appLines[i - 1]))) out.push(i); return out; });
+      markFns(fns.filter((f) => res.some((r) => r.test(f.body))), `uses js/${m}.js${m === mod ? '' : ` (which uses js/${mod}.js)`}`, (f) => { const out = []; for (let i = f.from; i <= f.end; i++) if (res.some((r) => r.test(appLines[i - 1]))) out.push(i); return out; });
       for (const c of checks) if (c.text.includes(`${m}.js`)) want(c, `names js/${m}.js`);
+      // Loaded when first needed (`import('/js/memo.js')`): the functions that load it.
+      const dyn = new RegExp(`import\\(\\s*['"\`](?:\\.|)/js/${m}\\.js`);
+      markFns(fns.filter((f) => dyn.test(f.body)), `loads js/${m}.js`, (f) => { const out = []; for (let i = f.from; i <= f.end; i++) if (dyn.test(appLines[i - 1])) out.push(i); return out; });
     }
+    if (plan.checks.size === before && ![...touched.values()].some((t) => t.why.includes(`js/${mod}.js`))) plan.unmatched.push(`${rel}: no check reaches it`);
   } else if (/^apps\//.test(rel)) {
     const stem = rel.split('/').pop().replace(/\.\w+$/, ''), loose = stem.toLowerCase().replace(/[-_]/g, '');
     let any = false;
@@ -332,7 +356,7 @@ for (const [f, { why, lines }] of touched) {
 // What matched nothing runs the general parts, and is said.
 const GENERAL = [['offline', 'kept'], ['browser', 'starts'], ['browser', 'file list']];
 if (plan.unmatched.length) for (const [s, n] of GENERAL) { const c = checks.find((x) => x.suite === s && x.name === n); if (c) want(c, 'general part, for what matched nothing'); }
-if (ALL || (!fork && base === null)) { everything('--all'); for (const n of quickTests) wantQuick(n, '--all'); }
+if (ALL || !fork) { everything('--all'); for (const n of quickTests) wantQuick(n, '--all'); }
 
 // ---- say it, then run it -----------------------------------------------------------------------------------------
 const bySuite = (s) => [...plan.checks].filter(([c]) => c.suite === s && !plan.allOf.has(s));
@@ -357,6 +381,7 @@ if (LIST) process.exit(0);
 // and one line of counts are printed (28 November 2026: a full browser run prints about 130 KB of "ok" lines, which a
 // thread reads in full each time). --verbose prints everything as before.
 const logDir = join(repo, 'server-cpp', 'build', 'test-logs'), stampFile = join(logDir, 'last.json');
+const hubdPath = process.env.HUBD || join(repo, 'server-cpp', process.platform === 'win32' ? 'hubd.exe' : 'hubd');
 mkdirSync(logDir, { recursive: true });
 // What is known to fail before any change (test/known-failures.json): named in the summary and not counted against
 // the change, so a thread does not look into it again. A failure not listed there is this change's until shown otherwise.
@@ -367,7 +392,8 @@ const stateKey = () => {
   const h = createHash('sha256');
   h.update(fork + '\n' + (git('diff', fork || 'HEAD') || ''));
   for (const f of (git('ls-files', '--others', '--exclude-standard') || '').split('\n').filter(Boolean)) { h.update(f + '\n'); try { h.update(readFileSync(join(repo, f))); } catch { /* gone meanwhile */ } }
-  for (const f of ['server-cpp/hubd', 'server-cpp/hubd.exe']) try { const st = statSync(join(repo, f)); h.update(`${f} ${st.size} ${st.mtimeMs}`); } catch { /* not built */ }
+  h.update(`HUBD=${process.env.HUBD || ''} HUB_TEST_BROWSER=${process.env.HUB_TEST_BROWSER || ''}\n`);
+  try { const st = statSync(hubdPath); h.update(`${hubdPath} ${st.size} ${st.mtimeMs}`); } catch { /* not built */ }
   return h.digest('hex');
 };
 const last = (() => { try { return JSON.parse(readFileSync(stampFile, 'utf8')); } catch { return null; } })();
@@ -379,25 +405,30 @@ if (!QUICK) {
   else { const names = bySuite('browser').map(([c]) => c.name); if (names.length) steps.push({ id: 'browser:' + names.join('|'), label: `browser: ${names.length} check(s)`, argv: ['test/browser.mjs', ...names], suite: 'browser', names }); }
   if (plan.allOf.has('offline')) steps.push({ id: 'offline:all', label: 'server off: all', argv: ['test/offline.mjs'], suite: 'offline' });
   else { const parts = bySuite('offline').map(([c]) => c.name); if (parts.length) steps.push({ id: 'offline:' + parts.join(','), label: `server off: ${parts.join(',')}`, argv: ['test/offline.mjs'], env: { HUB_TEST_ONLY: parts.join(',') }, suite: 'offline', names: parts }); }
-  for (const s of WHOLE) if (plan.allOf.has(s) || bySuite(s).length) steps.push({ id: s, label: s, argv: [`test/${s}.mjs`], suite: s });
+  for (const s of WHOLE) if (plan.allOf.has(s) || bySuite(s).length) steps.push({ id: s, label: s, argv: [`test/${s}.mjs`], suite: s, names: [s] });
 }
 // Nothing changed since a run of the same checks: say what it found rather than run it again (--again runs anyway).
 const sameRun = last && last.key === key && !flag('--again');
-// --failed: only what failed in the last run (the browser suite by its checks' names; the others whole).
+// --failed: only what failed in the last run, as it was run then (the browser suite by the names of the checks that
+// failed), whatever the plan is now; what is not run again stays remembered as failed.
 if (flag('--failed')) {
   if (!last) { say('test:changed --failed: no run remembered here; run without it first.'); process.exit(1); }
-  const bad = new Map(last.results.filter((r) => !r.ok).map((r) => [r.id, r]));
-  for (let i = steps.length - 1; i >= 0; i--) {
-    const st = steps[i], was = bad.get(st.id) || [...bad.values()].find((r) => r.suite === st.suite && st.suite !== 'quick');
-    if (!was) { steps.splice(i, 1); continue; }
-    if (st.suite === 'browser' && was.failed?.length) { st.argv = ['test/browser.mjs', ...was.failed]; st.label = `browser: the ${was.failed.length} that failed`; st.names = was.failed; }
+  steps.length = 0;
+  for (const r of last.results.filter((x) => !x.ok)) {
+    if (!r.argv) continue;
+    const browserNames = r.suite === 'browser' && r.failed?.length && r.complete ? r.failed : null;
+    steps.push({ id: r.id, label: browserNames ? `browser: the ${browserNames.length} that failed` : r.label, argv: browserNames ? ['test/browser.mjs', ...browserNames] : r.argv, env: r.env, suite: r.suite, names: browserNames || r.names });
   }
   if (!steps.length) { say('test:changed --failed: nothing failed in the last run.'); process.exit(0); }
 }
-// The end-to-end suites start the server: say so once when it is not built, rather than fail each of them.
-if (steps.some((st) => st.suite !== 'quick') && !existsSync(process.env.HUBD || join(repo, 'server-cpp', process.platform === 'win32' ? 'hubd.exe' : 'hubd'))) {
-  say('\ntest:changed: the server is not built (server-cpp/hubd), and the end-to-end checks need it. Run `npm run setup` once (libraries, mbedTLS where missing, the server), then this again; --quick runs the Node checks alone.');
-  process.exit(2);
+// The end-to-end suites start the server: say so once when it is not built, or older than its source (a pass on an old
+// server would be remembered as this tree's), rather than run them.
+if (steps.some((st) => st.suite !== 'quick')) {
+  const built = (() => { try { return statSync(hubdPath).mtimeMs; } catch { return 0; } })();
+  const newest = (dir) => { let t = 0; try { for (const f of readdirSync(join(repo, dir))) { try { t = Math.max(t, statSync(join(repo, dir, f)).mtimeMs); } catch { /* gone */ } } } catch { /* none */ } return t; };
+  const source = process.env.HUBD ? 0 : Math.max(newest('server-cpp/src'), (() => { try { return statSync(join(repo, 'server-cpp', 'Makefile')).mtimeMs; } catch { return 0; } })());
+  if (!built) { say('\ntest:changed: the server is not built (server-cpp/hubd), and the end-to-end checks need it. Run `npm run setup` once (libraries, mbedTLS where missing, the server), then this again; --quick runs the Node checks alone.'); process.exit(2); }
+  if (source > built) { say('\ntest:changed: server-cpp/hubd is older than its source: `npm run build`, then this again (the user\'s own hub on Windows: `npm run test:own:win`, and HUBD=server-cpp/build/hubd-own).'); process.exit(2); }
 }
 const node = process.execPath, results = [];
 const runStep = (st) => {
@@ -411,10 +442,16 @@ const runStep = (st) => {
   // The browser suite names each check ("FAIL  name (1.2 s)"); the others say FAIL on the line of what failed.
   const failedChecks = st.suite === 'browser' ? lines.map((l) => /^FAIL {2}(.*) \(\d+(?:\.\d+)? s\)$/.exec(l)?.[1]).filter(Boolean) : [];
   const failLines = lines.filter((l) => /^\s*FAIL\b/.test(l) || /^(page error|could not run)/.test(l));
+  // Counted as only known failures when the suite ended as a failure ends (exit 1, not a crash or a signal), said it ran
+  // all it was asked to (the browser suite's last line, "FAIL: k of N checks", with k the failures it named), and every
+  // one that failed is listed. A suite with no parts is known only when the whole of it is listed; the server-off parts
+  // only when every part run is.
+  const summary = lines.map((l) => /^FAIL: (\d+) of (\d+) checks/.exec(l)).find(Boolean);
+  const complete = st.suite === 'browser' && r.status === 1 && !!summary && Number(summary[1]) === failedChecks.length && !lines.some((l) => /^could not run/.test(l));
   const mine = st.suite === 'browser' ? failedChecks.filter((n) => !knownFor('browser', n)) : null;
-  const wholeKnown = st.suite !== 'browser' && r.status !== 0 && (st.names || [st.suite]).every((n) => knownFor(st.suite, n));
-  const ok = r.status === 0 || (st.suite === 'browser' && failedChecks.length > 0 && mine.length === 0) || wholeKnown;
-  const res = { id: st.id, suite: st.suite, label: st.label, ok, secs: Math.round((Date.now() - t) / 1000), failed: failedChecks, knownOnly: ok && r.status !== 0, at: new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC', log: VERBOSE ? '' : relative(repo, log) };
+  const wholeKnown = st.suite !== 'browser' && st.suite !== 'quick' && r.status === 1 && !!st.names?.length && st.names.every((n) => knownFor(st.suite, n));
+  const ok = r.status === 0 || (complete && failedChecks.length > 0 && mine.length === 0) || wholeKnown;
+  const res = { id: st.id, suite: st.suite, label: st.label, argv: st.argv, env: st.env, names: st.names, complete, ok, secs: Math.round((Date.now() - t) / 1000), failed: failedChecks, knownOnly: ok && r.status !== 0, at: new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC', log: VERBOSE ? '' : relative(repo, log) };
   results.push(res);
   say(`${ok ? (res.knownOnly ? 'known' : 'pass ') : 'FAIL '} ${st.label} (${res.secs} s)${res.knownOnly ? ': only what test/known-failures.json lists failed' : ''}`);
   if (!VERBOSE && r.status !== 0) {
@@ -431,6 +468,6 @@ say('\n== test:changed');
 say(results.length ? (failed ? `${failed} of ${results.length} failed` : `all ${results.length} passed${knownOnly.length ? ` (${knownOnly.length} with only known failures: ${knownOnly.map((r) => r.failed.length ? r.failed.join(', ') : r.label).join('; ')})` : ''}`) : 'nothing ran');
 if (failed) say('  next: fix, then `npm run test:changed -- --failed` runs only what failed.');
 // Remembered for --failed and for "nothing changed since": passes of this state are kept across runs of it.
-const kept = last && last.key === key ? last.results.filter((r) => !results.some((x) => x.id === r.id)) : [];
+const kept = !last ? [] : last.results.filter((r) => !results.some((x) => x.id === r.id) && (last.key === key || (flag('--failed') && !r.ok)));   // a failure not run again stays one
 writeFileSync(stampFile, JSON.stringify({ key, results: [...kept, ...results] }, null, 1));
 process.exitCode = failed ? 1 : 0;

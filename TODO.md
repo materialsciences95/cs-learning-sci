@@ -1,3 +1,33 @@
+## Only the necessary checks, per thread (28 November 2026, asked)
+
+Asked: "Need a thread dedicated to sorting out the testing suites, to reduce the amount of time running tests per feature, per thread we make here as it expends usage and has to be managed. Theres already a command to start doing this, but evaluate it and see where else this general issue whether its testing or something else is contributing to this. The testing is necessary but I only want to run the necessary tests, even on ultracode multi-agent independent review mode." The rules threads follow are in `CLAUDE.md`, "Checks: only what a change needs" and "Large files: search, do not read whole".
+
+**What was found.**
+- [x] `test:changed` (24 November 2026) guessed from names, over whole function bodies and whole callers. On the 19 commits of `claude/new-system` from 24 to 28 November that changed `hub/`, it picked 20 to 88 of about 125 browser checks for most and the whole of `test:offline` for six (any changed line of `offline.mjs` outside a part's function ran all 39 parts). On the 21 commits that changed code and a check together, only 65% of the checks the commit itself touched were picked from its code change alone (measured with a copy of the script that ignores changed test files: `CODE_ONLY`, in the thread's scratch folder, not committed): the guess was both too wide and blind to a third.
+- [x] It ran `test/apps.mjs` as a "quick" Node check whenever `app.js` or `index.html` changed: it starts the hub and a browser twice. And it missed the `internallinks` part of `test:offline` altogether (its line is `if (runs('internallinks')) { … }`, which the pattern did not read).
+- [x] Every run printed every `ok` line: a whole browser run is about 130 KB, a whole `test:offline` more, read back by the thread each time.
+- [x] `test/service-worker.mjs` had failed on `main` since the shell list grew (it counted 11 fetches at install and answered the engine's manifest with the same bytes as any file); it was in no script and not in CI, so threads met it and looked into it again.
+- [x] A fresh container has no `node_modules`, no `hubd` and no mbedTLS 3; each thread worked out the build again (`make mbedtls` existed, but nothing said to use it).
+- [x] Review "modes" (several reviewers, each finding verified) ran suites from each reviewer; nothing said not to.
+- [x] `CLAUDE.md` is about 29,000 tokens and is loaded whole by every thread and every subagent: the largest fixed cost there is. The other docs threads read whole: `TODO.md` about 190,000, `REVIEW.md` 120,000, `hub/README.md` 50,000.
+
+**What was done.**
+- [x] `npm run setup` (`node start.mjs setup`, and `setup:win`): the libraries, mbedTLS 3.6.2 into `server-cpp/build/mbedtls` where the system has none (`make mbedtls`), the server; about a minute in a fresh container, nothing when done.
+- [x] The map: `hub/test/cover.mjs` turns on Chromium's JS coverage for every page the end-to-end suites open, under the check (browser) or part (offline) running, when `HUB_TEST_COVER` is set, and nothing otherwise; `npm run test:map` (`hub/test/map.mjs`) runs every suite so and writes `hub/test/coverage-map.json` (for each check, a bit for each top-level function of `app.js` and each `js/` module it ran). `test:changed` picks from it first: a function run by at most a fifth of the checks picks exactly those; one run by more is narrowed by the names near the changed lines; anything newer than the map falls back to names.
+- [x] The names fallback narrowed: the words on and near the changed lines, then a short function's body, then the lines in callers that call it (not their whole bodies). A changed line of `offline.mjs` or `browser.mjs` outside a check maps to the checks using that helper, the part it runs, or nothing for a comment or an import.
+- [x] `apps` is an end-to-end suite of `test:changed` like `playback`, `versions`, `clips`; `internallinks` is a part.
+- [x] Output: one line a suite and the FAIL lines; the whole of it in `server-cpp/build/test-logs/`. `--failed` runs only what failed. The same tree after a pass says so and runs nothing (`last.json`; `--again`). `hub/test/known-failures.json` lists what fails on the base: shown as `known`, not counted.
+- [x] `test/service-worker.mjs` fixed (counts from `SHELL` and `AT_START`), `npm run test:service-worker`.
+- [x] `CLAUDE.md`: "Checks: only what a change needs" (when to run what; `--all` once per joint pull request; reviewers read and do not run; pictures once) and "Large files: search, do not read whole".
+- [ ] Measured: MEASURED
+
+**Left.**
+- [ ] `CLAUDE.md` as a router (asked 28 November 2026, "Do it later, separately"; and: "CLAUDE may be able to be a centralized hub to send agents to reviews and directions for whatever feature/aspect theyre looking for"): keep the rules in it and move each feature's notes (the Layout bullets, about 25,000 tokens) to a file of their own, with one line per feature pointing to its section, its `REVIEW.md` numbers and the UX index (`/mnt/project-files/ux-context/README.md`). Its own thread, after the joint pull request with this work merges: every thread edits `CLAUDE.md`, so moving it while others run makes conflicts.
+- [ ] The map goes stale as code moves: whoever makes a joint pull request runs `npm run test:map` and commits the map (`CLAUDE.md` says so). A function the map does not know is matched by names, so a stale map runs more, not less; but a function whose callers changed is still matched by what it ran before.
+- [ ] Not tried on Windows or macOS (`test:map` needs Chromium's coverage, which Playwright gives on any of them).
+- [ ] An environment setup script that runs `npm run setup` before a thread starts would make even the minute free; it is a change to the user's cloud environment, so it is theirs to make (Project settings, Cloud environment, Setup script).
+- [ ] CI runs everything on every pull request, as before (Actions could not start jobs on 28 November 2026).
+
 ## The Studio's Ideas, and clips from any page (28 November 2026, asked; `REVIEW.md` 222)
 
 Asked: "Review the Ideas section in Studio, evaluate the UX of studio as a whole, see if it should be pulled out", then "Review its implementation first, bug free and good UX/UI", then, of the review's order of work, "Do all that pls". The review's answer: the Studio stays in the hub (it is four rules over tags and Kinds, with nothing of its own to carry out), what moves is capture, to the whole hub.
@@ -2873,7 +2903,7 @@ The browser and server-off suites take about an hour whole. `hub/test/changed.mj
 - [x] Reads the changes since `claude/new-system` (else `main`), maps a changed `app.js` function, `js/` module, `index.html` line, app page or test to the Node checks, the browser checks (by name) and the `test:offline` parts (`HUB_TEST_ONLY`) that reach it, by name-like words in strings and the functions a check names, through callers if needed; the service worker, `local.js`, `vault.js`, the lockfile, `sample/` and the server run everything. `--list`, `--all`, `--quick`, `--base`.
 - [x] Documented: `hub/README.md`, `CLAUDE.md` ("The reader on a phone, offline").
 - Checked: the plan for seven earlier commits of this branch looked sensible by reading (a tab-bar button change: the tab and keys checks, not 100+; a `package.json`/`sw.js` change: everything); the quick checks run through it; the end-to-end suites it picks were not run here (the server is not built in this container). Not tried on Windows.
-- [ ] It is a guess from names: a check reaching code by a path no name shows is missed. CI still runs everything. If it misses one in use, add that word to the check (a string or a comment naming the function), not a case in the script.
+- [x] It was a guess from names: a check reaching code by a path no name shows was missed (about a third, measured). Since 28 November 2026 it picks from a measured map first ("Only the necessary checks, per thread", at the top); names are the fallback for what the map does not know.
 
 
 ### A line found's ⋯ and → (25 November 2026, asked: "the nav/search closes … it wont let me open the gauntlet pages context menu really from the search")

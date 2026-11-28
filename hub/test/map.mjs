@@ -10,7 +10,7 @@
 // code. A map that is behind is safe: a function or a check it does not know is matched by names as before, and
 // test:changed says how many of the changed functions the map knew.
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -42,19 +42,26 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   for (const s of run) {
     rmSync(join(dir, s + '.json'), { force: true });
     console.log(`test:map: ${s}…`);
-    const t = Date.now(), r = spawnSync(process.execPath, [`test/${s}.mjs`], { cwd: hubDir, env: { ...process.env, HUB_TEST_COVER: dir }, encoding: 'utf8', maxBuffer: 1 << 28 });
-    writeFileSync(join(dir, s + '.log'), (r.stdout || '') + (r.stderr || ''));
+    // The suite's output goes straight to its log (HUB_TEST_LIVE: test:offline prints each check as it is made), so a
+    // long run can be followed with `tail` and nothing of it is held here.
+    mkdirSync(dir, { recursive: true });
+    const fd = openSync(join(dir, s + '.log'), 'w');
+    const t = Date.now(), r = spawnSync(process.execPath, [`test/${s}.mjs`], { cwd: hubDir, env: { ...process.env, HUB_TEST_COVER: dir, HUB_TEST_LIVE: '1' }, stdio: ['ignore', fd, fd] });
+    closeSync(fd);
     console.log(`          ${r.status === 0 ? 'passed' : 'FAILED (its checks are in the map as far as they ran; see server-cpp/build/cover/' + s + '.log)'} in ${Math.round((Date.now() - t) / 1000)} s`);
     if (r.status !== 0) failed.push(s);
   }
-  // Put together: the suites just run, and what the map held of the others.
+  // Put together: what the map held, then each check the suites just run left, over it. A check that left nothing this
+  // time (its suite failed to start, or it was not run) keeps what the map knew of it.
   const old = readMap(), per = new Map();
-  if (old) for (const c of Object.keys(old.checks)) if (!run.includes(c.split('/')[0])) per.set(c, old.units.filter((u) => old.ran(c, u)));
+  if (old) for (const c of Object.keys(old.checks)) per.set(c, old.units.filter((u) => old.ran(c, u)));
+  let fresh = 0;
   for (const s of run) {
     const f = join(dir, s + '.json');
-    if (!existsSync(f)) { console.log(`test:map: ${s} left nothing (not Chromium, or it did not start): not in the map`); continue; }
-    for (const [name, list] of Object.entries(JSON.parse(readFileSync(f, 'utf8')))) per.set(`${s}/${name}`, list);
+    if (!existsSync(f)) { console.log(`test:map: ${s} left nothing (not Chromium, or it did not start): what the map had of it is kept`); continue; }
+    for (const [name, list] of Object.entries(JSON.parse(readFileSync(f, 'utf8')))) { per.set(`${s}/${name}`, list); fresh++; }
   }
+  if (!fresh) { console.log('test:map: no suite left anything; the map is left as it was'); process.exit(1); }
   const units = [...new Set([...per.values()].flat())].sort(), at = new Map(units.map((u, i) => [u, i]));
   const checks = {};
   for (const [c, list] of [...per].sort(([a], [b]) => (a < b ? -1 : 1))) { const bits = Buffer.alloc((units.length + 7) >> 3); for (const u of list) { const i = at.get(u); bits[i >> 3] |= 1 << (i & 7); } checks[c] = bits.toString('base64'); }
