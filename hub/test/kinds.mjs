@@ -17,6 +17,7 @@ check(k('voice memos/memo.m4a') === 'music' && k('Music/Voice memos/a.mp3') === 
 check(k('Focus Aid clips/laptop/clip.md') === 'clip', 'a file under "Focus Aid clips/" is a clip');
 check(k('notes/Focus Aid clips/a.md') === 'document', 'a folder of that name elsewhere is not');
 check(k('Clips/a quick line.md') === 'clip' && k('notes/Clips/a.md') === 'document', 'a line typed in the Studio\'s Ideas, under "Clips/", is a clip; a folder of that name elsewhere is not');
+check(k('Clips/take 3.mp4') !== 'clip' && k('Clips/a picture.png') !== 'clip' && k('Clips/A LINE.MD') === 'clip', 'only a markdown file under "Clips/" is a typed clip: a video or a picture kept there is what it is');
 check(k('a.png') === 'picture' && k('a.JPG') === 'picture' && k('a.mp4') === 'video' && k('a.webm') === 'video', 'pictures and video');
 check(k('saved/page.html') === 'web' && k('a.htm') === 'web' && k('crawl.wacz') === 'web' && k('x.warc') === 'web', 'HTML and web archives are Web archive');
 check(k('links.json', { links: true }) === 'web' && k('links.txt', { links: true }) === 'web', 'a file of saved links is Web archive');

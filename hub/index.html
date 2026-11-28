@@ -2495,10 +2495,31 @@
   .syncActs { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 4px; }
   .syncPairs { margin: 8px 0; padding-left: 20px; overflow-wrap: anywhere; }
   .musicBar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 12px; }
-  /* The Studio's clips (24 November 2026, asked): a line typed beside "Record an idea", and the lines kept, in Ideas. */
-  .musicBar .clipLine { flex: 1 1 220px; min-width: 0; }
-  ul.clipLines { margin: 8px 0 12px; padding-left: 16px; }
-  ul.clipLines li { margin: 4px 0; overflow-wrap: anywhere; }
+  /* Clips (24 November 2026, asked; from any page, 28 November 2026): the bar that writes one (its box over "Record…"
+     and "Clip it" on a phone, a line with them on a computer), the dialog with the same box, and the clips kept, a
+     line each: its first words, when, its keep mark. A finger's sizes under (pointer: coarse). */
+  .clipBar { align-items: flex-start; }
+  .clipBar .clipLine { flex: 1 1 220px; min-width: 0; }
+  .clipBar .clipSaid { flex: 1 1 100%; margin: 0; }
+  textarea.clipLine { box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--rule); border-radius: var(--r-ctl); background: var(--paper); color: var(--ink); font: 16px/1.4 var(--body); resize: vertical; }
+  .clipSaid { color: var(--muted); font: 14px var(--head); }
+  .clipSaid.bad { color: var(--bad); }
+  .clipAsk textarea.clipLine { display: block; width: 100%; min-height: 120px; margin: 8px 0; }
+  .clipAsk .memoBtns { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 4px; }
+  .clipAsk .memoBtns button { min-height: 44px; min-width: 88px; }
+  ul.clipLines { list-style: none; margin: 8px 0 12px; padding: 0; border-top: 1px solid var(--rule); }
+  ul.clipLines li.clipRow { display: flex; align-items: center; gap: 8px; min-height: 40px; border-bottom: 1px solid var(--rule); }
+  .clipRow > .clipGo { flex: 1; min-width: 0; padding: 6px 4px; border: 0; border-radius: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+  .clipRow .cwords { display: flex; flex-direction: column; min-width: 0; }
+  .clipRow .cwords b { font: 500 15px/1.3 var(--head); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .clipRow .cwords small { color: var(--muted); font: 12px/1.3 var(--head); }
+  .clipRow > .clipGo:hover b { color: var(--accent); }
+  @media (max-width: 760px), (pointer: coarse) {
+    .clipBar .clipLine { flex-basis: 100%; min-height: 64px; }
+    .clipBar > button { min-height: 44px; flex: 1 1 0; }
+    ul.clipLines li.clipRow { min-height: 56px; }
+    .clipRow .cwords b { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 16px; }
+  }
   .musicPage + h5.musicTags, .booksPage + h5.musicTags, .kindPage + h5.musicTags { margin: 16px 0 8px; }
   .kindPage + h5.musicTags { font: 400 var(--fs-xs) var(--head); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }   /* under the collections: headed as they are */
   /* The collections first on a Kind's page and a tag's (collsHolding; 24 November 2026, asked): a heading of their own, then the tags'. */

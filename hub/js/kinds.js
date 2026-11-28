@@ -48,7 +48,9 @@ const WEB = /\.(html?|xhtml|mhtml?|wacz|warc|webarchive)$/i;
 export function kindOf(item) {
   const p = String(item?.path || '');
   if (/\.epub$/i.test(p)) return 'book';
-  if (p.startsWith(CLIPS_DIR) || p.startsWith(TYPED_CLIPS_DIR)) return 'clip';
+  // A typed clip is a markdown file there; anything else kept in a folder of that name is what its ending says
+  // (28 November 2026: a video under "Clips/" had left Videos and was drawn in the Studio's Ideas as a line of text).
+  if (p.startsWith(CLIPS_DIR) || (p.startsWith(TYPED_CLIPS_DIR) && /\.md$/i.test(p))) return 'clip';
   if (AUDIO.test(p)) return p.startsWith(MEMOS_DIR) ? 'recording' : 'music';
   if (IMAGE.test(p)) return 'picture';
   if (VIDEO.test(p)) return 'video';

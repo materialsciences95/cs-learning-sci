@@ -1,3 +1,23 @@
+## The Studio's Ideas, and clips from any page (28 November 2026, asked; `REVIEW.md` 218)
+
+Asked: "Review the Ideas section in Studio, evaluate the UX of studio as a whole, see if it should be pulled out", then "Review its implementation first, bug free and good UX/UI", then, of the review's order of work, "Do all that pls". The review's answer: the Studio stays in the hub (it is four rules over tags and Kinds, with nothing of its own to carry out), what moves is capture, to the whole hub.
+
+- [x] A clip's words stay until the clip is kept, and through any redraw or reload: one box wherever a clip is typed (`clipField`), its draft this device's for the workspace (`clipDraft:<root>`), emptied only once the clip read back from storage; a refusal says why under it. The caret goes to the box that takes its place (`clipKeepCaret` in `showGallery`, by pane).
+- [x] The recorder: no lone "Close" over a take not saved; Escape or a press outside saves it (`gateLeave` in `openMemo`).
+- [x] A clip's line (`clipRows`): its true first words (front matter `title`), when, "waiting to be sent", its keep mark, the menu of any file with "Edit…"; newest first, the unsent among them by `pendingAt`.
+- [x] The Studio drawn again when a memo is saved, a tag given or taken, a file sent (`clipsAgain`); its panels kept as left, Ideas open to begin with (`state.studioOpen`); counts by what they are (`STUDIO`'s `one`); no paragraph about the page; Studying's moments 40 a track, the rest said.
+- [x] On a phone: the box the screen's width, 64 px, the buttons 44; nothing wider than the screen.
+- [x] "Write a clip…" in the "+" menu and a page's ⋯, "Record a voice memo…" in ⋯ (`openClip`: a sheet on a phone, its tags by `tagField`, "Record instead").
+- [x] The Clips page: the box and "Written here", lines, over the Kind's tags (`clipPart` in `kindBody`). Only a `.md` under `Clips/` is a typed clip (`kindOf`, `isClip`, `typedClip`).
+- [x] "Edit…" on a clip (`saveClipEdit`): the same file, `id` and `created` kept, sent in place of the hub's only if it is still the version the box was filled from (`replaceScan`, `sendReplace`); a tag taken off a clip is taken out of its file too (`clipUntag`).
+- [x] `npm run test:clips` (`hub/test/clips.mjs`; CI; `test:changed` runs it whole when `clips.mjs` or what it reaches changes).
+- [x] A second review of the change, its findings fixed (`REVIEW.md` 218).
+- [ ] Seen on the iPhone, or in any WebKit: the sheet over the keyboard, the caret in a box drawn again, a long press on a clip's line.
+- [ ] A check of its own for an edit made while the clip's first sending is on its way (`op.again` in `flush`).
+- [ ] A keyboard shortcut and a quick-row button for "Write a clip…": the row is full, so which button gives way is the user's to say.
+- [ ] Music paused while a memo is recorded (the microphone hears it).
+- [ ] An already sent clip, edited with the hub away, shows its new first words in the list at once (now only once sent; its page shows them).
+
 ## Internal links: a new tab or to the side, Gauntlet links in a tab of their own (25 November 2026, asked)
 
 Findings and plan: `docs/threads/internal-links-new-tab-or-side.md`.

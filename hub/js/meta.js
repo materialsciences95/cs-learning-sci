@@ -410,15 +410,15 @@ export function albumsOf(items, { detailsFor = () => ({}), nameOf = (it) => it.p
 }
 
 // ---- the Studio (decided, A): four fixed rules over Kinds and tags, nothing kept of its own -------------------------
-// Each panel: { id, name, kinds, tag?, says }. A thing is in a panel when its Kind is one of `kinds` (any Kind, where
+// Each panel: { id, name, one (what one thing in it is called), kinds, tag?, says }. A thing is in a panel when its Kind is one of `kinds` (any Kind, where
 // `kinds` is null) and, if `tag`, it carries that tag (or one under it). The tags are ordinary tags: nothing is trusted because of them.
 // Songs are Chordbook's (decided 21 November: a song exported from it is a page whose own title is "Chordbook"; the
 // caller says which with `song`), and anything tagged #song.
 export const STUDIO = [
-  { id: 'songs', name: 'Songs', kinds: null, tag: 'song', song: true, says: 'songs exported from Chordbook, and anything tagged #song' },
-  { id: 'ideas', name: 'Ideas', kinds: ['recording', 'clip'], tag: 'idea', says: 'recordings and clips tagged #idea: record one, or type a line as a clip' },
-  { id: 'mine', name: 'My tracks', kinds: ['music'], tag: 'mine', says: 'music tagged #mine' },
-  { id: 'studying', name: 'Studying', kinds: ['music'], tag: 'studying', says: 'music tagged #studying, with each track’s timestamps' },
+  { id: 'songs', name: 'Songs', one: 'song', kinds: null, tag: 'song', song: true, says: 'from Chordbook, or tagged #song' },
+  { id: 'ideas', name: 'Ideas', one: 'idea', kinds: ['recording', 'clip'], tag: 'idea', says: 'voice memos and clips under #idea' },
+  { id: 'mine', name: 'My tracks', one: 'track', kinds: ['music'], tag: 'mine', says: 'music under #mine' },
+  { id: 'studying', name: 'Studying', one: 'track', kinds: ['music'], tag: 'studying', says: 'music under #studying, with its timestamps' },
 ];
 // Which of the Studio's panels a thing is in. `kind`: its Kind's id; `tags`: its tags (lower case); `song`: it is a
 // song exported from Chordbook.

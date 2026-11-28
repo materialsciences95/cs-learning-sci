@@ -183,9 +183,9 @@ async function run(name, phone) {
 
     await start('studio:/');
     const songsSays = () => p.evaluate(() => [...document.querySelectorAll('section.pane details > summary')].map((x) => x.textContent.replace(/\s+/g, ' ').trim()).find((t) => /^Songs/.test(t)) || 'no Songs panel');
-    for (let i = 0; i < 40 && !/1 thing/.test(await songsSays()); i++) await p.waitForTimeout(500);
+    for (let i = 0; i < 40 && !/1 song/.test(await songsSays()); i++) await p.waitForTimeout(500);
     const said = await songsSays();
-    check(/1 thing/.test(said), `the Studio's Songs holds it (${said})`);
+    check(/1 song/.test(said), `the Studio's Songs holds it (${said})`);
     await p.evaluate(() => { const d = [...document.querySelectorAll('section.pane details')].find((x) => /^Songs/.test(x.querySelector(':scope > summary')?.textContent.trim() || '')); if (d) d.open = true; });
     await until(() => [...document.querySelectorAll('section.pane details')].some((x) => /^Songs/.test(x.querySelector(':scope > summary')?.textContent.trim() || '') && /Hub Song/.test(x.textContent)), null, 10000).catch(() => {});
     check(await p.evaluate(() => [...document.querySelectorAll('section.pane details')].some((x) => /^Songs/.test(x.querySelector(':scope > summary')?.textContent.trim() || '') && /Hub Song/.test(x.textContent))), 'named by its file, "Hub Song", not "Chordbook"');
@@ -201,8 +201,8 @@ async function run(name, phone) {
     check(/\*\*riff\*\*/.test(clipText) && /\n.*second line/.test(clipText) && /^---\ntitle: "A riff in D, see the lesson"\ntags: \["idea"\]\nid: "hub-/.test(clipText), `Ctrl+Enter keeps a clip as markdown, its own file named by its words, with front matter as Focus Aid's clips have (${JSON.stringify(clipText.slice(0, 120))})`);
     const listedClip = (await (await fetch(base + '/api/docs')).json()).find((d) => d.path === 'Clips/A riff in D, see the lesson.md');
     check(listedClip?.title === 'A riff in D, see the lesson' && JSON.stringify(listedClip?.tags) === '["idea"]', `the hub reads its title and tag from its front matter, as a Focus Aid clip's (${JSON.stringify(listedClip)})`);
-    await until(() => [...document.querySelectorAll('section.pane ul.clipLines a')].some((a) => /A riff in D/.test(a.textContent)), null, 10000).catch(() => {});
-    check(await p.evaluate(() => [...document.querySelectorAll('section.pane ul.clipLines a')].some((a) => /A riff in D/.test(a.textContent)) && document.activeElement?.classList.contains('clipLine')),
+    await until(() => [...document.querySelectorAll('section.pane ul.clipLines .clipRow b')].some((a) => /A riff in D/.test(a.textContent)), null, 10000).catch(() => {});
+    check(await p.evaluate(() => [...document.querySelectorAll('section.pane ul.clipLines .clipRow b')].some((a) => /A riff in D/.test(a.textContent)) && document.activeElement?.classList.contains('clipLine')),
       'it is listed under the Studio\'s Ideas at once, and the box is ready for the next');
     await shot(phone ? 'studio-clips-phone.png' : 'studio-clips-desktop.png');
     if (!phone) {

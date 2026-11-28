@@ -4827,7 +4827,7 @@ const checks = [
     const tools = await p.evaluate(() => [...document.querySelectorAll('#treeTools button')].filter((b) => b.offsetWidth).map((b) => b.id));
     await p.click('#newBtn');
     const menu = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
-    check(t, tools.join() === 'quickMemoBtn,newBtn' && menu.join('|') === 'Add files…|Scan pages…|Record a voice memo…|Upload a folder…|Make a tag…|Capture a page…', `one “+” over the list, its menu the six ways to add (${tools}: ${menu.join(', ')})`);
+    check(t, tools.join() === 'quickMemoBtn,newBtn' && menu.join('|') === 'Add files…|Scan pages…|Record a voice memo…|Write a clip…|Upload a folder…|Make a tag…|Capture a page…', `one “+” over the list, its menu the six ways to add and page capture (${tools}: ${menu.join(', ')})`);
     // "Capture a page…" opens page capture (another app, SUITE.html's port 8765) in a tab of its own, sending it nothing,
     // once its whole address is shown and "Open" pressed (21 November 2026: every link out asks first; REVIEW.md 152).
     const [opened, shut, said] = await p.evaluate(() => {

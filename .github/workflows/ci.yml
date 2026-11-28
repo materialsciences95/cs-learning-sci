@@ -145,6 +145,10 @@ jobs:
       - name: One version put in place of the others, then opened with the server stopped
         if: success() || failure()
         run: node hub/test/versions.mjs
+      # Clips typed in the hub (the Studio, the Clips page, "Write a clip…"), and the recorder's way out (REVIEW.md 218).
+      - name: Clips typed and kept (a refusal, the hub's process stopped, a memo in Ideas, a clip's menu)
+        if: success() || failure()
+        run: node hub/test/clips.mjs
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
@@ -154,5 +158,6 @@ jobs:
             server-cpp/build/offline-test
             server-cpp/build/playback-test
             server-cpp/build/versions-test
+            server-cpp/build/clips-test
             server-cpp/small.txt
           if-no-files-found: ignore
