@@ -424,7 +424,22 @@ function dressGauntlet(v) {
 let gauntletCss = null;
 const gauntletStyles = () => (gauntletCss ||= import('./js/gauntlet.js').then((m) => m.GAUNTLET_CSS, () => { gauntletCss = null; return null; }));
 // The bar over a Gauntlet page, once it has loaded in `frame`.
-async function gauntletBar(v, frame, d) {
+// Ground Floor (28 November 2026, asked; REVIEW.md 154): the user's practice companion for the Gauntlets, an app on the
+// computer and not part of this repository. The bar over a Gauntlet page has "Practise in Ground Floor": it asks first,
+// showing the whole address (goOutside), then hands the system a groundfloor:// link that names the page's volume and
+// module, which the app opens on once `gf install` has been run there. The link is made from the file's name alone
+// (vol-XI.html, XI-M107.html); the app reads a volume and a module from it and nothing else. Not on a phone: the app
+// is not there.
+function groundFloorLink(path) {
+  const name = String(path || '').split('/').pop();
+  let m = /^vol-([A-Za-z0-9]{1,12})\.html?$/.exec(name);
+  if (m) return `groundfloor://open?volume=${m[1]}`;
+  m = /^([A-Za-z]{1,8})-([A-Za-z]{1,3}\d{1,4}[a-z]?)\.html?$/.exec(name);
+  if (m) return `groundfloor://open?volume=${m[1]}&module=${m[2]}`;
+  m = /^([A-Za-z]{1,8})-/.exec(name);
+  return m ? `groundfloor://open?volume=${m[1]}` : 'groundfloor://open';
+}
+async function gauntletBar(v, frame, d, path) {
   v.body.querySelector(':scope > .pageLook')?.remove();
   v.gauntlet = null;
   // Its own styles: what they set on <html>. Without them (a page of the site uploaded without its assets folder) it
@@ -461,6 +476,12 @@ async function gauntletBar(v, frame, d) {
   pick.onchange = () => { state.gauntletLook = pick.value; save(); views.forEach(dressGauntlet); };
   night.onclick = () => { state.gauntletDark = night.getAttribute('aria-pressed') !== 'true'; save(); views.forEach(dressGauntlet); };
   bar.append(pick, night);
+  if (!phone.matches) {
+    const practise = el('button', '', 'Practise in Ground Floor');
+    practise.title = 'Open this module in Ground Floor, the practice app on this computer (asked first). It needs `gf install` run once there';
+    practise.onclick = () => goOutside(groundFloorLink(path));
+    bar.append(practise);
+  }
   if (!styled) bar.append(el('span', 'pageLookWhy', 'no styles of its own'));
   v.body.prepend(bar);
   v.gauntlet = { d, skin: d.documentElement.dataset.skin === 'classic' ? 'classic' : 'dots', styled, bar, pick, night };
@@ -1731,7 +1752,7 @@ function closeGate() { gate.hidden = true; gate.replaceChildren(); }
 function outsideUrl(href, base = location.href) {
   let url;
   try { url = new URL(href, base); } catch { return null; }
-  if (!/^(https?|mailto|tel):$/.test(url.protocol)) return null;   // javascript:, blob:, data: and the like are not a way out
+  if (!/^(https?|mailto|tel|groundfloor):$/.test(url.protocol)) return null;   // javascript:, blob:, data: and the like are not a way out; groundfloor: is the practice app's (groundFloorLink)
   if (url.origin === location.origin) return null;
   try { if (hub.url && url.origin === new URL(hub.url).origin) return null; } catch {}
   return url;
@@ -1739,14 +1760,16 @@ function outsideUrl(href, base = location.href) {
 function goOutside(href) {
   const url = outsideUrl(href);
   if (!url) return void window.open(href, '_blank', 'noopener');
-  const leave = url.protocol === 'mailto:' ? 'Write an email?' : url.protocol === 'tel:' ? 'Call this number?' : 'Open a link outside the hub?';
+  const app = url.protocol === 'groundfloor:';
+  const leave = url.protocol === 'mailto:' ? 'Write an email?' : url.protocol === 'tel:' ? 'Call this number?' : app ? 'Open Ground Floor?' : 'Open a link outside the hub?';
   showGate(leave, (card) => {
     card.classList.add('outAsk');
-    card.append(el('p', 'sub', url.protocol === 'mailto:' || url.protocol === 'tel:' ? 'This opens another app with:' : 'This opens in a tab of its own:'));
+    card.append(el('p', 'sub', url.protocol === 'mailto:' || url.protocol === 'tel:' || app ? 'This opens another app with:' : 'This opens in a tab of its own:'));
     const at = el('p', 'outUrl', url.href);
     at.title = url.href;
     const go = el('button', 'main', 'Open'), no = el('button', '', 'Cancel');
-    go.onclick = () => { closeGate(); window.open(url.href, '_blank', 'noopener,noreferrer'); };
+    // An app's own address is handed to the system from this page: a tab of its own would stay behind, empty.
+    go.onclick = () => { closeGate(); if (app) location.href = url.href; else window.open(url.href, '_blank', 'noopener,noreferrer'); };
     no.onclick = closeGate;
     card.append(at, go, no);
     queueMicrotask(() => go.focus());
@@ -6626,7 +6649,7 @@ async function drawDoc(pane, hash, keepScroll) {
           v.dress.dataset.page = '1';
           d.head.append(v.dress);
           dressBook(v);
-          if (isGauntlet(d)) gauntletBar(v, frame, d); else { v.gauntlet = null; v.body.querySelector(':scope > .pageLook')?.remove(); }
+          if (isGauntlet(d)) gauntletBar(v, frame, d, path); else { v.gauntlet = null; v.body.querySelector(':scope > .pageLook')?.remove(); }
         } else {
           v.dress = d.createElement('style');
           d.head.append(v.dress);
