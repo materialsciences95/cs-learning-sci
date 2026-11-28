@@ -4590,10 +4590,12 @@ async function flush() {
     while (outbox.length) {
       const op = outbox[0];
       let r = null, f = null;
+      const gen = op.again || 0;   // written again while this is on its way (replaceScan): what was sent is then the older one
       if (op.kind === 'add') r = await call('/api/notes', json('POST', op.at ? { ...op.note, at: op.at } : op.note));
       else if (op.kind === 'set') r = await call('/api/notes/' + op.id, json('PUT', op.at ? { ...op.fields, at: op.at } : op.fields));
       else if (op.kind === 'del') r = await call('/api/notes/' + op.id, json('DELETE'));
       else if (op.kind === 'file') {
+        await clipsMoved;   // a waiting clip whose picture went elsewhere is written again first (clipsFollow)
         f = await idb.get('files', keyOf(op.path));
         // WebKit: a Blob from IndexedDB handed to fetch may fail as one shown from there does (see keptBlob), and the
         // failure would look like the hub being out of reach, for ever: its bytes are read first and sent from memory.
@@ -4612,11 +4614,14 @@ async function flush() {
       }
       if (op.kind === 'file' && (!r || r.ok)) {
         const said = r ? await r.clone().json().catch(() => null) : null, at = said?.same || said?.path || op.path;
+        // Changed on this device while it was on its way (a clip edited, a tag taken off it: replaceScan): what the hub
+        // has now is the version sent, not the one waiting here, which goes in its place next and is not let go of.
+        if (r && f?.blob && at === op.path && (op.again || 0) !== gen) { op.replace = true; op.base = await sha256Of(f.blob); saveLocal(); continue; }
         if (said?.same && said.same !== op.path) { mergedInto(op.path, said.same); mergedNow.push({ from: op.path, to: said.same }); }
         // On the hub now. It stays on this device as a kept copy, so what was added here still opens without the server.
         if (r && f?.blob) await keepSent(at, f.blob, op.replace);
+        pendingFiles = pendingFiles.filter((x) => x.path !== op.path);   // first: while it is still said to wait, it is read from the copy let go of next (docText: a clip opened to edit in that moment was "out of reach")
         await idb.del('files', keyOf(op.path));
-        pendingFiles = pendingFiles.filter((x) => x.path !== op.path);
         sentFile = true;
         // Kept by the hub under a shorter name (its own was too long for the hub's system): a tab showing it follows.
         if (at !== op.path) for (const pane of state.panes) { pane.tabs = pane.tabs.map((t) => (t === op.path ? at : t)); if (pane.active === op.path) pane.active = at; }
@@ -4633,6 +4638,7 @@ async function flush() {
     for (const path of keepAfterList) { keepAfterList.delete(path); if (net.online && allDocs.some((d) => d.path === path)) await keepCopy(path, true); }
     renderTree();
     renderNet();
+    clipsAgain();   // a clip's line says it waits no more, and has its keep mark
   }
 }
 // A file added on this device, sent. The hub never writes over a file it has (`skipped`: POST /api/upload in
@@ -4693,6 +4699,7 @@ async function renamePending(from, to, carry = true) {
   if (!(await idb.readable('files', keyOf(to), { size: rec.blob.size }))) { await idb.del('files', keyOf(to)); return false; }
   await idb.del('files', keyOf(from));
   if (carry) went(from, to);
+  clipsFollow(from, to);
   if (!carry) {
     if (from.startsWith(WR_PICS)) wrRepath(from, to).catch(() => {});
     for (const op of outbox) if (op.kind === 'file' && op.path === from) op.path = to;
@@ -4732,12 +4739,35 @@ async function renamePending(from, to, carry = true) {
   renderNotes();
   return true;
 }
+// A picture written into a clip that waits to be sent, or into a clip's box, follows the picture when it goes elsewhere
+// (the hub had its bytes at another path, or gave it another name): the clip's file is a text fixed when it was kept,
+// and it named `../inbox/pasted ….png`, a picture that would be nowhere (28 November 2026). The waiting clips that
+// name it are written again on this device, read back, before they are sent (flush waits on `clipsMoved`).
+let clipsMoved = Promise.resolve();
+function clipsFollow(from, to) {
+  const refFrom = '](../' + mdRef(from) + ')', refTo = '](../' + mdRef(to) + ')';
+  for (const box of document.querySelectorAll('textarea.clipLine')) if (box.value.includes(refFrom)) { box.value = box.value.split(refFrom).join(refTo); box.dispatchEvent(new Event('input')); }
+  if (clipDraftNow().includes(refFrom)) setClipDraft(clipDraft.split(refFrom).join(refTo));
+  const waiting = pendingFiles.map((f) => f.path).filter((p) => typedClip(p));
+  if (!waiting.length) return;
+  clipsMoved = clipsMoved.then(async () => {
+    for (const path of waiting) {
+      const rec = await idb.get('files', keyOf(path));
+      const text = rec?.blob ? await rec.blob.text() : '';
+      if (!text.includes(refFrom)) continue;
+      const blob = new File([text.split(refFrom).join(refTo)], path.split('/').pop(), { type: 'text/markdown' });
+      const op = outbox.find((o) => o.kind === 'file' && o.path === path);
+      if ((await idb.put('files', { ...rec, blob })) && (await idb.readable('files', keyOf(path), { size: blob.size })) && op?.replace) op.sha = await sha256Of(blob);
+    }
+  }).catch(() => {});
+}
 // A file added here whose bytes the hub had already, at `to` (ORGANIZATION.md, step 4: the same bytes are one item):
 // nothing was written there, so everything that named the waiting file names the hub's instead: its notes and the
 // pictures in notes that show it, the tags it was put under as it was added, its tabs. The copy kept on this device is
 // kept again under `to` by flush (keepSent, read back) before the waiting one is let go.
 function mergedInto(from, to) {
   went(from, to);
+  clipsFollow(from, to);
   const refFrom = '](' + mdRef(from) + ')', refTo = '](' + mdRef(to) + ')';
   const retext = (t) => (typeof t === 'string' ? t.split(refFrom).join(refTo) : t);
   const renote = (n) => { if (!n) return; if (n.doc === from) n.doc = to; n.text = retext(n.text); };
@@ -4789,6 +4819,14 @@ async function keepSent(path, blob, replace = false) {
     if (heldBy.get(path)?.size && !(await endHolds(path))) { shed.add(path); staleShed.add(path); await saveHeld([path]); revokeUnder(path); return; }
     if (held.has(path)) await letGoHold(path);
     const key = keyOf(path), body = WEBKIT ? new Blob([await blob.arrayBuffer()], { type: blob.type }) : blob;
+    // A text (a clip written again) is kept as a text's copy is (keepCopy: its words), or it would not open from here.
+    if (!isBinary(path)) {
+      const text = await blob.text();
+      if ((await idb.put('docs', { key, root: config.root, path, text, ts: Date.now(), changed: Math.floor(Date.now() / 1000) })) && (await idb.readable('docs', key, { length: text.length }))) { records.add(path); keepAfterList.add(path); return; }
+      await idb.del('docs', key);
+      records.delete(path);
+      return;
+    }
     if ((await idb.put('docs', { key, root: config.root, path, blob: body, ts: Date.now() })) && (await idb.readable('docs', key, { size: blob.size }))) { records.add(path); return; }
     await idb.del('docs', key);
     records.delete(path);
@@ -4814,7 +4852,7 @@ setInterval(() => { if (stuck && net.online && !gateOpen()) flush(); }, 30000);
 // Each is kept on this device until sent, so files larger than this device
 // should be asked to hold (200 MB) go by "Upload a folder" (the folder button), which sends straight
 // from the disk. Whatever is left out is listed with the reason, not dropped.
-async function addFiles(fileList, tags = [], dir = 'inbox') {   // `tags`: the dialog's "Tags"; `dir`: the folder they go to (a voice memo's is "Voice memos")
+async function addFiles(fileList, tags = [], dir = 'inbox', { wait = true } = {}) {   // `tags`: the dialog's "Tags"; `dir`: the folder they go to (a voice memo's is "Voice memos"); `wait: false`: back as soon as they are kept on this device, the sending left to go on (a clip: addClip)
   const left = [], added = [];   // what was not taken, and why: said, not dropped quietly; and where each taken one went
   const limit = Math.min(uploadLimit, 200 * 1024 * 1024);   // what the server takes, and at most what this device is asked to hold
   for (const file of fileList) {
@@ -4834,11 +4872,12 @@ async function addFiles(fileList, tags = [], dir = 'inbox') {   // `tags`: the d
     }
     if (!(await idb.readable('files', keyOf(path), { size: file.size }))) { await idb.del('files', keyOf(path)); left.push(`“${name}” did not read back whole from this device's storage: add it again`); continue; }
     askDurable();
-    pendingFiles.push({ path });
+    const at = Math.floor(Date.now() / 1000);   // when it was added here: where it stands among the newest until the hub has listed it (a clip's line)
+    pendingFiles.push({ path, at });
     added.push(path);
     wentTo.delete(path);   // where an earlier file of this name went says nothing of this one
     outbox.push({ kind: 'file', path });
-    allDocs.push({ path, group: dir, title: name, side: false, front: false });
+    allDocs.push({ path, group: dir, title: name, side: false, front: false, pendingAt: at });
     applyLocks();
   }
   if (left.length) { net.said = 'Not added: ' + left.join('; ') + '.'; setTimeout(() => { net.said = ''; renderNet(); }, 10000); }
@@ -4851,6 +4890,9 @@ async function addFiles(fileList, tags = [], dir = 'inbox') {   // `tags`: the d
   saveLocal();
   renderTree();
   renderNet();
+  // Not waited for (a clip): kept here and read back, it is listed at once; on a slow link the sending took half a
+  // minute before the line was drawn (28 November 2026).
+  if (!wait) { flush().then(renderTree, () => {}); return added; }
   await flush();
   renderTree();
   // Where each went: sending may have found its bytes on the hub at another path (mergedInto) or given it another name
@@ -5348,9 +5390,12 @@ async function openMemo({ now = false, tags = [] } = {}) {
   const close = () => { if (rec && rec.state !== 'inactive') return void stopB.click(); letGo(); forget(); closeGate(); };
   closeB.onclick = close;
   showGate('Voice memo', (c) => c.append(card), false);
+  // The dialog gone by another way (another dialog over it) with a take not yet saved: saved, never dropped unasked.
+  gateLeave = () => { if (made && !saving) save(); };
   // Where it may be recorded at all.
   const secure = window.isSecureContext;
-  if (!secure || !navigator.mediaDevices?.getUserMedia) { recB.disabled = true; return say(micRefusal(null, { secure: false, ios, standalone: installed() })); }
+  if (!secure) { recB.disabled = true; return say(micRefusal(null, { secure: false, ios, standalone: installed() })); }
+  if (!navigator.mediaDevices?.getUserMedia) { recB.disabled = true; return say('This browser gives a page no microphone (it has no way to ask for one), though the address is a secure one.'); }
   if (typeof MediaRecorder === 'undefined' || !(format = pickFormat((t) => MediaRecorder.isTypeSupported(t)))) { recB.disabled = true; return say('This browser cannot record sound (it has no recorder for any format the hub keeps).'); }
   // How long it may run, from what the browser reports.
   const measure = async () => {
@@ -5380,6 +5425,7 @@ async function openMemo({ now = false, tags = [] } = {}) {
   };
   recB.onclick = async () => {
     forget();
+    closeB.hidden = false;   // nothing made is left to lose: "Close" is the way out again (the microphone may be refused now)
     if (!(await measure())) return;
     askDurable();   // the memo waits here until sent: ask the browser not to clear this site's storage
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
@@ -5396,6 +5442,9 @@ async function openMemo({ now = false, tags = [] } = {}) {
       chunks = [];
       rec = null;
       recB.hidden = false; pauseB.hidden = stopB.hidden = true; closeB.hidden = false;
+      // With a take waiting, the only ways on are Save, Record again and Discard: a lone "Close" where "Stop" just was
+      // threw the take away at one press (28 November 2026). It is back once the take is saved or discarded.
+      if (made) closeB.hidden = true;
       if (!made) { recB.textContent = 'Record'; return say('Nothing was recorded. ' + (status.textContent.startsWith('Stopped at') ? '' : 'Try again.')); }
       format = { ...format, ext: extFor(type, format) };
       url = URL.createObjectURL(made);
@@ -5424,7 +5473,7 @@ async function openMemo({ now = false, tags = [] } = {}) {
   };
   stopB.onclick = () => { if (rec && rec.state !== 'inactive') { if (rec.state === 'recording') ranFor = elapsed(); started ||= Date.now(); rec.stop(); } };
   againB.onclick = () => { after.hidden = true; recB.hidden = false; recB.textContent = 'Record'; recB.click(); };
-  dropB.onclick = () => { forget(); after.hidden = true; recB.hidden = false; recB.textContent = 'Record'; measure(); };
+  dropB.onclick = () => { forget(); after.hidden = true; recB.hidden = false; closeB.hidden = false; recB.textContent = 'Record'; measure(); };
   // Saved as any added file is: kept on this device, read back whole (addFiles), and only then said to be saved.
   async function save() {
     if (!made || saving) return;
@@ -5441,6 +5490,9 @@ async function openMemo({ now = false, tags = [] } = {}) {
     if (!added.length) return say((net.said !== before && net.said) || 'It could not be kept on this device. It is still here: try Save again.');
     const path = added[0], sent = !isPending(path);
     forget();
+    if (tags.some((t) => lowEq(t, 'idea'))) studioOpen.add('studio:ideas');
+    forgetMembers();
+    clipsAgain();   // the Studio's Ideas (and the Clips page) where open: the memo is there now
     const said = sent ? `Saved: “${name}”, kept on this device and sent to the hub.` : `Saved on this device: “${name}” (read back whole from its storage). It is sent to the hub when it is in reach.`;
     if (!card.isConnected) { net.said = said; renderNet(); setTimeout(() => { net.said = ''; renderNet(); }, 8000); return; }
     // Said in the dialog itself (on a phone the line over the file list is out of sight), with where to go next.
@@ -5450,7 +5502,7 @@ async function openMemo({ now = false, tags = [] } = {}) {
     say(said);
     const openB = el('button', 'main', 'Open it'), anotherB = el('button', '', 'Record another');
     openB.onclick = () => { closeGate(); openDoc(path); };
-    anotherB.onclick = () => { done.remove(); level.hidden = false; btns.hidden = false; recB.hidden = false; recB.textContent = 'Record'; measure(); };
+    anotherB.onclick = () => { done.remove(); level.hidden = false; btns.hidden = false; recB.hidden = false; closeB.hidden = false; recB.textContent = 'Record'; measure(); };
     const done = el('div', 'memoBtns');
     done.append(openB, anotherB);
     btns.hidden = true;
@@ -5594,6 +5646,7 @@ async function replaceScan(path, blob, sha, base, moves) {
   const waiting = outbox.find((op) => op.kind === 'file' && op.path === path);
   if (waiting) {
     waiting.sha = sha;
+    waiting.again = (waiting.again || 0) + 1;   // flush, if it is sending the one before: this one is still to go
     const had = new Set((waiting.notesBefore || []).map((x) => x.id));
     if (waiting.replace) waiting.notesBefore = [...(waiting.notesBefore || []), ...moves.filter((m) => m.before && !had.has(m.id)).map((m) => ({ id: m.id, fields: m.before }))];
   } else outbox.push({ kind: 'file', path, replace: true, base, sha, notesBefore: moves.filter((m) => m.before).map((m) => ({ id: m.id, fields: m.before })) });
@@ -6399,7 +6452,7 @@ async function loadDocs(asked = null) {   // `asked`: the list, already on its w
   if (Array.isArray(serverDocs) && serverDocs.some((d) => keptBy(d?.path))) serverDocs = serverDocs.filter((d) => !keptBy(d?.path));
   // Files added on this device and not yet sent appear in the list too.
   const waiting = pendingFiles.filter((f) => !serverDocs.some((d) => d.path === f.path))
-    .map((f) => ({ path: f.path, group: f.path.split('/').slice(0, -1).join('/'), title: f.path.split('/').pop(), side: false, front: false }));
+    .map((f) => ({ path: f.path, group: f.path.split('/').slice(0, -1).join('/'), title: f.title || f.path.split('/').pop(), side: false, front: false, ...(f.at ? { pendingAt: f.at } : {}), ...(f.tags ? { tags: f.tags } : {}) }));   // a clip waiting keeps its title and its own tags (addClip)
   allDocs = serverDocs.concat(waiting);
   learnGivenNames();
   applyLocks();
@@ -13558,66 +13611,291 @@ function gauntletAppBody(article, pane) {
   box.append(run);
   article.append(box);
 }
+// ---- clips: a thought typed and kept (24 November 2026; made the hub's own, from any page, 28 November 2026, asked) --
+// A clip is typed in one box wherever it is offered: the Studio's bar, the Clips page, and the sheet that "Write a
+// clip…" opens from the "+" menu and a page's ⋯ (openClip). What is typed and not yet kept is this device's draft
+// (`clipDraft`, kept through a reload), so a page drawn again under it (a track's details read, a list from the hub,
+// the redraw after a clip) takes nothing away: the new box has the words, and the caret if the old one had it. The box
+// is emptied only once the clip has read back from this device's storage; a refusal leaves the words and says why.
+// The draft is the workspace's (another workspace opened has its own), written a moment after a letter and at once when
+// emptied (a clip kept: a reload in that moment would have brought its words back as a draft).
+let clipDraft = '', clipDraftRoot = null, clipDraftTimer = 0;
+const clipDraftKey = () => 'clipDraft:' + (config.root || '');
+const clipDraftNow = () => { if (clipDraftRoot !== config.root) { clipDraftRoot = config.root; clipDraft = String(store.get(clipDraftKey()) || ''); } return clipDraft; };
+const setClipDraft = (t) => { clipDraftNow(); clipDraft = t; clearTimeout(clipDraftTimer); const put = () => store.set(clipDraftKey(), clipDraft); if (t) clipDraftTimer = setTimeout(put, 300); else put(); };
+addEventListener('pagehide', () => { if (clipDraftRoot != null) store.set(clipDraftKey(), clipDraft); });
+// Where the caret was in a clip's box on a page that is drawn again: { at, when, pane }. Noted by whatever draws the
+// page, just before the old page goes (showGallery: clipKeepCaret), and taken by that pane's new box alone, only if
+// the reader has not gone to another field meanwhile. Never taken from a press elsewhere, or by a dialog's box.
+let clipCaret = null;
+function clipKeepCaret(pane) {
+  const box = document.activeElement;
+  if (box?.classList?.contains('clipLine') && !box.dataset.edit && views[pane]?.body.contains(box)) clipCaret = { at: [box.selectionStart, box.selectionEnd], when: performance.now(), pane };
+}
+// The boxes of new clips are one draft: what is typed in one is in the others (the Studio beside the Clips page).
+const clipBoxes = (but) => [...document.querySelectorAll('textarea.clipLine:not([data-edit])')].filter((b) => b !== but);
+const typedClip = (p) => typeof p === 'string' && p.startsWith(TYPED_CLIPS_DIR) && /\.md$/i.test(p);
+// `rows`: its height to begin with; `tagsOf()`: what a new clip is put under; `edit`: { path, front } of a clip being
+// changed (its words in `text`: no draft); `done(path)`: once it is kept. → { box (the textarea), keep (its button),
+// said (the line that says what happened), go (keep it now) }.
+function clipField({ rows = 1, tagsOf = () => ['idea'], edit = null, text = '', done = null, label = 'Clip it', pane = null } = {}) {
+  const box = el('textarea', 'clipLine'), keep = el('button', '', label), said = el('p', 'sub clipSaid');
+  box.rows = rows;
+  box.dataset.from = '../';   // a picture's path, as written in a file under Clips/
+  box.placeholder = touch.matches ? 'A thought, a line, a link…' : `A thought, a line, a link… ${keyLabel('mod+enter', MAC)} keeps it`;
+  box.setAttribute('aria-label', edit ? 'The clip’s words' : 'A clip: a thought typed and kept');
+  box.maxLength = 20000;
+  box.value = edit ? text : clipDraftNow();
+  if (edit) box.dataset.edit = '1';
+  keep.type = 'button';
+  keep.title = edit ? 'Keep the clip as it is written now' : 'Keep it as a clip: on this device at once, and on the hub when it answers';
+  said.hidden = true;
+  said.setAttribute('role', 'status');
+  const say = (t, bad = false) => { said.textContent = t; said.hidden = !t; said.classList.toggle('bad', bad); };
+  const fit = () => { box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight + 2, 320) + 'px'; };
+  box.addEventListener('input', () => { fit(); if (!edit) { setClipDraft(box.value); for (const b of clipBoxes(box)) b.value = box.value; } if (!said.hidden) say(''); });
+  // The page drawn again while its box was being typed in: this one takes the caret where it was. Drawn twice in a row
+  // (a tag saved, then the list), the first new box is gone before it had the caret: the second takes it.
+  const nowhere = () => !document.activeElement || document.activeElement === document.body;
+  if (!edit && pane != null && clipCaret && clipCaret.pane === pane && performance.now() - clipCaret.when < 2000) {
+    const caret = clipCaret;
+    let tries = 30;
+    const take = () => {
+      if (!box.isConnected) { if (tries-- > 0 && clipCaret === caret) requestAnimationFrame(take); return; }
+      fit();
+      if (clipCaret !== caret || !nowhere()) return;   // another box took it, or the reader went elsewhere
+      box.focus({ preventScroll: true });
+      try { box.setSelectionRange(...caret.at); } catch { /* not a place in these words */ }
+      clipCaret = null;
+    };
+    queueMicrotask(take);   // in the same turn when the page is drawn in one (nothing typed meanwhile falls between the two boxes)
+  } else requestAnimationFrame(() => { if (box.isConnected && box.value) fit(); });
+  let busy = false;
+  const go = async () => {
+    const words = box.value.trim();
+    if (!words) return box.focus();
+    if (busy) return;
+    if (box.dataset.coming) return say('A picture is still being added to it: a moment.');
+    busy = true;
+    keep.disabled = true;
+    const before = net.said;
+    let path = null, why = '';
+    try { path = edit ? await saveClipEdit(edit, words) : await addClip(words, tagsOf()); } catch (e) { why = e?.message || String(e); }
+    busy = false;
+    keep.disabled = false;
+    if (!path || typeof path !== 'string') {
+      why ||= (typeof path === 'object' && path?.why) || (net.said !== before && net.said) || 'this device would not keep it';
+      say(`Not kept: ${String(why).replace(/^Not added: /, '').replace(/\.$/, '')}. Your words are still here.`, true);
+      return box.focus();
+    }
+    // Emptied only now that it is kept; what was typed on after the press stays.
+    if (!edit) { const rest = box.value.trim() === words ? '' : box.value.replace(words, '').trimStart(); box.value = rest; setClipDraft(rest); for (const b of clipBoxes(box)) b.value = rest; fit(); }
+    done?.(path);
+  };
+  keep.onclick = go;
+  box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); go(); } });
+  markdownKeys(box);
+  // A picture pasted or dropped in: added as the note box's are (notePictures), written in once it is kept; until then
+  // the clip is not kept without it.
+  const pics = async (files) => {
+    box.dataset.coming = String((+box.dataset.coming || 0) + 1);
+    keep.disabled = true;
+    try { await notePictures(files, 'pasted', box); } finally {
+      const n = (+box.dataset.coming || 1) - 1;
+      if (n) box.dataset.coming = String(n); else delete box.dataset.coming;
+      keep.disabled = busy || !!n;
+      if (!edit && box.isConnected) setClipDraft(box.value);
+    }
+  };
+  box.addEventListener('paste', (e) => { const files = pastedPictures(e.clipboardData); if (files.length) { e.preventDefault(); pics(files); } });
+  box.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
+  box.addEventListener('drop', (e) => { const files = [...(e.dataTransfer?.files || [])]; if (!files.some((f) => /^(image|video)\//.test(f.type))) return; e.preventDefault(); e.stopPropagation(); pics(files); });
+  return { box, keep, said, go };
+}
+// The first words of a clip, as its title: its first line that says anything, its markdown's signs taken off, cut at a
+// whole letter (never through an emoji). `safe`: as a file's name may be.
+function clipTitle(words) {
+  const first = words.split('\n').map((l) => l.replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^[\s>#*+-]+|[*_`~]/g, '').trim()).find(Boolean) || '';
+  const cut = (t, n) => [...t].slice(0, n).join('').trim();
+  const title = cut(first.replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' '), 120) || 'Clip';
+  const safe = cut(first.replace(/[\\/:*?"<>|#\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim(), 80).replace(/^\.+/, '').replace(/[. ]+$/, '').trim() || 'clip';
+  return { title, safe };
+}
+// A clip's front matter, written: the same shape as Focus Aid's clips (24 November 2026, asked: "same data type"): its
+// title and tags, then the keys ORGANIZATION.md, Section 12, step 3, proposes for both (`id`, `source`, `created`,
+// `updated`). Each value a JSON string, which YAML reads as it is.
+const clipFront = ({ title, tags, id, created, updated }) => ['---', 'title: ' + JSON.stringify(title), 'tags: ' + JSON.stringify(tags), 'id: ' + JSON.stringify(id), 'source: "hub"', 'created: ' + JSON.stringify(created), 'updated: ' + JSON.stringify(updated), '---', ''].join('\n');
+// A clip kept: a small markdown file of its own under Clips/, named by its first words (a name of the same words gets
+// " 2"), under the tags given (#idea from the Studio), which its front matter says too. Added as any file (addFiles):
+// kept on this device and read back, and back from here then; the sending is not waited for. → its path, or null.
+async function addClip(words, tags = ['idea']) {
+  const { title, safe } = clipTitle(words), now = new Date().toISOString(), id = 'hub-' + now.replace(/\D/g, '').slice(0, 14) + '-' + Math.random().toString(36).slice(2, 8);
+  tags = [...new Map(tags.map((t) => [t.toLowerCase(), t])).values()];
+  const [path] = await addFiles([new File([clipFront({ title, tags, id, created: now, updated: now }) + words + '\n'], safe + '.md', { type: 'text/markdown' })], tags, TYPED_CLIPS_DIR.slice(0, -1), { wait: false });
+  if (!path) return null;
+  // Listed with its title and its own tags while it waits, as the hub will list it (loadDocs' waiting files).
+  const d = docOf(path), w = pendingFiles.find((f) => f.path === path);
+  if (d) Object.assign(d, { title, tags });
+  if (w) { Object.assign(w, { title, tags }); saveLocal(); }
+  fileTagIdx = null;
+  forgetMembers();
+  return path;
+}
+// A clip's words without its front matter, and that front matter's lines.
+function clipParts(text) {
+  const m = /^---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(text || '');
+  return m ? { front: m[1].split(/\r?\n/), words: text.slice(m[0].length).replace(/\n+$/, '') } : { front: [], words: String(text || '').replace(/\n+$/, '') };
+}
+// A typed clip written again (its words changed, or a tag taken off it): the same file, its front matter kept but for
+// `title`, `updated` and, when given, `tags`. Kept here, read back, and sent in place of the hub's only if the hub's is
+// still the version this was made from (replaceScan, sendReplace: otherwise beside it, never over it). → its path, or
+// { why }.
+async function saveClipEdit({ path, front, base = '', tags = null }, words) {
+  const { title } = clipTitle(words), now = new Date().toISOString();
+  // A key taken out takes the lines under it that are its value's (set in, or a list's "- ") with it.
+  let out = false;
+  const lines = front.filter((l) => { if (!/^[\s-]/.test(l) || !l.trim()) out = /^(title|updated)\s*:/.test(l) || !!(tags && /^tags\s*:/.test(l)); return !out; });
+  lines.unshift('title: ' + JSON.stringify(title));
+  if (tags) lines.splice(1, 0, 'tags: ' + JSON.stringify(tags));
+  if (!lines.some((l) => /^source\s*:/.test(l))) lines.push('source: "hub"');
+  lines.push('updated: ' + JSON.stringify(now));
+  const file = new File(['---\n' + lines.join('\n') + '\n---\n' + words + '\n'], path.split('/').pop(), { type: 'text/markdown' });
+  // The version it was made from is the one the box was filled from (`base`: openClip, clipUntag), so one changed on
+  // another device meanwhile is never written over (sendReplace puts this one beside it); for one still waiting here,
+  // what its own sending was made from.
+  if (isPending(path)) base = outbox.find((op) => op.kind === 'file' && op.path === path)?.base || base;
+  if (!base) return { why: 'the clip as it is now could not be read (the hub is out of reach and it is not kept on this device)' };
+  const r = await replaceScan(path, file, await sha256Of(file), base, []);
+  if (r !== true) return { why: r };
+  const d = docOf(path), w = pendingFiles.find((f) => f.path === path), own = tags || d?.tags;
+  if (d) Object.assign(d, { title, ...(tags ? { tags } : {}) });
+  if (w) { Object.assign(w, { title, ...(own ? { tags: own } : {}) }); saveLocal(); }
+  fileTagIdx = null;
+  forgetMembers();
+  return path;
+}
+// A tag taken off a typed clip is taken out of its file too (untag): the hub put it there when the clip was made, and
+// while the file said it the clip came back under the tag, with nothing to take it off (28 November 2026).
+async function clipUntag(path, tag) {
+  const d = docOf(path);
+  if (!typedClip(path) || gateOf(path) || !(d?.tags || []).some((t) => lowEq(String(t), tag))) return;
+  const text = await docText(path).catch(() => null), { front, words } = clipParts(text || '');
+  // Not read as it is (out of reach, or the hub answered that it is not there): never written from what was not read.
+  const r = text == null || !front.length ? { why: 'it could not be read as it is now' } : await saveClipEdit({ path, front, base: await sha256Of(new Blob([text])), tags: d.tags.filter((t) => !lowEq(String(t), tag)) }, words);
+  if (typeof r !== 'string') { net.said = `#${tag} is still written in “${titleOf(d) || path}” itself (${r?.why || 'it could not be written again'}): it stays under it until that is changed.`; renderNet(); setTimeout(() => { net.said = ''; renderNet(); }, 12000); }
+  clipsAgain();
+}
+// The pages that list clips, drawn again where they are open (the Studio, the Clips page): after a clip is kept or
+// changed, a memo saved, a tag given or taken. What is being typed in a clip's box is carried over (clipField).
+let clipsAgainTimer = 0;
+function clipsAgain() {
+  clearTimeout(clipsAgainTimer);   // once, however many asked in the same turn (a clip kept: its tag saved, then itself)
+  clipsAgainTimer = setTimeout(() => { for (let i = 0; i < views.length; i++) { const p = state.panes[i]?.active; if (p === STUDIO_PATH || p === kindPath('clip')) showDoc(i, null, true); } }, 0);
+}
+// When a clip was written, in seconds: the hub's time for its file, or when it was added here while it waits.
+const clipTime = (path) => { const d = docOf(path); return d?.changed || d?.pendingAt || 0; };
+const clipDay = (s) => {
+  if (!s) return '';
+  const d = new Date(s * 1000), now = new Date(), time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (d.toDateString() === now.toDateString()) return time;
+  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) }) + ', ' + time;
+};
+// Typed clips as lines, the newest first: its first words, when it was written (and that it waits to be sent), its
+// keep mark; the rest in its menu (ITEM_TARGETS: a long press on a phone), "Open" first and "Edit…" after it.
+function clipRows(list, pane) {
+  const ul = el('ul', 'clipLines');
+  for (const it of [...list].sort((a, b) => clipTime(b.path) - clipTime(a.path) || b.path.localeCompare(a.path))) {
+    const d = docOf(it.path), li = el('li', 'clipRow'), a = el('button', 'clipGo'), words = el('span', 'cwords');   // not a link: a link's long press and right click are the link flyout's (bindInternalLinks), and this line's are its menu's
+    li.dataset.path = it.path;
+    words.append(el('b', '', d?.title && !/\.md$/i.test(d.title) ? d.title : typedClipName(it.path)), el('small', '', [clipDay(clipTime(it.path)), isPending(it.path) ? 'waiting to be sent' : ''].filter(Boolean).join(' · ')));
+    a.type = 'button';
+    a.onclick = (e) => openDoc(it.path, { pane, side: e.metaKey || e.ctrlKey || e.altKey });
+    a.append(words);
+    li.append(a);
+    if (canKeep(it.path) && !isPending(it.path)) li.append(keepBtn(it.path));
+    ul.append(li);
+  }
+  return ul;
+}
+// What was done, said where it is seen: the passing line over the note box on a phone (quickSay: not shown on a
+// computer), the line under the file list otherwise.
+function clipTell(text, act = '', fn = null) {
+  if (phone.matches) return quickSay(text, act, fn);
+  net.said = text;
+  renderNet();
+  setTimeout(() => { if (net.said === text) { net.said = ''; renderNet(); } }, 8000);
+}
+const typedClipName = (path) => path.slice(TYPED_CLIPS_DIR.length).replace(/\.md$/i, '');
+// "Write a clip…" from any page (the "+" menu, a page's ⋯), and "Edit…" on a clip (`path`): a dialog, a sheet at the
+// foot of a phone's screen, with the same box. A new one says what it goes under; one being changed keeps its tags.
+async function openClip({ path = '', tags = [] } = {}) {
+  let edit = null, text = '';
+  if (path) {
+    const whole = await docText(path).catch(() => null);
+    if (whole == null) return clipTell('That clip is out of reach: the hub is, and it is not kept on this device.');
+    const parts = clipParts(whole);
+    // A clip the hub wrote has its front matter: without it this is not the clip as it is (the hub answered that it
+    // is not there, or the file is another's), and it is not written over from here.
+    if (!parts.front.length) return clipTell(isPending(path) || docOf(path) ? 'That clip could not be read as it is now, so it is not changed from here. Try again when the hub answers.' : 'That clip is no longer on the hub.');
+    edit = { path, front: parts.front, base: await sha256Of(new Blob([whole])) };
+    text = parts.words;
+  }
+  showGate(path ? 'Edit clip' : 'A clip', (card) => {
+    card.classList.add('clipAsk');
+    const tf = path ? null : tagField(tags);
+    const f = clipField({
+      rows: 5, edit, text, label: path ? 'Save' : 'Keep', tagsOf: () => tf.tags(),
+      done: (p) => {
+        closeGate();
+        clipsAgain();
+        for (let i = 0; i < views.length; i++) if (state.panes[i]?.active === p) showDoc(i, null, true);
+        clipTell(path ? 'Clip saved.' : `Kept${isPending(p) ? ' on this device' : ''}: “${docOf(p)?.title || typedClipName(p)}”.`, path ? '' : 'Open', () => openDoc(p));
+      },
+    });
+    f.keep.classList.add('main');
+    const btns = el('div', 'memoBtns');
+    btns.append(f.keep);
+    if (!path) { const rec = el('button', '', 'Record instead'); rec.type = 'button'; rec.title = 'A voice memo, put under the same tags'; rec.onclick = () => openMemo({ now: true, tags: tf.tags() }); btns.append(rec); }
+    card.append(f.box, f.said, ...(tf ? tf.els : []), btns);
+    requestAnimationFrame(() => { f.box.focus(); const n = f.box.value.length; f.box.setSelectionRange(n, n); });
+  }, true);
+}
+// The Studio's panels open or shut, kept on this device (Ideas open to begin with): the Kinds' pages keep theirs only
+// while the reader is (kindOpen), and a page of four closed lines at every visit showed nothing.
+const studioOpen = {
+  now: () => new Set(Array.isArray(state.studioOpen) ? state.studioOpen : ['studio:ideas']),
+  has(k) { return this.now().has(k); },
+  add(k) { const s = this.now(); s.add(k); state.studioOpen = [...s]; save(); },
+  delete(k) { const s = this.now(); s.delete(k); state.studioOpen = [...s]; save(); },
+};
+// The bar that writes: "Record an idea", the clip's box and its button (the Studio's, #idea; the Clips page's, none).
+function clipBar(tags, pane) {
+  const bar = el('div', 'musicBar clipBar'), rec = el('button', 'main', tags.includes('idea') ? 'Record an idea' : 'Record a memo');
+  rec.type = 'button';
+  rec.title = 'Record a voice memo now' + (tags.length ? ', put under ' + tags.map((t) => '#' + t).join(', ') : '');
+  rec.onclick = () => openMemo({ now: true, tags });
+  const f = clipField({ pane, tagsOf: () => tags, done: () => { if (tags.includes('idea')) studioOpen.add('studio:ideas'); if (views[pane]?.body.contains(f.box)) { const n = f.box.value.length; f.box.focus(); f.box.setSelectionRange(n, n); } clipsAgain(); } });   // the box that takes its place is ready for the next (clipKeepCaret)
+  if (tags.length) f.keep.title += ', under ' + tags.map((t) => '#' + t).join(', ');
+  bar.append(f.box, rec, f.keep, f.said);
+  return bar;
+}
 function studioBody(article, pane) {
   const all = [...kindItems().entries()].flatMap(([kind, list]) => list.map((it) => ({ it, kind })));
   const into = new Map(STUDIO.map((p) => [p.id, []]));
   for (const { it, kind } of all) for (const id of studioPanels(kind, new Set([...itemTags(it)].map((t) => t.toLowerCase())), { song: isSong(it) })) into.get(id).push(it);
-  article.append(el('p', 'sub kindSays', 'Where music is made and studied: four panels drawn from what things are and the tags they carry. Nothing is moved here; a thing in a panel stays where it is, under its Kind.'));
-  const bar = el('div', 'musicBar'), rec = el('button', 'main', 'Record an idea');
-  rec.type = 'button';
-  rec.title = 'Record a voice memo now, put under #idea';
-  rec.onclick = () => openMemo({ now: true, tags: ['idea'] });
-  // A clip: quick lines typed here, about nothing in particular (24 November 2026, asked), markdown as a note is
-  // ("Text clips are just like notes"): the engine's markdown keys, pictures pasted or dropped in (added as the note
-  // box's are, written in as ../ from Clips/, where the clip's file is), links. Ctrl/⌘+Enter or "Clip it" keeps it.
-  const line = el('textarea'), keep = el('button', '', 'Clip it');
-  line.className = 'clipLine';
-  line.rows = 1;
-  line.dataset.from = '../';   // a picture's path, as written in a file under Clips/
-  line.placeholder = 'A quick clip: markdown, pictures, links. Ctrl+Enter keeps it';
-  if (/Mac|iPhone|iPad/.test(navigator.platform)) line.placeholder = line.placeholder.replace('Ctrl+Enter', '⌘+Enter');
-  line.setAttribute('aria-label', 'A quick clip, kept under #idea');
-  line.maxLength = 20000;
-  keep.type = 'button';
-  keep.title = 'Keep it as a clip, under #idea: on this device at once, and on the hub when it answers';
-  const fit = () => { line.style.height = 'auto'; line.style.height = Math.min(line.scrollHeight + 2, 320) + 'px'; };
-  line.addEventListener('input', fit);
-  const clip = async () => {
-    const said = line.value.trim();
-    if (!said) return line.focus();
-    line.value = '';
-    fit();
-    await addClip(said);
-  };
-  keep.onclick = clip;
-  line.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); clip(); } });
-  markdownKeys(line);
-  line.addEventListener('paste', (e) => { const files = pastedPictures(e.clipboardData); if (files.length) { e.preventDefault(); notePictures(files, 'pasted', line); } });
-  line.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
-  line.addEventListener('drop', (e) => { const files = [...(e.dataTransfer?.files || [])]; if (!files.some((f) => /^(image|video)\//.test(f.type))) return; e.preventDefault(); e.stopPropagation(); notePictures(files, 'pasted', line); });
-  bar.append(rec, line, keep);
   const box = el('div', 'library kindPage studioPage'), run = el('div', 'panels');
-  box.append(bar, sizeSlider(' auto'), run);
+  box.append(clipBar(['idea'], pane));
+  if (STUDIO.some((p) => into.get(p.id).some((it) => !typedClip(it.path)))) box.append(sizeSlider(' auto'));   // only over cards
+  box.append(run);
   for (const p of STUDIO) {
     const list = into.get(p.id);
     run.append(foldPanel({
-      key: 'studio:' + p.id, opened: kindOpen, sign: KIND_ICONS[p.id === 'ideas' ? 'mic' : 'audio'], name: p.name, sub: list.length ? countOf(list.length, 'thing') + ' · ' + p.says : 'nothing yet · ' + p.says,
+      key: 'studio:' + p.id, opened: studioOpen, sign: KIND_ICONS[p.id === 'ideas' ? 'mic' : 'audio'], name: p.name, sub: (list.length ? countOf(list.length, p.one) : 'nothing yet') + ' · ' + p.says,
       fill: (d) => {
-        if (!list.length) return d.append(el('p', 'sub', p.id === 'songs' ? 'A song exported from Chordbook, or anything tagged #song, shows here.' : p.id === 'ideas' ? 'Record an idea, or type a line above to keep it as a clip, and it shows here.' : `Put something under #${p.tag} (“Tag…” in its menu) and it shows here.`));
-        // The clips typed here: their lines, newest first, each opening its own small file (notes on it as on any).
-        const typed = p.id === 'ideas' ? list.filter((it) => it.path.startsWith(TYPED_CLIPS_DIR)) : [];
-        if (typed.length) {
-          const ul = el('ul', 'clipLines');
-          for (const it of [...typed].sort((a, b) => (docOf(b.path)?.changed || 0) - (docOf(a.path)?.changed || 0) || b.path.localeCompare(a.path))) {
-            const li = el('li'), a = el('a', '', docOf(it.path)?.title && !/\.md$/i.test(docOf(it.path).title) ? docOf(it.path).title : typedClipName(it.path));
-            a.href = '?doc=' + encodeURIComponent(it.path);
-            a.dataset.path = it.path;
-            a.onclick = (e) => { e.preventDefault(); openDoc(it.path, { pane }); };
-            li.append(a);
-            ul.append(li);
-          }
-          d.append(ul);
-        }
+        if (!list.length) return d.append(el('p', 'sub', p.id === 'songs' ? 'A song exported from Chordbook, or anything tagged #song, shows here.' : p.id === 'ideas' ? 'Record an idea, or type one above and keep it as a clip, and it shows here.' : `Put something under #${p.tag} (“Tag…” in its menu) and it shows here.`));
+        // The clips typed: their lines, newest first, each its own small file (notes on it as on any).
+        const typed = p.id === 'ideas' ? list.filter((it) => typedClip(it.path)) : [];
+        if (typed.length) d.append(clipRows(typed, pane));
         const rest = list.filter((it) => !typed.includes(it));
         if (rest.length) kindCards(d, rest, pane);
         if (p.id !== 'studying') return;
@@ -13627,7 +13905,8 @@ function studioBody(article, pane) {
           if (!moments.length) continue;
           const row = el('div', 'tags studyMoments');
           row.append(el('b', '', kindNameOf(it)));
-          for (const n of moments.slice(0, 40)) { const b = el('button', 'tag', `${atLabel(n.media)} ${momentName(n)}`.trim()); b.type = 'button'; b.onclick = () => seekMedia(it.path, n.media.t, true); row.append(b); }
+          for (const n of moments.slice(0, STUDY_MOMENTS)) { const b = el('button', 'tag', `${atLabel(n.media)} ${momentName(n)}`.trim()); b.type = 'button'; b.onclick = () => seekMedia(it.path, n.media.t, true); row.append(b); }
+          if (moments.length > STUDY_MOMENTS) { const b = el('button', 'quiet', `${moments.length - STUDY_MOMENTS} more…`); b.type = 'button'; b.title = 'Open the track: every timestamp is in its player’s list'; b.onclick = () => openDoc(it.path, { pane }); row.append(b); }
           d.append(row);
         }
       },
@@ -13635,28 +13914,15 @@ function studioBody(article, pane) {
   }
   article.append(box);
 }
-// A clip typed in the Studio: a small markdown file of its own under Clips/, named by its first words (a name of the
-// same words gets " 2"), the whole line inside, put under #idea. Added as any file (addFiles): kept on this device,
-// read back, and sent when the hub answers.
-const typedClipName = (path) => path.slice(TYPED_CLIPS_DIR.length).replace(/\.md$/i, '');
-async function addClip(said) {
-  const first = said.split('\n').map((l) => l.replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^[\s>#*+-]+|[*_`~]/g, '').trim()).find(Boolean) || '';
-  const words = first.replace(/[\\/:*?"<>|#\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80).replace(/^\.+/, '').trim() || 'clip';
-  // The same shape as Focus Aid's clips (24 November 2026, asked: "same data type"): a markdown file whose front matter
-  // says its title and tags (the keys ORGANIZATION.md, Section 12, step 3, proposes for both: `id`, `source`, `updated`),
-  // then its words. Each value written as a JSON string, which YAML reads as it is.
-  const now = new Date().toISOString(), id = 'hub-' + now.replace(/\D/g, '').slice(0, 14) + '-' + Math.random().toString(36).slice(2, 8);
-  const front = ['---', 'title: ' + JSON.stringify(words === 'clip' ? 'Clip' : words), 'tags: ["idea"]', 'id: ' + JSON.stringify(id), 'source: "hub"', 'created: ' + JSON.stringify(now), 'updated: ' + JSON.stringify(now), '---', ''].join('\n');
-  const [path] = await addFiles([new File([front + said + '\n'], words + '.md', { type: 'text/markdown' })], ['idea'], TYPED_CLIPS_DIR.slice(0, -1));
-  if (!path) return null;
-  forgetMembers();
-  // The Studio drawn again where it is open, the Ideas panel open on the new line, the box ready for the next.
-  kindOpen.add('studio:ideas');
-  for (let i = 0; i < views.length; i++) if (state.panes[i]?.active === STUDIO_PATH) {
-    await showDoc(i, null, true);
-    views[i].body.querySelector('.clipLine')?.focus();
-  }
-  return path;
+const STUDY_MOMENTS = 40;   // of a track's moments drawn in the Studio's Studying; the rest are said, and in its player
+// The Clips page's own part (28 November 2026, asked: "do all that"): the box that writes one, with no tag of its own,
+// and the clips typed in the hub as lines, the newest first, over the Kind's tags. Focus Aid's are under their tags.
+function clipPart(article, pane, items) {
+  const box = el('div', 'library kindPage clipsPage');
+  box.append(clipBar([], pane));
+  const typed = items.filter((it) => typedClip(it.path));
+  if (typed.length) box.append(el('h5', 'kindHead', 'Written here'), clipRows(typed, pane));
+  article.append(box);
 }
 function kindItems() {
   const out = new Map(ITEM_KINDS.map((k) => [k.id, []]));
@@ -13795,6 +14061,7 @@ const collRow = (c, sub) => ({ kind: 'collection', target: null, coll: c, name: 
 function kindBody(article, pane, id) {
   const k = kindById(id), items = kindItems().get(id) || [];
   if (!k) { article.append(el('p', 'say', 'There is no such Kind.')); return; }
+  if (id === 'clip') clipPart(article, pane, items);
   if (!items.length) {
     article.append(el('p', 'sub', `No ${k.one}s in the hub yet${view.onlyKept ? ' that are kept on this device' : ''}.`));
     return;
@@ -15164,6 +15431,7 @@ function showGallery(pane, path) {
   const scroller = el('div', 'scroller'), article = el('article', 'md');
   article.append(el('h1', '', kind === 'collection' ? collById(collIdOf(path))?.name || 'Collection' : kind === 'sheet' ? sheetById(sheetIdOf(path))?.name || collById(sheetIdOf(path))?.name || 'Sheet' : kind === 'tag' ? '#' + tagOfPath(path) : kind === 'inbox' ? 'Inbox' : kind === 'kind' ? kindById(kindIdOf(path))?.name || 'Kind' : kind === 'studio' ? 'Studio' : kind === 'gauntlet' ? GAUNTLET.name : lineName(folder)));
   scroller.append(article);
+  clipKeepCaret(pane);   // a clip being typed on the page drawn again: the box that takes its place has the caret
   v.body.replaceChildren(scroller);
   v.scroller = scroller;
   // The folder's own page is whatever the folder is (see folderBody); its music page lists every sound file in it.
@@ -15595,7 +15863,7 @@ const fileSize = (n) => (n < 1024 ? n + ' B' : n < 1 << 20 ? Math.max(1, Math.ro
 // or card pointed at, the context menu on a computer, or a long press on a touch screen. What each action does is the
 // reader's own (keepCopy, dropCopy, keepFolder, dropFolder, chooseCollection, startPick, openDoc, openOut), so the
 // buttons that were there before do the same as the menu.
-const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.tagbox .tick[data-target], .latest.collbox .tick[data-path], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree summary[data-colls], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], table.files tr[data-folder], table.files tr[data-chip], .thumb[data-chip], details.inboxFolder > summary[data-chip], #found .hit[data-path], #seekNow .hit[data-path], #notes .note[data-id], #stampFly .sline[data-id], .tab[title], .tag[data-chip]';
+const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.tagbox .tick[data-target], .latest.collbox .tick[data-path], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree summary[data-colls], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], table.files tr[data-folder], table.files tr[data-chip], .thumb[data-chip], details.inboxFolder > summary[data-chip], #found .hit[data-path], #seekNow .hit[data-path], .clipLines .clipRow[data-path], #notes .note[data-id], #stampFly .sline[data-id], .tab[title], .tag[data-chip]';
 // What an element on the page stands for: { kind: 'file' | 'book' | 'folder' | 'collection' | 'note', path | id }.
 function itemOf(node) {
   const e = node.closest?.(ITEM_TARGETS);
@@ -15695,6 +15963,7 @@ function itemActions(it) {
     { const t = pinTarget(it), on = itemPinned(t); put(on ? 'Unpin from the top of the list' : 'Pin to the top of the list', () => setPinned('pinItems', t, !on)); }
     put('Add to a collection…', () => chooseCollection([target(it.path)], (c) => openDoc(collPath(c.id))));
     put('Tag…', () => askTag({ label: refLabel(it.kind === 'book' ? givenName(it.path) : isMedia(it.path) ? showName(it.path) : titleOf(docOf(it.path)) || it.path), target: target(it.path) }));
+    if (it.kind === 'file' && typedClip(it.path) && !gateOf(it.path)) put('Edit…', () => openClip({ path: it.path }));   // a clip typed in the hub: its words, in the box that wrote it
     if ((it.kind === 'file' || (it.kind === 'book' && !it.page)) && !isPending(it.path) && !gateOf(it.path)) put('Details…', () => askDetails([it.path]));
     if ((it.kind === 'file' || (it.kind === 'book' && !it.page)) && editable(it.path)) put('Edit in Organize…', () => editInOrganize(it.path));   // its name, tags and details at its own line there, as a draft   // its title, artist, album…: yours win over the file's (ORGANIZATION.md, step 6)
     if (it.kind === 'file' && !isPending(it.path)) put('Download', () => openOut(rawUrl(it.path), givenName(it.path)));
@@ -15924,14 +16193,14 @@ document.addEventListener('contextmenu', (e) => {
 // rest (1 November 2026: lying over the line's end, it covered them): the line keeps that room empty until it is
 // pointed at (a spacer, DOT_ROWS below), so nothing moves when it comes. Over a card, a table's row or a note it
 // still comes over the corner, where they have nothing to press.
-const DOT_ROWS = '.tab[title], #tree .file[data-path], .sect.group .file[data-target], .accList .accFile[data-path], .accList details.acc > summary[data-folder], .accList details.acc > summary[data-coll]';
+const DOT_ROWS = '.tab[title], .clipLines .clipRow[data-path], #tree .file[data-path], .sect.group .file[data-target], .accList .accFile[data-path], .accList details.acc > summary[data-folder], .accList details.acc > summary[data-coll]';
 document.head.append(el('style', '', `@media (pointer: fine) { :is(${DOT_ROWS})::after { content: ''; flex: none; width: 24px; height: 1px; } :is(${DOT_ROWS}):has(> #itemDots:not([hidden]))::after { display: none; } }`));
 function hideDots() { dotsFor = null; itemDots.hidden = true; if (itemDots.parentNode !== document.body) document.body.append(itemDots); }
 document.addEventListener('pointerover', (e) => {
   if (e.pointerType !== 'mouse') return;
   // Over one of the item's own buttons or links (keep, download, +): where the ⋯ has its own place on the line it stays
   // beside them; where it would lie over them, it steps aside so that the press reaches them.
-  if (e.target !== itemDots && e.target.closest('button, a, select, input')) { if (dotsFor && !itemDots.contains(e.target) && !(itemDots.parentNode === dotsFor && dotsFor.contains(e.target))) hideDots(); return; }
+  if (e.target !== itemDots && e.target.closest('button:not(.clipGo), a, select, input')) { if (dotsFor && !itemDots.contains(e.target) && !(itemDots.parentNode === dotsFor && dotsFor.contains(e.target))) hideDots(); return; }
   const it = itemOf(e.target);
   // Off every item (or the item redrawn away), the ⋯ goes: left where it was, it would lie over whatever is there now.
   if (!it || it.kind === 'collections') { if (e.target !== itemDots && dotsFor) hideDots(); return; }   // (the "Collections" line has its + there, and its menu on a right click)
@@ -16569,6 +16838,9 @@ function pageMenu() {
   for (const t of (p?.tabs || []).filter((x) => x !== path)) put('Tab: ' + tabName(t), () => { remember(pane); leave(pane); p.active = t; renderTabs(pane); showDoc(pane).then(chrome); });
   if (path) put('Close this tab', () => closeTab(pane, path));
   put('Open another page in a new tab', () => addTab());
+  // A thought caught from whatever page is in front (28 November 2026, asked): a clip typed, or a memo recorded at once.
+  put('Write a clip…', () => openClip());
+  put('Record a voice memo…', () => openMemo({ now: true }));
   const it = path ? itemFromPath(path) : null;
   if (it) for (const a of itemActions(it).filter(([label]) => label !== 'Open beside' && label !== 'Open' && label !== 'Open its page')) out.push(a);
   // What is done to a folder or a collection, from the foot of its page (describe, update, lock, remove; rename, move…),
@@ -17194,7 +17466,7 @@ function outlineName(n) {
 function landmarks(root, scroller) {
   const out = [], top = scroller.getBoundingClientRect().top;
   let here = null;
-  for (const n of root.querySelectorAll('h1, h2, h3, h4, h5, details.inboxFolder, details.acc, details.mtree, .latest > details, button.tile, .thumb, .item, .track, table.files > tbody > tr')) {
+  for (const n of root.querySelectorAll('h1, h2, h3, h4, h5, details.inboxFolder, details.acc, details.mtree, .latest > details, button.tile, .thumb, .item, .track, li.clipRow, table.files > tbody > tr')) {
     if (!n.getClientRects().length || n.closest('.sheetRow, .latest > details > :not(summary)')) continue;
     const head = /^H\d$/.test(n.tagName), panel = n.tagName === 'DETAILS', tile = n.matches('button.tile'), inside = !!n.parentElement.closest('details.inboxFolder, details.acc, details.mtree');
     const [text, small] = outlineName(n);
@@ -21613,7 +21885,7 @@ const clipList = () => docs.filter((d) => isClip(d.path) && /\.md$/i.test(d.path
 // A clip: one of Focus Aid's, or one typed in the Studio's Ideas (Clips/; 24 November 2026, asked: "Clips are built to
 // have replies etc, link to items and apps, etc, and grow incrementally into becoming real"): the same rows in a
 // sheet's clips, the same "reply" under each.
-const isClip = (p) => typeof p === 'string' && (p.startsWith(CLIPS_DIR) || p.startsWith(TYPED_CLIPS_DIR));
+const isClip = (p) => typeof p === 'string' && (p.startsWith(CLIPS_DIR) || (p.startsWith(TYPED_CLIPS_DIR) && /\.md$/i.test(p)));
 // The notes a collection shows (step 7): its notes rule (a sheet's, js/sheets.js notesRule) over what it holds, or, when
 // it holds nothing by its tags, its rule, what was kept or its items, over every document.
 function notesRows(id) {
@@ -22448,13 +22720,13 @@ const newBtn = el('button', 'ic');
 newBtn.id = 'newBtn';
 newBtn.type = 'button';
 newBtn.innerHTML = $('addBtn').innerHTML;
-newBtn.title = 'Add: files, a scan, a voice memo, a folder, a tag, or a captured web page';
+newBtn.title = 'Add: files, a scan, a voice memo, a clip, a folder, a tag, or a captured web page';
 newBtn.setAttribute('aria-label', newBtn.title);
 newBtn.setAttribute('aria-haspopup', 'menu');
 newBtn.onclick = () => {
   const b = newBtn.getBoundingClientRect(), r = b.width && b.right > 0 && b.left < innerWidth && b.bottom > 0 && b.top < innerHeight ? b : { left: innerWidth / 2 - 110, top: innerHeight / 3, bottom: innerHeight / 3 };   // out of sight (the list shut; ⌘I): the middle
-  showMenu([['Add files…', () => pickFiles()], ['Scan pages…', () => openScan()], ['Record a voice memo…', () => openMemo()], ['Upload a folder…', () => $('uploadBtn').click()], ['Make a tag…', () => startPick()],
-    ['Capture a page…', () => goOutside(captureAddress())]], r.left, r.bottom > innerHeight - 280 ? r.top - 250 : r.bottom + 4);
+  showMenu([['Add files…', () => pickFiles()], ['Scan pages…', () => openScan()], ['Record a voice memo…', () => openMemo()], ['Write a clip…', () => openClip()], ['Upload a folder…', () => $('uploadBtn').click()], ['Make a tag…', () => startPick()],
+    ['Capture a page…', () => goOutside(captureAddress())]], r.left, r.bottom > innerHeight - 320 ? r.top - 290 : r.bottom + 4);
 };
 groupBtn.before(newBtn);
 // The quick memo (ORGANIZATION.md, step 6): one press records at once, in the same recorder as the menu's.
@@ -22900,6 +23172,9 @@ function untag(tag, target, keep = false) {
   g.items = g.items.filter((x) => x.target !== target);
   if (!g.items.length && !keep) groups = groups.filter((x) => x !== g);
   saveGroups();
+  // A clip typed in the hub says its tags in its own file too: taken out there as well (clipUntag).
+  let path = ''; try { path = decodeURIComponent(target.split('#')[0]); } catch { /* not a path */ }
+  if (typedClip(path) && !target.includes('#')) clipUntag(path, tag);
 }
 // Put items under a tag, made if there is none of that name. Each once.
 function addToTag(tag, items) {
@@ -22929,6 +23204,7 @@ function registerTags() {
 function refreshTagPages() {
   for (let i = 0; i < views.length; i++) {
     const p = state.panes[i]?.active;
+    if (p === STUDIO_PATH || p === kindPath('clip')) clipsAgain();   // their panels are what the tags hold (the Studio's stayed as it was drawn when #mine was given elsewhere)
     if (!isTagPath(p)) continue;
     if (docOf(p)) showDoc(i, null, true);
     else if (config.front && docOf(config.front)) openDoc(config.front, { pane: i });
@@ -24177,8 +24453,12 @@ async function notePictures(files, word = 'pasted', box = input) {   // `box`: w
 }
 // Files of the workspace written into the note box where the caret is, as ![name](path): pictures, videos, memos.
 function putInNote(paths, box = input) {
+  // A clip's box drawn again meanwhile: the one that took its place has the words (clipField); none there, and it is
+  // written nowhere (never into whatever else has the caret: execCommand writes where the caret is).
+  if (!box.isConnected && box.classList.contains('clipLine')) { box = [...document.querySelectorAll('textarea.clipLine')].find((b) => !!b.dataset.edit === !!box.dataset.edit); if (!box) return ''; }
   const put = paths.map((p) => `![${p.split('/').pop().replace(/\.[^.]+$/, '').replace(/[\[\]]/g, '')}](${(box.dataset.from || '') + encodeURI(p).replace(/\(/g, '%28').replace(/\)/g, '%29')})`).join('\n');
   box.focus();
+  if (document.activeElement !== box) { box.setRangeText(put, box.selectionStart, box.selectionEnd, 'end'); box.dispatchEvent(new Event('input')); return put; }
   if (!document.execCommand('insertText', false, put)) { box.setRangeText(put, box.selectionStart, box.selectionEnd, 'end'); box.dispatchEvent(new Event('input')); }
   if (box === input) paintNotePics();
   return put;

@@ -6,7 +6,7 @@
 //   the quick checks   every test/*.mjs run in Node that names a changed file (app.js, sw.js, index.html, js/x.js…);
 //   the browser suite  the checks of test/browser.mjs (by name) that reach the changed code;
 //   the server off     the parts of test/offline.mjs (HUB_TEST_ONLY) that reach it;
-//   playback, versions run whole when they reach it (they have no parts).
+//   playback, versions, clips run whole when they reach it (they have no parts).
 //
 //   npm run test:changed                  work it out and run it
 //   npm run test:changed -- --list        only say what would run, and why
@@ -128,7 +128,7 @@ for (const e of brEntries) {
   checks.push({ suite: 'browser', name: e.name, spans: [[e.from, e.to]], text: brLines.slice(from - 1, e.to).join('\n') });
 }
 // Two more end-to-end files with no parts: each is one check.
-for (const name of ['playback', 'versions']) { const t = read(`hub/test/${name}.mjs`); checks.push({ suite: name, name, spans: [[1, t.split('\n').length]], text: t }); }
+for (const name of ['playback', 'versions', 'clips']) { const t = read(`hub/test/${name}.mjs`); checks.push({ suite: name, name, spans: [[1, t.split('\n').length]], text: t }); }
 
 // A check's words: those in its strings, and every app.js function it names (in code or in a comment).
 for (const c of checks) {
@@ -166,11 +166,11 @@ function matchFn(f) {
 const plan = { quick: new Map(), checks: new Map(), allOf: new Map(), notes: [], unmatched: [] };
 const want = (c, why) => { if (!plan.checks.has(c)) plan.checks.set(c, why); };
 const wantAll = (suite, why) => { if (!plan.allOf.has(suite)) plan.allOf.set(suite, why); };
-const E2E = ['browser', 'offline', 'playback', 'versions'];
+const E2E = ['browser', 'offline', 'playback', 'versions', 'clips'];
 const everything = (why) => { for (const s of E2E) wantAll(s, why); };
 
 // The quick checks: every test/*.mjs run in Node with nothing started (not the end-to-end ones, not helpers).
-const NOT_QUICK = new Set(['browser', 'offline', 'playback', 'versions', 'size', 'evaluate', 'phone-bars', 'changed']);
+const NOT_QUICK = new Set(['browser', 'offline', 'playback', 'versions', 'clips', 'size', 'evaluate', 'phone-bars', 'changed']);
 const quickTests = readdirSync(join(hubDir, 'test')).filter((f) => f.endsWith('.mjs')).map((f) => f.slice(0, -4)).filter((n) => !NOT_QUICK.has(n)).sort();
 const quickText = new Map(quickTests.map((n) => [n, read(`hub/test/${n}.mjs`)]));
 // Which quick checks name a file: by its path from hub/ (or its base name for js/ and apps/).
@@ -237,7 +237,7 @@ for (const file of changedFiles) {
       const c = checks.find((x) => x.suite === suite && x.spans.some(([a, b]) => n >= a && n <= b));
       if (c) want(c, `its own line ${n} changed`); else wantAll(suite, `${rel} line ${n}, outside any one check`);
     }
-  } else if (rel === 'test/playback.mjs' || rel === 'test/versions.mjs') {
+  } else if (rel === 'test/playback.mjs' || rel === 'test/versions.mjs' || rel === 'test/clips.mjs') {
     wantAll(rel.slice(5, -4), `${rel} changed`);
   } else if (/^test\//.test(rel)) {
     // a quick check (already named above) or a helper of its own
@@ -284,7 +284,7 @@ if (!QUICK) {
   else { const names = bySuite('browser').map(([c]) => c.name); if (names.length) runStep(`browser: ${names.length} check(s)`, ['test/browser.mjs', ...names]); }
   if (plan.allOf.has('offline')) runStep('server off: all', ['test/offline.mjs']);
   else { const parts = bySuite('offline').map(([c]) => c.name); if (parts.length) runStep(`server off: ${parts.join(',')}`, ['test/offline.mjs'], { HUB_TEST_ONLY: parts.join(',') }); }
-  for (const s of ['playback', 'versions']) if (plan.allOf.has(s) || bySuite(s).length) runStep(s, [`test/${s}.mjs`]);
+  for (const s of ['playback', 'versions', 'clips']) if (plan.allOf.has(s) || bySuite(s).length) runStep(s, [`test/${s}.mjs`]);
 }
 say('\n== test:changed');
 for (const [label, ok, s] of results) say(`${ok ? 'pass' : 'FAIL'}  ${label} (${s} s)`);
