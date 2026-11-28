@@ -1,4 +1,4 @@
-## Ground Floor opened from a Gauntlet page (28 November 2026, asked; `REVIEW.md` 218)
+## Ground Floor opened from a Gauntlet page (28 November 2026, asked; `REVIEW.md` 221; 218 on its branch)
 
 Asked: *"cs-learning should have a way to open it without having to run the terminal … I want to be able to open it like a desktop app, and flow from cs-learning hub UI"*. Ground Floor is the user's practice companion for the Gauntlets (a Python program with a floating card, not in this repository; since its 0.9.0, `gf install` adds it to the computer's apps and it answers `groundfloor://open?volume=XI&module=M107`). The same change was first merged to `main` by mistake (pull request 96, 28 November 2026); it belongs here, on `claude/new-system`, and this is it written again on this branch's code.
 
@@ -8,6 +8,52 @@ Asked: *"cs-learning should have a way to open it without having to run the term
 - [ ] **Not run**: the reader in a browser (the document engine's private package could not be installed in that session), so the button has not been pressed anywhere; `npm run test:browser`, `test:offline` (its part `outside` should gain a case for a `groundfloor:` link: asked, and no tab opened), `test:apps`; macOS, Windows and the iPhone. Whether the system opens the app depends on Ground Floor's own install, which has only been run on Linux.
 - [ ] On a wide tablet the button shows though the app is not there, and pressing "Open" then does nothing: hide it on any touch device, or have the dialog say so.
 - [ ] If the app is not installed the browser does nothing, or says the address cannot be opened: the dialog could say where to get it.
+- [x] Joint branch (28 November, with the pane in focus, the search box and the memo keys, for `claude/new-system`): browser check "gauntlet pages" pressed the bar's first button for ◐, which is now "Practise in Ground Floor"; it presses the button named "Dark" now. The page itself was right
+
+## Keys for a voice memo and the "+" menu (28 November 2026, asked; `REVIEW.md` 220)
+
+Asked: "keyboard shortcuts to start voice recording and to add a file ( bring up the context menu, file, folder, idea note etc that already exists) cmd v for voice memo, cmd I to add". Built on the pane-focus thread's keys (`claude/project-thread-ltl6t4`, merged into this branch first: its scopes and its "?" list).
+
+- [x] `memo`: ⌘V or ⌥V (Ctrl+V, Alt+V) records a voice memo at once, as the microphone beside "+" (`runKey` → `openMemo({ now: true })`)
+- [x] `add`: ⌘I or ⌥I (Ctrl+I, Alt+I) opens the "+" menu by pressing "+" itself (`newBtn.click()`), so what another thread puts in that menu (the Studio's clip and record) is there too; in the middle of the window when "+" is out of sight
+- [x] Never in a box of text for ⌘V and ⌘I (`countsTyping`): paste and italics as before. Never from an app's frame (`hubKey` refuses both)
+- [x] Listed by "?" under "Anywhere", with why not in a box (`GONE.paste`, `GONE.italic`) and the phone's way (`TOUCH`)
+- [x] Reviewed: another layout's ⌘C and ⌘K at those places stay copy and the search (`pressed`); nothing while picking; a menu left up is put away by any shortcut (`runKey`)
+- [x] `npm run test:keys`; `test:offline` part `keys` (server stopped); by hand in Chromium with a stand-in microphone
+- [ ] Tried on a Mac (the keys asked for are a Mac's), in Safari and Firefox, in an installed window, on Windows
+- [ ] Not from inside Writings, YouTube Shelf or Chordbook (⌘V and ⌘I are theirs: paste, italics); ⌥V and ⌥I could be handed over by each app's `hubKeyOf` if wanted (Chordbook's page is generated: `npm run chordbook`)
+- [ ] A second ⌘V does not stop the recording (a dialog up keeps its keys): Stop is the recorder's own button
+
+## The search box and the Look on any screen (28 November 2026, asked; `REVIEW.md` 219)
+
+Asked: "Search mode modal UI fixes. It shouldnt scroll on any regular zoom or resolution levels. The music panel/playing or not, if its there, needs to be pinned to the bottom - maybe other items can scroll inside that container. Also on the theme panel brought up by the cmd 8 shortcut, there close button should float above it regardless of scroll position".
+
+- [x] The search (Search mode) as tall as the room under it, nearer the top and its panels a line each on a short window or a phone (`body.seek #seek:not(.full)`, `@media (max-height: 760px)` after `.seekDock` in `index.html`)
+- [x] The player pinned between what is found and the foot (`seekDock` in `app.js`); only what is found scrolls, inside
+- [x] ⌘8's Look: its title and "close" held at the top while the card scrolls (`#gate .card.lookMenu` as a grid, the two sticky); the card all on the screen
+- [x] Checked at three phones' and six computers' sizes (among them 125% and 150% zoom), on a phone with the hub's process stopped
+- [ ] Seen on the iPhone and in Safari
+- [ ] Other dialogs that scroll (the "?" list, `keysCard`, among them) keep "close" absolute too: give them the Look's sticky first row if asked (not done here: the "?" list is being changed on `claude/project-thread-ltl6t4`)
+
+## The pane in focus, deliberate (28 November 2026, asked; `REVIEW.md` 218)
+
+Asked: "Need to make a clearer system for using keyboard shortcuts on tabs open on middle and right pane - some shortcuts effect the 'focused' one but it seems like the focus is accidental, so we need an intentional system for it, for establishing focus with shortcuts and the rules of whats affected depending on whats focused". The audit and what was done: `REVIEW.md` 218.
+
+The rules (`app.js`, "The pane in focus"; `js/keys.js`, `SCOPES`):
+- One pane is in focus (`state.active`). It is where the keyboard is. It changes only by a press in it (its tabs, its page, a page or an app in a frame there), a Tab into it, ⌥⇧← / ⌥⇧→ (Alt+Shift+← / → elsewhere), a tab stepped to (Ctrl+Tab, ⌥] ⌥[) or something opened into it; never by code focusing something, a pointer passing over, or a dialog.
+- On the pane in focus (`pane`): back, next and previous tab (from it), ⌥\\ (its tab to the other pane), close the tab, ⌘3 tag it, the size, find. What is opened from the list or the search goes there too, and the notes and the outline are its document's.
+- Anywhere (`global`): the way around and its modes, full screen (the window's and the page's), Music (main pane), the look, the settings, the notes panel, the apps (the right pane), close the right pane, search, "?".
+- Marked with two panes: the accent line over its tabs, the other pane's tab name muted; with the bars away a line along its top; moved by a key, a ring for a moment.
+
+- [x] ⌥⇧← and ⌥⇧→ (`focusMain`, `focusRight`; `focusPane`), the keyboard put in the pane, the ring (`flashPane`)
+- [x] a press inside a page in a frame, an app's frame given the focus, and a Tab into a pane move the focus; code focusing does not
+- [x] the mark with two panes and with the bars away (`body.twoPanes`, index.html "The pane in focus")
+- [x] a scope for every shortcut, "?" in three groups with the pane in focus now; `test:keys` checks every shortcut has one
+- [x] YouTube Shelf and Writings hand ⌥⇧← ⌥⇧→ over; Chordbook's source (`apps/chordbook/hub.ts`) too
+- [x] `test:offline` part `focus`, the hub's process stopped
+- [ ] Chordbook's page built again (`npm run chordbook -- --from <its checkout>`) so it hands the two keys over
+- [ ] Tried on a Mac and in an installed window; Windows (Alt+Shift with an arrow)
+- [ ] Asked, not decided: whether a file pressed in the list should always open in the main pane rather than in the pane in focus (kept as it was: the pane in focus, now marked)
 
 ## Internal links: a new tab or to the side, Gauntlet links in a tab of their own (25 November 2026, asked)
 
