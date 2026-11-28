@@ -2601,17 +2601,32 @@ document.addEventListener('auxclick', (e) => { if (e.button === 1) outsideLinks(
 // of the screen, where a thumb is (12 November 2026; index.html, "sheets"). A sheet is swiped down to close it: the
 // finger takes it along, and let go 80 px down or more it closes; less, and it goes back. Not from a box of text, nor
 // while something inside it is scrolled down (the swipe scrolls that back first). `when`: whether it is a sheet now.
+// A sideways swipe is never the sheet's (28 November 2026, asked: the apps' cards "barely swipe", the sheet taking the
+// few pixels down a sideways swipe drifts): the way is decided on the first 8 px moved, and one more sideways than down,
+// or begun in a strip that scrolls sideways (`.appCards`), is let go of, the sheet left where it is.
 function swipeDown(box, close, when = () => phone.matches) {
-  let y0 = null, dy = 0;
+  let y0 = null, x0 = 0, dy = 0, down = false;
   box.addEventListener('touchstart', (e) => {
     y0 = null;
-    if (!when() || e.touches.length !== 1 || e.target.closest('input, textarea, select')) return;
+    if (!when() || e.touches.length !== 1 || e.target.closest('input, textarea, select, .appCards')) return;
     for (let n = e.target; n && n.nodeType === 1; n = n.parentNode) { if (n.scrollTop > 0) return; if (n === box) break; }
     y0 = e.touches[0].clientY;
+    x0 = e.touches[0].clientX;
     dy = 0;
+    down = false;
   }, { passive: true });
-  box.addEventListener('touchmove', (e) => { if (y0 == null) return; dy = e.touches[0].clientY - y0; box.style.transform = dy > 0 ? `translateY(${dy}px)` : ''; }, { passive: true });
-  const end = () => { if (y0 == null) return; y0 = null; box.style.transform = ''; if (dy > 80) close(); };
+  box.addEventListener('touchmove', (e) => {
+    if (y0 == null) return;
+    const t = e.touches[0], ddy = t.clientY - y0, ddx = t.clientX - x0;
+    if (!down) {
+      if (Math.abs(ddx) < 8 && Math.abs(ddy) < 8) return;
+      if (Math.abs(ddx) >= Math.abs(ddy) || ddy < 0) { y0 = null; return; }   // sideways or up: not a swipe to close
+      down = true;
+    }
+    dy = ddy;
+    box.style.transform = dy > 0 ? `translateY(${dy}px)` : '';
+  }, { passive: true });
+  const end = () => { if (y0 == null) return; y0 = null; box.style.transform = ''; if (down && dy > 80) close(); };
   box.addEventListener('touchend', end);
   box.addEventListener('touchcancel', end);
 }

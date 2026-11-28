@@ -1,3 +1,12 @@
+## The apps' cards swipe sideways on a phone (28 November 2026, asked; `REVIEW.md` 223)
+
+Asked (25 November): "Swipe functionality on phone on the App select modal is janky, barely swipes"; then (28 November): "theres a tiny vertical scroll in it so it gets confused between scrolling y or x. Should just be x".
+
+- [x] The strip of cards (`.appCards`) scrolls sideways only: `overflow-y: hidden` (with `overflow-x: auto` alone the other way computed to `auto`, and a pixel of height over made it a scroller both ways), `overscroll-behavior-x: contain`; in the dialog (`#gate .appCards`: ⌘⇧Space, the quick row's ▦) `touch-action: pan-x`, so a vertical pan never begins on it. The search's "Apps" panel keeps vertical panning, so a swipe up there still scrolls the search.
+- [x] A sheet's swipe down to close (`swipeDown`, every sheet on a phone) decides its way on the first 8 px: sideways or up is let go of, and nothing begun on `.appCards` is its. Before, the sheet followed the few pixels down a sideways thumb drifts, so the dialog shook under the swipe.
+- [x] `test:offline` part `quick` (a phone and an iPhone by its user agent, the hub's process stopped): real touches through the browser's input over the dialog's cards, sideways with a drift down and straight down: the strip has no height to scroll, moves sideways, the sheet stays put and open. Both checks fail on the code before.
+- [ ] Seen on the iPhone: iOS's own scrolling is what the user felt and is not in Chromium's emulation.
+
 ## The Studio's Ideas, and clips from any page (28 November 2026, asked; `REVIEW.md` 222)
 
 Asked: "Review the Ideas section in Studio, evaluate the UX of studio as a whole, see if it should be pulled out", then "Review its implementation first, bug free and good UX/UI", then, of the review's order of work, "Do all that pls". The review's answer: the Studio stays in the hub (it is four rules over tags and Kinds, with nothing of its own to carry out), what moves is capture, to the whole hub.
