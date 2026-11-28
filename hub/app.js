@@ -13984,7 +13984,7 @@ window.addEventListener('message', async (e) => {
   if (d.hubKey && typeof d.hubKey === 'object') {
     const k = d.hubKey, str = (x, n) => (typeof x === 'string' ? x.slice(0, n) : '');
     const id = shortcutOf({ code: str(k.code, 32), key: str(k.key, 8), metaKey: !!k.metaKey, ctrlKey: !!k.ctrlKey, altKey: !!k.altKey, shiftKey: !!k.shiftKey }, MAC);
-    if (id && !['find', 'search', 'help'].includes(id) && !id.startsWith('zoom') && !gateOpen()) runKey(id);
+    if (id && !['find', 'search', 'help', 'memo', 'add'].includes(id) && !id.startsWith('zoom') && !gateOpen()) runKey(id);   // never the microphone or the "+" on an app's saying so
     return;
   }
   if (typeof d.openOutside === 'string' && outsideUrl(d.openOutside)) return goOutside(d.openOutside);   // a link out of the app: asked about first
@@ -22428,7 +22428,7 @@ newBtn.title = 'Add: files, a scan, a voice memo, a folder, a tag, or a captured
 newBtn.setAttribute('aria-label', newBtn.title);
 newBtn.setAttribute('aria-haspopup', 'menu');
 newBtn.onclick = () => {
-  const r = newBtn.getBoundingClientRect();
+  const b = newBtn.getBoundingClientRect(), r = b.width && b.right > 0 && b.left < innerWidth && b.bottom > 0 && b.top < innerHeight ? b : { left: innerWidth / 2 - 110, top: innerHeight / 3, bottom: innerHeight / 3 };   // out of sight (the list shut; ⌘I): the middle
   showMenu([['Add files…', () => pickFiles()], ['Scan pages…', () => openScan()], ['Record a voice memo…', () => openMemo()], ['Upload a folder…', () => $('uploadBtn').click()], ['Make a tag…', () => startPick()],
     ['Capture a page…', () => goOutside(captureAddress())]], r.left, r.bottom > innerHeight - 280 ? r.top - 250 : r.bottom + 4);
 };
@@ -25791,6 +25791,7 @@ addEventListener('keydown', flyKey, true);
 addEventListener('keydown', shortcutKey, true);
 function runKey(id) {
   const a = activeDoc() || '';
+  if (!itemMenu.hidden) closeItemMenu();   // a menu left up (⌘I's "+" menu, then ⌘V) would lie over the dialog a key opens
   switch (id) {
     case 'fullscreen':
       if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
@@ -25817,6 +25818,8 @@ function runKey(id) {
     case 'otherSide': if (a && !phone.matches) openDoc(a, { pane: state.active, side: true }); return;
     case 'closeTab': if (a) closeTab(state.active, a); return;
     case 'closeRight': return closeRightPane();
+    case 'memo': return openMemo({ now: true });   // as the quick memo's microphone (#quickMemoBtn)
+    case 'add': if (!pick.on) newBtn.click(); return;   // the "+" menu, where the "+" is, or in the middle when it is out of sight
     case 'focusMain': return focusPane(0);
     case 'focusRight': return focusPane(1);
     case 'help': if (keysShown()) return closeGate(); if (!gateOpen()) showKeys(); return;

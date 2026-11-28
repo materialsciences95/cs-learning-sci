@@ -1,3 +1,17 @@
+## Keys for a voice memo and the "+" menu (28 November 2026, asked; `REVIEW.md` 220)
+
+Asked: "keyboard shortcuts to start voice recording and to add a file ( bring up the context menu, file, folder, idea note etc that already exists) cmd v for voice memo, cmd I to add". Built on the pane-focus thread's keys (`claude/project-thread-ltl6t4`, merged into this branch first: its scopes and its "?" list).
+
+- [x] `memo`: ⌘V or ⌥V (Ctrl+V, Alt+V) records a voice memo at once, as the microphone beside "+" (`runKey` → `openMemo({ now: true })`)
+- [x] `add`: ⌘I or ⌥I (Ctrl+I, Alt+I) opens the "+" menu by pressing "+" itself (`newBtn.click()`), so what another thread puts in that menu (the Studio's clip and record) is there too; in the middle of the window when "+" is out of sight
+- [x] Never in a box of text for ⌘V and ⌘I (`countsTyping`): paste and italics as before. Never from an app's frame (`hubKey` refuses both)
+- [x] Listed by "?" under "Anywhere", with why not in a box (`GONE.paste`, `GONE.italic`) and the phone's way (`TOUCH`)
+- [x] Reviewed: another layout's ⌘C and ⌘K at those places stay copy and the search (`pressed`); nothing while picking; a menu left up is put away by any shortcut (`runKey`)
+- [x] `npm run test:keys`; `test:offline` part `keys` (server stopped); by hand in Chromium with a stand-in microphone
+- [ ] Tried on a Mac (the keys asked for are a Mac's), in Safari and Firefox, in an installed window, on Windows
+- [ ] Not from inside Writings, YouTube Shelf or Chordbook (⌘V and ⌘I are theirs: paste, italics); ⌥V and ⌥I could be handed over by each app's `hubKeyOf` if wanted (Chordbook's page is generated: `npm run chordbook`)
+- [ ] A second ⌘V does not stop the recording (a dialog up keeps its keys): Stop is the recorder's own button
+
 ## The search box and the Look on any screen (28 November 2026, asked; `REVIEW.md` 219)
 
 Asked: "Search mode modal UI fixes. It shouldnt scroll on any regular zoom or resolution levels. The music panel/playing or not, if its there, needs to be pinned to the bottom - maybe other items can scroll inside that container. Also on the theme panel brought up by the cmd 8 shortcut, there close button should float above it regardless of scroll position".

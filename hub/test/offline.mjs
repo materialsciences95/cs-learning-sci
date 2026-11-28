@@ -3692,6 +3692,36 @@ async function keysOff(name) {
     await p.keyboard.press('Control+0');
     check(fs1 !== fs0 && (await fs()) === '18px', `Ctrl++ makes the text larger (${fs0} → ${fs1}), Ctrl+0 puts it back`);
 
+    // The "+" menu and a voice memo (28 November 2026): Ctrl+I and Ctrl+V outside a box of text; in one they are the box's.
+    { const menuUp = () => p.evaluate(() => { const m = document.getElementById('itemMenu'); return m.hidden ? '' : m.querySelector('button')?.textContent || ''; });
+      const gateSays = () => p.evaluate(() => { const g = document.getElementById('gate'); return g && !g.hidden ? g.querySelector('h2')?.textContent || 'open' : ''; });
+      await p.evaluate(() => document.activeElement?.blur?.());
+      await p.keyboard.press('Control+i');
+      await settle(200);
+      const addMenu = await menuUp(), focused = await p.evaluate(() => document.activeElement?.textContent || '');
+      await p.keyboard.press('Escape');
+      await settle(200);
+      check(/^Add files/.test(addMenu) && focused === addMenu && !(await menuUp()), `Ctrl+I opens the "+" menu, its first line in focus, with the server off; Escape puts it away (${JSON.stringify([addMenu, focused])})`);
+      await p.focus('#input');
+      await p.keyboard.type('some words');
+      await p.keyboard.press('Control+i');
+      await p.keyboard.press('Control+v');
+      await settle(300);
+      check(!(await menuUp()) && !(await gateSays()), `in the note box Ctrl+I and Ctrl+V are the box's: no menu, no recorder (${JSON.stringify([await menuUp(), await gateSays()])})`);
+      await p.evaluate(() => { const i = document.getElementById('input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); i.blur(); });
+      await p.keyboard.press('Control+v');
+      await until(() => !document.getElementById('gate').hidden, null, 5000).catch(() => {});
+      const memo = await gateSays();
+      check(/Voice memo/.test(memo), `Ctrl+V outside a box opens the voice memo, with the server off (${JSON.stringify(memo)})`);
+      await p.evaluate(() => { const g = document.getElementById('gate'); [...g.querySelectorAll('button')].find((b) => b.textContent === 'Stop' && !b.hidden && !b.disabled)?.click(); });
+      await settle(600);
+      await p.evaluate(() => { const g = document.getElementById('gate'); ([...g.querySelectorAll('button')].find((b) => b.textContent === 'Discard' && !b.hidden) || g.querySelector('.card > button.x'))?.click(); });
+      await settle(300);
+      await p.evaluate(() => { const g = document.getElementById('gate'); [...g.querySelectorAll('button')].find((b) => b.textContent === 'Close' && b.offsetParent)?.click(); });
+      await settle(300);
+      const left = await p.evaluate(() => { const g = document.getElementById('gate'); return g.hidden ? '' : (g.querySelector('.card')?.innerText || '').replace(/\s+/g, ' ').slice(0, 300) + ' | ' + [...g.querySelectorAll('button')].filter((b) => b.offsetParent).map((b) => b.textContent + (b.disabled ? '(off)' : '')).join(','); });
+      check(!(await gateSays()), `the recorder is put away again (${JSON.stringify(left)})`); }
+
     // Themes: tried and put back. Started from one that is not the first, so the list is seen to open on it.
     const theme = () => p.evaluate(() => document.documentElement.dataset.theme);
     const setTheme = (t) => p.evaluate((t) => { const s = document.getElementById('theme'); s.value = t ?? s.options[3].value; s.dispatchEvent(new Event('change')); }, t);

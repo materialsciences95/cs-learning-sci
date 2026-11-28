@@ -102,5 +102,21 @@ check(!missing.length && !stray.length, `every shortcut says its way on a phone,
   check(shortcutOf(L({ altKey: true }), false) === 'back', 'Alt+← alone is still back');
   check(keyLabel('alt+shift+arrowright', true) === '⌥⇧→' && keyLabel('alt+shift+arrowleft', false) === 'Alt+Shift+←', 'written ⌥⇧→ and Alt+Shift+←');
   check(scopeOf('closeTab') === 'pane' && scopeOf('back') === 'pane' && scopeOf('settings') === 'global', 'close and back act on the pane in focus, the settings anywhere'); }
+// A voice memo and the "+" menu (28 November 2026, asked: "cmd v for voice memo, cmd I to add"): ⌘V and ⌘I outside a box
+// of text only (in one they paste and set italics), ⌥V and ⌥I beside them.
+{ const V = (m) => ev('KeyV', m), I = (m) => ev('KeyI', m);
+  check(shortcutOf(V(meta), true) === 'memo' && shortcutOf(V(ctrl), false) === 'memo' && shortcutOf(I(meta), true) === 'add' && shortcutOf(I(ctrl), false) === 'add', '⌘V (Ctrl+V) a voice memo, ⌘I (Ctrl+I) the "+" menu');
+  check(shortcutOf(V(meta), true, true) === null && shortcutOf(V(ctrl), false, true) === null, 'never while typing: ⌘V pastes there');
+  check(shortcutOf(I(meta), true, true) === null && shortcutOf(I(ctrl), false, true) === null, 'never while typing: ⌘I is italics there');
+  check(shortcutOf(V(alt), true) === 'memo' && shortcutOf(I(alt), true) === 'add' && shortcutOf(V(alt), true, true) === null && shortcutOf(I(alt), true, true) === null, '⌥V and ⌥I on a Mac, outside a box (⌥ types in one)');
+  check(shortcutOf(V(alt), false, true) === 'memo' && shortcutOf(I(alt), false, true) === 'add', 'Alt+V and Alt+I elsewhere, in a box too');
+  check(shortcutOf(V({ ...meta, shiftKey: true }), true) === null && shortcutOf(V(ctrl), true) === null && shortcutOf(V(), true) === null, 'not ⌘⇧V (paste as plain text), not the Mac\'s Control+V, not V alone');
+  check(flyoutKeyOf(V(), true) === 'voice' && flyoutKeyOf(V(meta), true) === null, 'V alone is still the flyout\'s memo on a highlight');
+  check(scopeOf('memo') === 'global' && scopeOf('add') === 'global' && goneSays('paste', true) && goneSays('italic', false), 'both act anywhere, and say why not in a box');
+  check(keyLabel('mod+v', true) === '⌘V' && keyLabel('alt+i', false) === 'Alt+I', 'written ⌘V and Alt+I');
+  // Dvorak: C is typed at I's place and K at V's. Copy and the search stay theirs.
+  check(shortcutOf(ev('KeyI', meta, 'c'), true) === null && shortcutOf(ev('KeyI', ctrl, 'c'), false) === null, 'on a layout with C at I\'s place, ⌘C is copy, never the "+" menu');
+  check(shortcutOf(ev('KeyV', meta, 'k'), true) !== 'memo' && shortcutOf(ev('KeyV', ctrl, 'k'), false) !== 'memo', 'on a layout with K at V\'s place, ⌘K is never the memo');
+  check(shortcutOf(ev('KeyV', alt, '√'), true) === 'memo' && shortcutOf(ev('KeyI', alt, 'ˆ'), true) === 'add' && shortcutOf(ev('KeyV', meta, 'м'), true) === 'memo', '⌥V types √ on a Mac and is still the memo; a layout with no Latin letter there goes by the key\'s place'); }
 console.log(bad ? `${bad} of ${n} failed` : `all ${n} passed`);
 process.exitCode = bad ? 1 : 0;
