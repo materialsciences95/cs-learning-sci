@@ -12,6 +12,12 @@
 // only in a tab, an installed hub (its own window, with no tabs) has it too. `gone` says which, for the list.
 
 // [id, keys, what it does, (note for the list)]. A key: modifiers joined by "+", then the key ("mod+shift+space").
+//
+// Which pane a key acts on (28 November 2026, asked: "some shortcuts effect the 'focused' one but it seems like the
+// focus is accidental"): `SCOPES` below says, for every shortcut, whether it moves the focus between the two panes
+// (`focus`), acts on the pane in focus (`pane`: its tab, its document, its back trail) or on the whole reader whatever
+// is in focus (`global`). The pane in focus is app.js's `state.active`, and only a press in a pane, a Tab into it,
+// a key of `focus`, a tab stepped to or something opened into it changes it (`focusPane`, "The pane in focus").
 export const SHORTCUTS = [
   ['nav', ['mod+o'], 'Open or close the way around: the file list, or the search in Search mode'],
   ['searchMode', ['mod+1', 'alt+1'], 'Switch to Search mode (the search is the way around)', 'tab'],
@@ -33,10 +39,28 @@ export const SHORTCUTS = [
   ['otherSide', ['alt+\\'], 'Move the tab in front to the other pane (opens the right pane, or brings it back to the main one)'],
   ['closeTab', ['mod+w', 'ctrl+w', 'alt+w'], 'Close the tab in front; the last tab returns Home', 'close'],
   ['closeRight', ['alt+shift+w'], 'Close the right pane'],
+  ['memo', ['mod+v', 'alt+v'], 'Record a voice memo: it starts at once (the microphone beside "+")', 'paste'],
+  ['add', ['mod+i', 'alt+i'], 'Add: the "+" menu (files, a scan, a voice memo, a folder, a tag, a captured page)', 'italic'],
+  ['focusMain', ['alt+shift+arrowleft'], 'Focus the main pane: the keys above that act on a pane act there'],
+  ['focusRight', ['alt+shift+arrowright'], 'Focus the right pane'],
   ['find', ['mod+f'], 'Find in what is open'],
   ['search', ['mod+k', '/'], 'Search'],
   ['help', ['?'], 'These shortcuts'],
 ].map(([id, keys, says, gone]) => ({ id, keys, says, gone: gone || '' }));
+
+// Where each shortcut acts (see above). Every shortcut has one (test:keys), and "?" lists them in these three groups.
+export const SCOPES = {
+  focus: ['focusMain', 'focusRight'],
+  pane: ['back', 'nextTab', 'prevTab', 'otherSide', 'closeTab', 'tags', 'zoomIn', 'zoomOut', 'zoomReset', 'find'],
+  global: ['nav', 'searchMode', 'listMode', 'fullscreen', 'readFull', 'music', 'themes', 'settings', 'notes', 'apps', 'closeRight', 'memo', 'add', 'search', 'help'],
+};
+export const scopeOf = (id) => Object.keys(SCOPES).find((k) => SCOPES[k].includes(id)) || '';
+for (const s of SHORTCUTS) s.scope = scopeOf(s.id);
+export const SCOPE_SAYS = {
+  focus: 'Which pane is in focus',
+  pane: 'On the pane in focus (marked by the accent line over its tabs)',
+  global: 'Anywhere, whichever pane is in focus',
+};
 
 // On a phone, with no keys (23 November 2026, asked: "the quick items that have shortcuts on their own quick button, in
 // addition to the menus we already have"): how each is done there, listed by "?" on a touch screen. "the quick row" is
@@ -64,6 +88,10 @@ export const TOUCH = {
   otherSide: 'Not on a phone: one pane',
   closeTab: '× in the quick row, with Undo for a moment after',
   closeRight: 'Not on a phone: one pane',
+  memo: 'The microphone beside "+": over the file list (☰), or at the foot of the search in Search mode',
+  add: '"+": over the file list (☰), or at the foot of the search in Search mode',
+  focusMain: 'Not on a phone: one pane',
+  focusRight: 'Not on a phone: one pane',
   find: 'The magnifier in the quick row (or at the top)',
   search: 'The magnifier at the top left in Search mode, or ☰',
   help: 'Settings, "keyboard shortcuts…"',
@@ -92,6 +120,10 @@ export const GONE = {
     other: 'Ctrl+Tab is the browser\'s in a browser tab: there, Alt+] and Alt+[' },
   back: { mac: '⌃← is the Mac\'s own to begin with (Mission Control: a space to the left; it can be turned off in its Keyboard Shortcuts): ⌥← reaches the page; neither while typing in a box, where they move by a word',
     other: 'Not while typing in a box, where Ctrl+← moves by a word: Esc out of it, or press ‹' },
+  paste: { mac: '⌘V pastes while typing in a box, as ever: there it is never the memo\'s. ⌥V too (not while typing in a box, where ⌥ types). Not from inside an app\'s page',
+    other: 'Ctrl+V pastes while typing in a box, as ever: there it is never the memo\'s, and Alt+V is. Not from inside an app\'s page' },
+  italic: { mac: '⌘I is italics while typing in a note, as ever: there it is never this. ⌥I too (not while typing in a box, where ⌥ types). Not from inside an app\'s page',
+    other: 'Ctrl+I is italics while typing in a note, as ever: there it is never this, and Alt+I is. Not from inside an app\'s page' },
   space: { mac: '⌘Space is Spotlight\'s, never a page\'s: so ⌘⇧Space',
     other: 'Ctrl+Shift+Space, the same key as on a Mac, where Cmd+Space is Spotlight\'s' },
 };
@@ -115,15 +147,21 @@ export function pressed(e, key, mac) {
   if (k.code === 'Equal') return e.code === 'Equal' || e.code === 'NumpadAdd' || e.key === '+' || e.key === '=';
   if (k.code === 'Minus') return (e.code === 'Minus' || e.code === 'NumpadSubtract' || e.key === '-') && !e.shiftKey;
   if (k.code === 'Digit0') return (e.code === 'Digit0' || (e.code === 'Numpad0' && e.key === '0')) && !e.shiftKey;   // the pad's 0 with NumLock off is Insert (Ctrl+Insert copies)
+  // ⌘V and ⌘I are where paste and italics are; on a layout whose letter there is another (Dvorak: C is at I's place,
+  // K at V's) the press is that letter's (copy, the search), never the memo or the "+".
+  if (k.mod && (k.code === 'KeyV' || k.code === 'KeyI') && /^[a-z]$/i.test(e.key || '') && 'Key' + e.key.toUpperCase() !== k.code) return false;
   return e.code === k.code && !!e.shiftKey === k.shift;
 }
 // Whether a key counts while typing in a box of text: ⌘ (Ctrl) keys, Ctrl+Tab (it types nothing), and away from a
 // Mac the Alt keys, which type nothing there (AltGr, which does, comes as Ctrl+Alt and is no shortcut). A letter or ?
 // types; on a Mac ⌥ and a key types (⌥] is ‘), and Ctrl+N moves down a line. Ctrl+W types nothing (on a Mac the
 // Control key; elsewhere the browser keeps it).
+// ⌘V and ⌘I never count either (28 November 2026, asked: "cmd v for voice memo, cmd I to add"): in a box they paste and
+// set italics, and must go on doing so.
 // An arrow never counts (24 November 2026): Ctrl+← and ⌥← move the caret by a word in a box, and back must not take that.
 export function countsTyping(key, mac) {
   if (key.includes('+arrow')) return false;
+  if (key === 'mod+v' || key === 'mod+i') return false;   // paste and italics are the box's (28 November 2026): the memo and "+" only outside one
   return key.startsWith('mod+') || key === 'ctrl+w' || key.startsWith('ctrl+tab') || key.startsWith('ctrl+shift+tab') || (!mac && key.startsWith('alt+'));
 }
 // The shortcut a keydown is, or null. `typing`: the press was in a box of text (countsTyping).
