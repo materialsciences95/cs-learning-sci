@@ -837,6 +837,17 @@
   .tab .tabCover { flex: none; height: 20px; width: auto; max-width: 20px; object-fit: cover; margin: -4px -2px -4px -4px; border: 1px solid var(--rule); background: var(--paper); }
   .tab.active { background: var(--paper); color: var(--ink); }
   .pane.active .tab.active { border-top-color: var(--accent); }
+  /* The pane in focus (28 November 2026, asked; app.js, "The pane in focus"): with two panes, the one the keys of a pane
+     act on keeps the accent line over its tabs and its tab's name in ink; the other's is muted (`body.twoPanes`, set by chrome:
+     the right pane is in #rightDoc, not beside the main one in #panes). With the bars away (no
+     tabs) a line along its top says it instead, the same 2 px on both panes so neither moves. Moved by a key
+     (⌥⇧← ⌥⇧→, Ctrl+Tab into the other pane), a ring round it for a moment: an outline, drawn over a frame too. */
+  body.twoPanes .pane:not(.active) .tab.active { color: var(--muted); }
+  body.bare.twoPanes .pane { border-top: 2px solid transparent; }
+  body.bare.twoPanes .pane.active { border-top-color: var(--accent); }
+  .pane.flash { outline: 2px solid var(--accent); outline-offset: -2px; }
+  @media (prefers-reduced-motion: no-preference) { .pane.flash { animation: paneFlash .7s ease-out forwards; } }
+  @keyframes paneFlash { 0%, 60% { outline-color: var(--accent); } 100% { outline-color: transparent; } }
   .tab button, .tabs > button { border: 0; padding: 0 4px; color: var(--muted); }
   .tab .keepB { width: 18px; height: 18px; padding: 1px; margin-right: -4px; }
   .tabs > button + button { margin-left: 0 !important; }

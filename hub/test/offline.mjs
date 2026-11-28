@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=internallinks,scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,back,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
+// HUB_TEST_ONLY=internallinks,scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -3490,6 +3490,99 @@ async function backOff(name, userAgent) {
   }
 }
 
+// The pane in focus (28 November 2026, asked; app.js, "The pane in focus"): with the hub stopped, two panes on a
+// computer; ⌥⇧← and ⌥⇧→ (Alt+Shift here) move the focus and the keyboard, with the ring; code focusing something in
+// the other pane moves nothing, a Tab into it does; a press inside a page drawn in a frame does; the keys of a pane act
+// on the one in focus; "?" lists the keys by where they act.
+async function focusOff(name) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  writeFileSync(join(ws, 'kept', 'focus-one.md'), '# Focus one\n\nThe first document, read in the main pane.\n');
+  writeFileSync(join(ws, 'kept', 'focus-page.html'), '<!doctype html><title>Focus page</title><body style="min-height:600px"><h1>A page in a frame</h1><p>Pressed here, its pane is in focus.</p></body>');
+  await startHub();
+  const ctx = await browser.newContext({ viewport: { width: 1300, height: 860 }, deviceScaleFactor: 2, serviceWorkers: 'allow' });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary, #seek'), null, 20000); };
+  const shot = async (file) => { if (shots) await p.screenshot({ path: join(shots, file) }); };
+  const settle = (ms = 400) => p.waitForTimeout(ms);
+  const active = () => p.evaluate(() => [...document.querySelectorAll('section.pane')].findIndex((x) => x.classList.contains('active')));
+  const tabsOf = (i) => p.evaluate((i) => [...document.querySelectorAll('section.pane')][i]?.querySelectorAll('.tab').length || 0, i);
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    await p.click('#settingsBtn').catch(() => {});
+    const keep = p.locator('button', { hasText: 'keep all documents' });
+    if (await keep.count()) await keep.first().evaluate((x) => x.click());
+    await settle(200);
+    await until(() => { const line = [...document.querySelectorAll('#settings .sub')].find((d) => d.textContent.includes(' documents copied')); const m = line && /(\d+) of (\d+)/.exec(line.textContent); return m && m[1] === m[2]; }, null, 60000);
+    await settle(1000);
+    await stopHub();
+
+    await start('kept/focus-page.html');
+    await until(() => document.querySelector('#panes .pane.active iframe'), null, 20000);
+    await settle(600);
+    await p.evaluate(() => document.activeElement?.blur());
+    await p.keyboard.press('Alt+Shift+ArrowRight');
+    await settle(300);
+    check(await p.evaluate(() => document.querySelectorAll('section.pane').length) === 1 && /Only the main pane is open/.test(await p.evaluate(() => document.body.innerText)), 'with one pane, Alt+Shift+→ says only the main pane is open');
+    await p.keyboard.press('Alt+Backslash');   // the page to the right: the front page stays on the left
+    await until(() => document.querySelectorAll('section.pane').length === 2, null, 10000);
+    await settle(600);
+    check(await active() === 1, `the tab moved to the right is in focus there (${await active()})`);
+    await p.keyboard.press('Alt+Shift+ArrowLeft');
+    await settle(100);
+    const left = await p.evaluate(() => { const ps = [...document.querySelectorAll('section.pane')]; return { active: ps.findIndex((x) => x.classList.contains('active')), flash: ps[0].classList.contains('flash'), keys: ps[0].contains(document.activeElement), muted: getComputedStyle(ps[1].querySelector('.tab.active')).color !== getComputedStyle(ps[0].querySelector('.tab.active')).color }; });
+    check(left.active === 0 && left.flash && left.keys, `Alt+Shift+← puts the main pane in focus, the keyboard in it, the ring round it (${JSON.stringify(left)})`);
+    check(left.muted, '  the right pane\'s tab is drawn muted while the main pane is in focus');
+    await shot('pane-focus-ring-desktop.png');
+    await settle(900);
+    check(await p.evaluate(() => !document.querySelector('section.pane.flash')), '  the ring is gone after a moment');
+    // Code focusing something in the other pane is no press: the focus stays.
+    await p.evaluate(() => { const b = document.querySelectorAll('section.pane')[1].querySelector('.body'); b.tabIndex = -1; b.focus(); });
+    await settle(100);
+    check(await active() === 0, `something in the right pane focused by code moves nothing (${await active()})`);
+    // A Tab into it does (the keyboard going there).
+    await p.evaluate(() => { document.activeElement?.blur(); dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', bubbles: true })); const b = document.querySelectorAll('section.pane')[1].querySelector('.tab'); b.tabIndex = 0; b.focus(); });
+    await settle(100);
+    check(await active() === 1, `a Tab into the right pane puts it in focus (${await active()})`);
+    await p.keyboard.press('Alt+Shift+ArrowLeft');
+    await settle(100);
+    // A press inside the page in the right pane's frame.
+    const box = await p.evaluate(() => { const f = document.querySelectorAll('section.pane')[1].querySelector('iframe'); const r = f?.getBoundingClientRect(); return r ? { x: r.left + r.width / 2, y: r.top + 120 } : null; });
+    if (box) { await p.mouse.click(box.x, box.y); await settle(200); }
+    check(!!box && await active() === 1, `a press inside the page in the right pane's frame puts that pane in focus (${await active()})`);
+    // With the bars away, a line along the top of the pane in focus.
+    await p.keyboard.press('Alt+Shift+ArrowLeft');
+    await p.keyboard.press('Control+Period');
+    await settle(400);
+    const bare = await p.evaluate(() => { const ps = [...document.querySelectorAll('section.pane')]; return document.body.classList.contains('bare') ? ps.map((x) => getComputedStyle(x).borderTopColor) : null; });
+    check(!!bare && bare.length === 2 && bare[0] !== bare[1], `with the bars away, the pane in focus has its own line along its top (${JSON.stringify(bare)})`);
+    if (bare) { await shot('pane-focus-bare-desktop.png'); await p.keyboard.press('Control+Period'); await settle(300); }
+    // "?" lists them by where they act.
+    await p.evaluate(() => document.activeElement?.blur());
+    await p.keyboard.press('?');
+    await until(() => document.querySelector('.keysCard'));
+    const groups = await p.evaluate(() => ({ labels: [...document.querySelectorAll('.keysCard > .label')].map((x) => x.textContent), now: document.querySelector('.keysCard .keyFocusNow')?.textContent || '' }));
+    check(groups.labels.some((l) => /Which pane is in focus/.test(l)) && groups.labels.some((l) => /On the pane in focus/.test(l)) && groups.labels.some((l) => /Anywhere/.test(l)) && /main pane/.test(groups.now), `"?" lists the keys by where they act, and which pane is in focus now (${groups.labels.join(' | ')}; ${groups.now})`);
+    await shot('pane-focus-keys-desktop.png');
+    await p.keyboard.press('Escape');
+    await settle(300);
+    // The keys of a pane act on the one in focus: Alt+W with the main pane in focus closes the main pane's tab.
+    await p.keyboard.press('Alt+Shift+ArrowLeft');
+    await settle(100);
+    const rightBefore = await tabsOf(1);
+    await p.keyboard.press('Alt+w');
+    await settle(600);
+    const after = await p.evaluate(() => ({ panes: document.querySelectorAll('section.pane').length, left: [...document.querySelectorAll('section.pane')][0]?.querySelector('.tab.active')?.title || '' }));
+    check(rightBefore === 1 && after.panes === 1 && /focus-page/.test(after.left), `Alt+W with the main pane in focus closes the main pane's only tab, the right pane's page left (it is the one pane now: ${JSON.stringify(after)})`);
+  } catch (e) { check(false, 'focus: ' + e.message.split('\n')[0] + ' ' + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
 async function keysOff(name) {
   label = name;
   rmSync(join(work, 'state'), { recursive: true, force: true });
@@ -4446,6 +4539,7 @@ try {
   if (runs('wrjoin')) await wrJoinOff('[writings joined, as an iPhone] ', IPHONE, true);
   if (runs('look')) await lookOff('[a highlight\'s look, a computer] ', null, false);
   if (runs('keys')) await keysOff('[keys] ');
+  if (runs('focus')) await focusOff('[the pane in focus] ');
   if (runs('back')) await backOff('[back] ', null);
   if (runs('back')) await backOff('[back, as an iPhone] ', IPHONE);
   if (runs('quick')) await quickOff('[quick, a phone] ', null);

@@ -1,7 +1,7 @@
 // The keyboard shortcuts (hub/js/keys.js) in Node: which press is which shortcut on a Mac and elsewhere, what counts
 // while typing, the flyout's keys, how each is written, and ⌘ and ⇧ tapped together.
 //   node test/keys.mjs
-import { SHORTCUTS, FLYOUT_KEYS, GONE, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap, pressed, countsTyping, TOUCH } from '../js/keys.js';
+import { SHORTCUTS, FLYOUT_KEYS, GONE, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap, pressed, countsTyping, TOUCH, SCOPES, scopeOf } from '../js/keys.js';
 let n = 0, bad = 0;
 const check = (ok, what) => { n++; if (!ok) { bad++; console.log('FAIL  ' + what); } };
 const ev = (code, mods = {}, key = '') => ({ code, key: key || (code.startsWith('Key') ? code.slice(3).toLowerCase() : code.startsWith('Digit') ? code.slice(5) : code), metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods });
@@ -92,5 +92,15 @@ check(shortcutOf(ev('Period', ctrl), false) === 'readFull' && shortcutOf(ev('Per
   check(keyLabel('ctrl+arrowleft', false) === 'Ctrl+←' && keyLabel('ctrl+arrowleft', true) === '⌃←' && keyLabel('alt+arrowleft', true) === '⌥←', 'written Ctrl+←, ⌃← and ⌥←'); }
 const missing = SHORTCUTS.filter((k) => !TOUCH[k.id]).map((k) => k.id), stray = Object.keys(TOUCH).filter((id) => !SHORTCUTS.some((k) => k.id === id));
 check(!missing.length && !stray.length, `every shortcut says its way on a phone, and only shortcuts do (${missing.concat(stray).join(', ') || 'all there'})`);
+// Which pane each acts on (28 November 2026): every shortcut in one scope, and the two that move the focus.
+{ const all = Object.values(SCOPES).flat(), unscoped = SHORTCUTS.filter((s) => !s.scope).map((s) => s.id);
+  check(!unscoped.length && all.length === SHORTCUTS.length && new Set(all).size === all.length, `every shortcut in exactly one scope (${unscoped.join(', ') || 'all there'})`);
+  check(all.every((id) => SHORTCUTS.some((s) => s.id === id)), 'the scopes name only shortcuts');
+  const L = (m) => ev('ArrowLeft', m), R = (m) => ev('ArrowRight', m), as = { altKey: true, shiftKey: true };
+  for (const mac of [true, false]) check(shortcutOf(L(as), mac) === 'focusMain' && shortcutOf(R(as), mac) === 'focusRight', `${mac ? '⌥⇧' : 'Alt+Shift+'}← and → move the focus between the panes`);
+  check(shortcutOf(L(as), false, true) === null && shortcutOf(R(as), true, true) === null, 'not while typing, where they select by a word');
+  check(shortcutOf(L({ altKey: true }), false) === 'back', 'Alt+← alone is still back');
+  check(keyLabel('alt+shift+arrowright', true) === '⌥⇧→' && keyLabel('alt+shift+arrowleft', false) === 'Alt+Shift+←', 'written ⌥⇧→ and Alt+Shift+←');
+  check(scopeOf('closeTab') === 'pane' && scopeOf('back') === 'pane' && scopeOf('settings') === 'global', 'close and back act on the pane in focus, the settings anywhere'); }
 console.log(bad ? `${bad} of ${n} failed` : `all ${n} passed`);
 process.exitCode = bad ? 1 : 0;

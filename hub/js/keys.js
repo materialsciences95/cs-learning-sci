@@ -12,6 +12,12 @@
 // only in a tab, an installed hub (its own window, with no tabs) has it too. `gone` says which, for the list.
 
 // [id, keys, what it does, (note for the list)]. A key: modifiers joined by "+", then the key ("mod+shift+space").
+//
+// Which pane a key acts on (28 November 2026, asked: "some shortcuts effect the 'focused' one but it seems like the
+// focus is accidental"): `SCOPES` below says, for every shortcut, whether it moves the focus between the two panes
+// (`focus`), acts on the pane in focus (`pane`: its tab, its document, its back trail) or on the whole reader whatever
+// is in focus (`global`). The pane in focus is app.js's `state.active`, and only a press in a pane, a Tab into it,
+// a key of `focus`, a tab stepped to or something opened into it changes it (`focusPane`, "The pane in focus").
 export const SHORTCUTS = [
   ['nav', ['mod+o'], 'Open or close the way around: the file list, or the search in Search mode'],
   ['searchMode', ['mod+1', 'alt+1'], 'Switch to Search mode (the search is the way around)', 'tab'],
@@ -33,10 +39,26 @@ export const SHORTCUTS = [
   ['otherSide', ['alt+\\'], 'Move the tab in front to the other pane (opens the right pane, or brings it back to the main one)'],
   ['closeTab', ['mod+w', 'ctrl+w', 'alt+w'], 'Close the tab in front; the last tab returns Home', 'close'],
   ['closeRight', ['alt+shift+w'], 'Close the right pane'],
+  ['focusMain', ['alt+shift+arrowleft'], 'Focus the main pane: the keys above that act on a pane act there'],
+  ['focusRight', ['alt+shift+arrowright'], 'Focus the right pane'],
   ['find', ['mod+f'], 'Find in what is open'],
   ['search', ['mod+k', '/'], 'Search'],
   ['help', ['?'], 'These shortcuts'],
 ].map(([id, keys, says, gone]) => ({ id, keys, says, gone: gone || '' }));
+
+// Where each shortcut acts (see above). Every shortcut has one (test:keys), and "?" lists them in these three groups.
+export const SCOPES = {
+  focus: ['focusMain', 'focusRight'],
+  pane: ['back', 'nextTab', 'prevTab', 'otherSide', 'closeTab', 'tags', 'zoomIn', 'zoomOut', 'zoomReset', 'find'],
+  global: ['nav', 'searchMode', 'listMode', 'fullscreen', 'readFull', 'music', 'themes', 'settings', 'notes', 'apps', 'closeRight', 'search', 'help'],
+};
+export const scopeOf = (id) => Object.keys(SCOPES).find((k) => SCOPES[k].includes(id)) || '';
+for (const s of SHORTCUTS) s.scope = scopeOf(s.id);
+export const SCOPE_SAYS = {
+  focus: 'Which pane is in focus',
+  pane: 'On the pane in focus (marked by the accent line over its tabs)',
+  global: 'Anywhere, whichever pane is in focus',
+};
 
 // On a phone, with no keys (23 November 2026, asked: "the quick items that have shortcuts on their own quick button, in
 // addition to the menus we already have"): how each is done there, listed by "?" on a touch screen. "the quick row" is
@@ -64,6 +86,8 @@ export const TOUCH = {
   otherSide: 'Not on a phone: one pane',
   closeTab: '× in the quick row, with Undo for a moment after',
   closeRight: 'Not on a phone: one pane',
+  focusMain: 'Not on a phone: one pane',
+  focusRight: 'Not on a phone: one pane',
   find: 'The magnifier in the quick row (or at the top)',
   search: 'The magnifier at the top left in Search mode, or ☰',
   help: 'Settings, "keyboard shortcuts…"',
