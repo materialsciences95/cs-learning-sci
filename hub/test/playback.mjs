@@ -140,10 +140,11 @@ async function run(name, iphone) {
   // With the server's process stopped: the player, its queue in the order pressed.
   await start(A);
   await until(() => document.querySelector('.pane.active .player .pl-play'));
-  if (!(await p.evaluate((x) => !!document.querySelector(`.pane.active .player [data-q="${x}"]`), B))) await p.getByText('show as a flat list').first().click();
+  // The track's page is the Music page (28 November 2026): every track is a line of its "Every track" table, with its queue button.
+  await until((x) => document.querySelector(`.pane.active [data-q="${x}"]`), B);
   // A line of the queue shows its track's artwork, from this device with the server off; a track with none, an empty square.
   const qLine = (path) => `.pane.active .player .track[data-path="${path}"]:has(.mvs)`;   // a line of the queue, not of "All tracks"
-  const queueArt = async (path) => { await p.evaluate((x) => document.querySelector(`.pane.active .player [data-q="${x}"]`).click(), path); await until(() => !document.getElementById('trackFly').hidden); await p.evaluate(() => [...document.querySelectorAll('#trackFly .item')].find((b) => b.textContent === 'Add last').click()); };
+  const queueArt = async (path) => { await p.evaluate((x) => document.querySelector(`.pane.active [data-q="${x}"]`).click(), path); await until(() => !document.getElementById('trackFly').hidden); await p.evaluate(() => [...document.querySelectorAll('#trackFly .item')].find((b) => b.textContent === 'Add last').click()); };
   await queueArt(ART);
   await queueArt(A);
   await until((q) => document.querySelector(q + ' .qart img')?.naturalWidth > 0, qLine(A), 10000).then(() => check(true, 'a track of an album shows the album\'s picture on its line of the queue, with the server off'), () => check(false, 'a track of an album shows the album\'s picture on its line of the queue, with the server off'));
@@ -165,7 +166,7 @@ async function run(name, iphone) {
   const menu = async (sel) => { await p.evaluate((q) => { const b = document.querySelector(q); b.scrollIntoView({ block: 'center' }); b.click(); }, sel);   // in sight first, as a finger finds it
   await until(() => !document.getElementById('trackFly').hidden); return p.evaluate(() => [...document.querySelectorAll('#trackFly .item')].map((b) => ({ t: b.textContent, off: b.disabled }))); };
   const pick = (what) => p.evaluate((w) => [...document.querySelectorAll('#trackFly .item')].find((b) => b.textContent === w).click(), what);
-  const qBtn = (path) => `.pane.active .player [data-q="${path}"]`;
+  const qBtn = (path) => `.pane.active [data-q="${path}"]`;
   // The queue button is one button with a menu: "Play next" or "Add last".
   const offered = await menu(qBtn(A));
   check(offered.map((x) => x.t).join() === 'Play next,Add last', `the queue button of a track opens a menu: play next, or add last (${offered.map((x) => x.t).join()})`);
@@ -309,7 +310,7 @@ async function run(name, iphone) {
   // A track's menu stays open while the players are drawn again (a thumbnail had, the connection changing: 28 November
   // 2026, asked: "Play next doesnt work at least on mobile"), beside the button drawn in its button's place, and works.
   await until(() => document.querySelector('.pane.active .player .pl-play'));
-  if (!(await p.evaluate((x) => !!document.querySelector(`.pane.active .player [data-q="${x}"]`), A))) await p.getByText('show as a flat list').first().click();
+  await until((x) => document.querySelector(`.pane.active [data-q="${x}"]`), A);
   await p.evaluate(() => document.querySelector('.pane.active .player .qhead .qclear')?.click());
   await menu(qBtn(A));
   const rep = () => p.evaluate(() => document.querySelector('.pane.active .player [data-icon^="repeat"]').click());

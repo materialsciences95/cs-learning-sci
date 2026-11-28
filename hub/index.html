@@ -1557,17 +1557,17 @@
   /* A folder's page as a table (fileTable in app.js), or as it is drawn otherwise: the switch over what it lists. */
   /* What sets how a list is shown (gallery or table, the cards' size, grouped or not) stays at the top of the pane as
      the list scrolls under it; a table's headings stay just under it (--barH, its height, kept by app.js). */
-  .listBar { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 6px 0; background: var(--paper); }
+  .listBar { position: sticky; top: var(--playH, 0px); z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 6px 0; background: var(--paper); }
   .listBar .viewAs, .listBar .cardSize { margin: 0; }
   .listBar select.sortSel { font: 12px var(--head); color: var(--ink); background: var(--field); border: 1px solid var(--rule); border-radius: var(--r-ctl); padding: 2px 4px; max-width: 46vw; }
   /* the order menu with the up/down button that turns it round */
   .sortBox { display: inline-flex; align-items: center; gap: 4px; }
   .listBar button.sortDir { font: 600 15px/1 var(--head); color: var(--ink); background: var(--field); border: 1px solid var(--rule); border-radius: var(--r-ctl); padding: 2px 8px; cursor: pointer; }
   .listBar button.sortDir:hover { color: var(--accent); border-color: var(--accent); }
-  .cardSize.auto { position: sticky; top: 0; z-index: 3; padding: 6px 0; background: var(--paper); }
+  .cardSize.auto { position: sticky; top: var(--playH, 0px); z-index: 3; padding: 6px 0; background: var(--paper); }
   /* one slider on a page: the one in the bar beside the sort; the one put over the first cards only where there is no such bar */
   article:has(.listBar .cardSize) .cardSize.auto:not(.listBar > .cardSize) { display: none; }
-  .md table.files thead th { position: sticky; top: var(--barH, 0px); z-index: 2; background: var(--paper); box-shadow: inset 0 -1px 0 var(--rule); }
+  .md table.files thead th { position: sticky; top: calc(var(--barH, 0px) + var(--playH, 0px)); z-index: 2; background: var(--paper); box-shadow: inset 0 -1px 0 var(--rule); }
   .viewAs { display: inline-flex; margin: 4px 10px 4px 0; border: 1px solid var(--rule); border-radius: 999px; overflow: hidden; vertical-align: middle; }
   .viewAs button { border: 0; border-radius: 0; padding: 2px 12px; font: 12px var(--head); color: var(--muted); background: none; cursor: pointer; }
   .viewAs button + button { border-left: 1px solid var(--rule); }
@@ -1614,6 +1614,11 @@
   table.collList .untag { margin-left: 8px; color: var(--muted); white-space: nowrap; }
   table.collList .editB { margin-right: 4px; padding: 2px 4px; color: var(--muted); vertical-align: middle; }   /* ✎: its line in Organize (editInOrganize) */
   table.collList .editB:hover, table.collList .editB:focus-visible { color: var(--accent); }
+  /* A track's line on the Music page: its queue button beside the keep, on the one line (28 November 2026). */
+  table.collList td.dl:has(.q) { width: auto; }
+  @media (min-width: 561px) { table.collList td.dl:has(.q) .editB { display: inline-block; } }
+  table.collList td.dl > * { vertical-align: middle; }
+  table.collList td.dl .q { display: inline-flex; width: 26px; height: 26px; padding: 4px; margin-right: 4px; }
   table.collList .untag.sure { color: var(--bad); font-weight: 600; }
   table.collList tr.gone .nm { color: var(--muted); text-decoration: line-through; }
   @container (max-width: 560px) { table.collList :is(th, td):is(.size, .info, .kind, .when) { display: none; } table.collList td.name small.meta { display: block; } table.collList td.name small.sub { display: none; } }   /* a phone, or a narrow pane: the details one line under the name */
@@ -2392,6 +2397,28 @@
   /* A document's page drawn small (fileThumb in app.js) shows its top where a card or a cell crops it. */
   :is(.thumb, table.files .pic, .tthumb, .md .onecard .pic, details.inboxFolder .fpic) img.page { object-position: top; }
   .player img.nowArt { display: block; width: min(100%, 220px); aspect-ratio: 1; object-fit: cover; margin: 0 0 12px; border: 1px solid var(--rule); border-radius: var(--r-ctl); }
+  /* The player at the head of the Music page (28 November 2026, asked): in the page, not a box that scrolls of its own;
+     its picture beside what plays where there is room. Over the page, the small bar that comes when its controls are
+     scrolled out of sight: zero high where it stands, so it moves nothing as it comes and goes. */
+  .player.inPage { flex: none; overflow: visible; min-height: 0; padding: 0 0 8px; margin: 0 0 16px; container-type: inline-size; font: 14px/1.4 var(--head); }
+  .player.inPage::after { content: ""; display: block; clear: both; }
+  .player.inPage img.nowArt { width: 128px; }   /* on a narrow page the picture leaves the controls in sight */
+  @container (min-width: 520px) {
+    .player.inPage img.nowArt { float: left; width: 168px; margin: 0 24px 8px 0; }
+    .player.inPage .qhead { clear: both; }
+  }
+  .musicStick { position: sticky; top: 0; height: 0; z-index: 5; }
+  .musicStick .mstick { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 8px; padding: 6px 0; background: var(--paper); box-shadow: 0 1px 0 var(--rule); visibility: hidden; opacity: 0; transform: translateY(-6px); transition: opacity .15s, transform .15s, visibility 0s .15s; }
+  .musicStick.on .mstick { visibility: visible; opacity: 1; transform: none; transition: opacity .15s, transform .15s; }
+  .mstick .mart { flex: none; width: 40px; height: 40px; border-radius: var(--r-xs); background: var(--shade); overflow: hidden; }
+  .mstick .mart img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .mstick .mwords { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; border: 0; background: none; padding: 0; text-align: left; color: var(--ink); cursor: pointer; font: 14px/1.3 var(--head); }
+  .mstick .mwords b, .mstick .mwords small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mstick .mwords small { color: var(--muted); font-size: var(--fs-xs); }
+  .mstick button.ic { flex: none; }
+  .mstick .pl-time { flex: none; font-size: var(--fs-xs); }
+  @media (max-width: 560px) { .mstick .pl-time { display: none; } }
+  @media (prefers-reduced-motion: reduce) { .musicStick .mstick { transition: none; } }
   .tthumb.hash { font: 700 13px var(--head); }
   .tagList .item .tthumb { width: 40px; height: 40px; border-radius: var(--r-ctl); }
   .tick.tagged .tthumb { width: 24px; height: 24px; }

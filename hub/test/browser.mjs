@@ -3123,17 +3123,17 @@ const checks = [
     const saved = () => p.evaluate(() => JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.includes('queue:'))) || 'null'));
     // The queue button is one button with a menu (14 November 2026): "Play next" or "Add last".
     const queueIt = async (path) => { await p.evaluate((x) => document.querySelector(`[data-q="${x}"]`)?.click(), path); await until(p, () => !document.getElementById('trackFly').hidden); await p.locator('#trackFly .item', { hasText: 'Add last' }).click(); };
-    if (!(await p.evaluate(() => document.querySelector('[data-q="media/quiet2.wav"]')))) await p.getByText('show as a flat list').click();
+    await until(p, () => document.querySelector('[data-q="media/quiet2.wav"]'));   // a line of the Music page's "Every track" (28 November 2026)
     await queueIt(b); await queueIt(a);
     let q = await saved();
     check(t, q?.list.join() === [b, a].join() && !q.shuffled, `queued in the order pressed (${JSON.stringify(q?.list)})`);
     await p.click('.player .pl-shuf');
     await until(p, () => !document.getElementById('queueFly').hidden);
-    await p.locator('#queueFly .seg button', { hasText: 'On' }).click();
+    await p.locator('#queueFly .seg button', { hasText: /^On$/ }).click();
     q = await saved();
     check(t, q.shuffled && q.unshuffled.join() === [b, a].join() && await p.getAttribute('.player .pl-shuf', 'aria-pressed') === 'true', 'shuffle on: the button says so, and the order before is kept');
     check(t, await p.locator('#queueFly .item', { hasText: 'Shuffle again' }).isVisible(), '  the flyout stays, with "shuffle again"');
-    await p.locator('#queueFly .seg button', { hasText: 'Off' }).click();
+    await p.locator('#queueFly .seg button', { hasText: /^Off$/ }).click();
     q = await saved();
     check(t, !q.shuffled && q.list.join() === [b, a].join(), `off puts the queue back in its order (${JSON.stringify(q.list)})`);
     await p.keyboard.press('Escape');
@@ -3145,9 +3145,9 @@ const checks = [
     await p.click('#mini .mini-qh .qclear');
     check(t, (await saved()).list.length === 0, 'the sidebar\'s "clear" beside "Up next" too');
     await p.click('#mini .pl-shuf');
-    await p.locator('#queueFly .seg button', { hasText: 'On' }).click();
+    await p.locator('#queueFly .seg button', { hasText: /^On$/ }).click();
     const all = (await saved()).list.length;
-    await p.locator('#queueFly .seg button', { hasText: 'Off' }).click();
+    await p.locator('#queueFly .seg button', { hasText: /^Off$/ }).click();
     check(t, all >= 2 && (await saved()).list.length === 0, `shuffle with nothing queued queues every track (${all}); off goes back to none queued`);
   }],
 

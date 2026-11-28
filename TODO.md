@@ -1,3 +1,16 @@
+## One Music page with the player at its head; table and cards for every group; embedded covers (28 November 2026, asked; `REVIEW.md` 225)
+
+Asked: "Need the table on the Music page to include more than untagged, need card and table even for those cateogorized tracks. Also - the music playback page and the Music app page should be the same page probably - Music playback controls, track image etc as a smaller sticky header on scroll. Also hows the handling of embedded album/single cover metadata?" The plan as built: the project's Claude Doc "One Music page: plan for implementation".
+
+- [x] The Music page's own groups as a table or cards by the page's switch (`musicPart(…, cards)`, `tracksIn`; a table keeps the group's order: sort keys ending `:order`), "Every track" in the table view, a track's line named by its title with its queue button.
+- [x] A track's page is the Music page (`showPlayer` → `kindBody`), the player at its head (`musicHead`, `.player.inPage` from `drawPlayer`), a small sticky bar when its controls are scrolled away (`.musicStick`, `fillStick`, `--playH`); the phone's sheet links to the page.
+- [x] Covers: singles and compilations in one folder show their own artwork (`mixedAlbums`, `albumArtFolder`), thumbnails made again for a changed file, a newer version's artwork kept in place of the old, `audioArt`'s length known as read and its walks capped, the front cover preferred in FLAC and Ogg, the lock screen's artwork its own size and held while shown, transparent covers on white.
+- [ ] Seen on the iPhone (the sticky bar above all).
+- [ ] The hub reading tags and artwork itself (after step 8), so a track not kept has its artwork offline.
+- [ ] AAC/ADTS, MP3 without a leading ID3 tag, APE, WebM covers; an M4A's second cover.
+- [ ] A folder's own music page (`folder/:music`): merge it too? Not asked.
+- [ ] The phone's sheet without "All tracks"? Klyle's to say.
+
 ## Play next on a phone; play on or one at a time (28 November 2026, asked; `REVIEW.md` 224)
 
 Asked: "Play next doesnt work at least on mobile, didnt add to queue. Also songs often just play one at a time on mobile, not continuously even when theres a queue. That can be a setting to toggle one at a time or autoplay". On top of "Music that plays on out of sight" (below), which says what an iPhone allows a page.
