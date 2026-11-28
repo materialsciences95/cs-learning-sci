@@ -16835,7 +16835,10 @@ function pageMenu() {
   const up = path ? upButton(pane, path, '') : null;
   if (up && !up.disabled) put(up.title, () => up.click());
   put('The latest opened…', () => showRecent(pane, $('mMore')));
-  for (const t of (p?.tabs || []).filter((x) => x !== path)) put('Tab: ' + tabName(t), () => { remember(pane); leave(pane); p.active = t; renderTabs(pane); showDoc(pane).then(chrome); });
+  // The other tabs are one line, opening a menu of them (28 November 2026, asked: "Too many other 'go to' other tabs in
+  // the … button on docs, takes up room in the context menu, remove those"; REVIEW.md 223): never a line for each tab here.
+  const others = (p?.tabs || []).filter((x) => x !== path);
+  if (others.length) put(`Other tabs · ${others.length}…`, () => { const r = $('mMore').getBoundingClientRect(); showMenu(others.map((t) => [tabName(t), () => { remember(pane); leave(pane); p.active = t; renderTabs(pane); showDoc(pane).then(chrome); }]), r.right - 240, r.bottom + 4); });
   if (path) put('Close this tab', () => closeTab(pane, path));
   put('Open another page in a new tab', () => addTab());
   // A thought caught from whatever page is in front (28 November 2026, asked): a clip typed, or a memo recorded at once.

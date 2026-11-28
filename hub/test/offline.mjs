@@ -3366,6 +3366,9 @@ async function qbarOff(name, userAgent) {
     const m1 = await tabLines();
     check(first.swipe.join() === 'false,true' && !first.arrowsShown && m1.length === 2 && m1[0].off && m1[0].t === '‹ Tab before' && !m1[1].off && m1[1].t === 'Next tab › · 1',
       `on the first of two tabs, ‹ › are not in the row but ⋯'s first lines: "Tab before" greyed, "Next tab" says 1; a faint › beside the name (${JSON.stringify({ m1, swipe: first.swipe, arrows: first.arrowsShown })})`);
+    // The other tabs are one line, not a line each (28 November 2026, asked; REVIEW.md 223).
+    const all1 = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
+    check(!all1.some((t) => /^Tab: /.test(t)) && all1.filter((t) => /^Other tabs · 1…$/.test(t)).length === 1, `⋯ has one "Other tabs · 1…" line and no line for each tab (${all1.join(' · ')})`);
     await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent.startsWith('Next tab')).click());
     await until(() => !document.getElementById('itemMenu').hidden, null, 5000).catch(() => {});
     await settle(800);
@@ -3376,6 +3379,19 @@ async function qbarOff(name, userAgent) {
     await settle(500);
     await p.keyboard.press('Escape');
     await settle(800);
+    // "Other tabs…" opens a menu of them, and one pressed is the tab in front; and back the same way.
+    const viaOthers = async () => {
+      await p.tap('#mMore');
+      await until(() => !document.getElementById('itemMenu').hidden, null, 5000);
+      await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent.startsWith('Other tabs'))?.click());
+      await settle(300);
+      const lines = await p.evaluate(() => [...document.querySelectorAll('#itemMenu:not([hidden]) button')].map((b) => b.textContent));
+      await p.evaluate(() => document.querySelector('#itemMenu:not([hidden]) button')?.click());
+      await settle(800);
+      return { lines, at: await p.evaluate(() => document.querySelector('#panes .pane.active .tab.active')?.title || '') };
+    };
+    const went = await viaOthers(), back = await viaOthers();
+    check(went.lines.length === 1 && went.at !== 'kept/reading.md' && back.lines.length === 1 && back.at === 'kept/reading.md', `"Other tabs…" lists the one other tab and goes to it, and back (${JSON.stringify({ went, back })})`);
     // Find in the page: under the top bar, faint until something is typed.
     await p.tap('#mFind');
     await until(() => { const f = document.querySelector('.mg-find'); return f && !f.hidden; }, null, 8000);
