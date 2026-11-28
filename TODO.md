@@ -8,6 +8,7 @@ Asked: *"cs-learning should have a way to open it without having to run the term
 - [ ] **Not run**: the reader in a browser (the document engine's private package could not be installed in that session), so the button has not been pressed anywhere; `npm run test:browser`, `test:offline` (its part `outside` should gain a case for a `groundfloor:` link: asked, and no tab opened), `test:apps`; macOS, Windows and the iPhone. Whether the system opens the app depends on Ground Floor's own install, which has only been run on Linux.
 - [ ] On a wide tablet the button shows though the app is not there, and pressing "Open" then does nothing: hide it on any touch device, or have the dialog say so.
 - [ ] If the app is not installed the browser does nothing, or says the address cannot be opened: the dialog could say where to get it.
+- [x] Joint branch (28 November, with the pane in focus, the search box and the memo keys, for `claude/new-system`): browser check "gauntlet pages" pressed the bar's first button for ◐, which is now "Practise in Ground Floor"; it presses the button named "Dark" now. The page itself was right
 
 ## Keys for a voice memo and the "+" menu (28 November 2026, asked; `REVIEW.md` 220)
 

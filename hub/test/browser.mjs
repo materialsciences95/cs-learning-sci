@@ -3295,7 +3295,7 @@ const checks = [
       const d = document.querySelector('.body iframe')?.contentDocument, bar = document.querySelector('.pageLook');
       return d?.body && bar ? { skin: d.documentElement.dataset.skin, theme: d.documentElement.dataset.theme, box: d.getElementById('theme-switch')?.checked ?? null,
         bg: getComputedStyle(d.body).backgroundColor, own: getComputedStyle(d.querySelector('.theme-switch-label, [data-action="theme"]')).display, pick: bar.querySelector('select').value,
-        dark: bar.querySelector('button:not(.toApp)').getAttribute('aria-pressed') } : null;
+        dark: bar.querySelector('button[aria-label="Dark"]').getAttribute('aria-pressed') } : null;
     });
     const pick = (v) => p.evaluate((v) => { const s = document.querySelector('.pageLook select'); s.value = v; s.dispatchEvent(new Event('change')); }, v);
     await open(p, 'gauntlet/export.html');
@@ -3304,7 +3304,7 @@ const checks = [
     const options = await p.evaluate(() => [...document.querySelectorAll('.pageLook select option')].map((o) => o.value).join());
     check(t, l?.skin === 'classic' && l.box === false && l.bg === 'rgb(250, 250, 250)' && l.own === 'none' && l.pick === 'classic' && options === 'classic,reader',
       `an exported page made in the polka-dot skin: its bar, drawn Classic (no Dots to pick: ${options}), light as the reader is, its own ◐ hidden (${JSON.stringify(l)})`);
-    await p.evaluate(() => document.querySelector('.pageLook button:not(.toApp)').click());
+    await p.evaluate(() => document.querySelector('.pageLook button[aria-label="Dark"]').click());
     l = await look();
     check(t, l?.box === true && l.theme === 'light' && l.bg === 'rgb(9, 9, 9)' && l.dark === 'true', `◐ makes it dark, through its checkbox (${JSON.stringify(l)})`);
     await p.reload();
@@ -3320,7 +3320,7 @@ const checks = [
     await pick('classic');
     l = await look();
     check(t, l?.skin === 'classic' && l.theme === 'dark' && l.bg === 'rgb(21, 21, 20)' && l.own === 'none', `a page of the site without its assets, made Dots: the workbook's styles, Classic, dark through data-theme, its dead buttons hidden (${JSON.stringify(l)})`);
-    await p.evaluate(() => document.querySelector('.pageLook button:not(.toApp)').click());
+    await p.evaluate(() => document.querySelector('.pageLook button[aria-label="Dark"]').click());
     l = await look();
     check(t, l?.theme === 'light' && l.bg === 'rgb(251, 250, 247)', `and light again (${JSON.stringify(l)})`);
     await open(p, 'styled.html');
