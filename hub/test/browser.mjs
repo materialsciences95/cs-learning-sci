@@ -5996,6 +5996,31 @@ const checks = [
     const left = await api('/api/config');
     await api('/api/config', 'PUT', { base: left.rev, collections: left.collections.filter((x) => !/^sy/.test(x.id) && !/Shelf here/.test(x.name)) });   // as it was before this check
   }],
+  ['music sticky bar', async (t) => {
+    // 28 November 2026, asked: the small bar that sticks over the Music page once the player is scrolled away has ten
+    // seconds back and forward too, in the player's own order (fillStick).
+    for (const [name, opts] of [['a computer', COMPUTER], ['a phone', PHONE]]) {
+      const p = await page(t, opts);
+      await open(p, 'media/quiet.wav');
+      await until(p, () => document.querySelector('.pane.active .musicStick') && document.querySelector('.pane.active .player.inPage'), null, 15000);
+      await until(p, () => { const sc = document.querySelector('.pane.active .scroller'); if (!sc) return false; sc.scrollTop = sc.scrollHeight; sc.dispatchEvent(new Event('scroll')); return document.querySelector('.pane.active .musicStick.on'); }, null, 10000);
+      const bar = await p.evaluate(() => { const b = document.querySelector('.pane.active .musicStick .mstick'), r = b.getBoundingClientRect(); return { labels: [...b.querySelectorAll('button.ic')].map((x) => x.getAttribute('aria-label') || x.title), seen: [...b.querySelectorAll('button.ic')].every((x) => { const q = x.getBoundingClientRect(); return q.width >= 20 && q.right <= r.right + 1 && q.left >= r.left - 1; }), name: b.querySelector('.mwords').getBoundingClientRect().width }; });
+      const order = bar.labels.map((l) => (/^Back ten/.test(l) ? 'back10' : /^Forward ten/.test(l) ? 'on10' : /^Next/.test(l) ? 'next' : /^Back to the start/.test(l) ? 'prev' : /^Play|^Pause/.test(l) ? 'play' : l));
+      check(t, order.join() === 'prev,back10,play,on10,next' && bar.seen && bar.name > 40, `${name}: the sticky bar has previous, ten seconds back, play, ten seconds on, next, all inside it, the name still readable (${order.join()}; name ${Math.round(bar.name)} px)`);
+      // The place, as the large player says it ("0:03 / 0:20"): the sound element is the player's own, not in the page.
+      const at = () => p.evaluate(() => { const m = /^(\d+):(\d\d)/.exec(document.querySelector('.pane.active .player.inPage .pl-time')?.textContent || ''); return m ? +m[1] * 60 + +m[2] : -1; });
+      const press = (re) => p.evaluate((re) => [...document.querySelectorAll('.pane.active .musicStick .mstick button.ic')].find((x) => new RegExp(re).test(x.getAttribute('aria-label') || x.title)).click(), re);
+      await until(p, () => /\/ 0:2\d/.test(document.querySelector('.pane.active .player.inPage .pl-time')?.textContent || ''), null, 15000);   // its length known
+      const before = await at();
+      await press('^Forward ten');
+      await until(p, (b) => { const m = /^(\d+):(\d\d)/.exec(document.querySelector('.pane.active .player.inPage .pl-time')?.textContent || ''); return m && +m[1] * 60 + +m[2] >= b + 9; }, before, 5000).catch(() => {});
+      const after = await at();
+      await press('^Back ten');
+      await until(p, (b) => { const m = /^(\d+):(\d\d)/.exec(document.querySelector('.pane.active .player.inPage .pl-time')?.textContent || ''); return m && +m[1] * 60 + +m[2] <= b + 1; }, before, 5000).catch(() => {});
+      const back = await at();
+      check(t, after - before >= 9 && after - before <= 11 && back - before <= 1 && back >= 0, `  ten seconds on moves the place by ten, and back brings it back (${before} s → ${after} s → ${back} s)`);
+    }
+  }],
   ['details, the Music page, the Studio', async (t) => {
     // ORGANIZATION.md, step 6: what a track says of itself read on the device and kept on the hub; an edit written once
     // for what is picked, field by field; the Music page's albums in track order, played from a queue made in that

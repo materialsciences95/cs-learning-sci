@@ -10110,7 +10110,8 @@ function showPlayer(pane, path) {
 }
 // The player at the head of the Music page: the large player (a `.player`, drawn by renderPlayers as every player is,
 // without "All tracks": the page under it has every track), and over the page a small bar that comes once the
-// player's controls are scrolled out of sight (`.musicStick`: its picture, its name, previous, play, next, the time),
+// player's controls are scrolled out of sight (`.musicStick`: its picture, its name, previous, ten seconds back, play,
+// ten seconds on, next, the time),
 // pressed on its name back up to the player. The bar is drawn by renderPlayers too, and ticked by the classes every
 // player's controls have (tickPlayers). `--playH` on the scroller is its height while it is out, so what else sticks
 // at the top of the page (the list's bar, a table's headings) sticks under it.
@@ -10155,7 +10156,9 @@ function fillStick(bar) {
   prev.onclick = () => stepTrack(-1);
   play.onclick = togglePlay;
   next.onclick = () => stepTrack(1);
-  bar.replaceChildren(art, words, prev, play, next, el('span', 'pl-time', ''));
+  // Ten seconds back and forward, as in the player itself and in its order (28 November 2026, asked).
+  const [back, on] = skipButtons(() => player);
+  bar.replaceChildren(art, words, prev, back, play, on, next, el('span', 'pl-time', ''));
 }
 // The picture at the start of a line of the queue (14 November 2026, asked): a track's artwork (fileThumb: its
 // album's picture, or the artwork inside it), small; until it is had, and for a file with none, an empty square of the

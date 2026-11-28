@@ -1,3 +1,11 @@
+## The Music page's sticky bar has ten seconds back and forward (28 November 2026, asked; `REVIEW.md` 226)
+
+Asked: "the new Music page combined, sticky header. Sticky header should include the back and forward 10 sec buttons".
+
+- [x] `fillStick`: previous, ten seconds back, play, ten seconds on, next, in the large player's order (`transport`), through the same `skipButtons` (on the player's element); nothing else changed. The system's own controls still leave ten seconds out on purpose (`sayPlace`)
+- [x] Checked: browser check "music sticky bar" (new: a track's page scrolled until the bar sticks, the five buttons in order and inside the bar with the name still readable, ten seconds on moving the place by ten and back bringing it back; a computer and a phone's size), and what `npm run test:changed` picked for it: browser "voice memo" and "crossfade", `test:playback`, quick checks anchors, kept, shell passed; the quick check service-worker (it needs the engine's manifest served) and server-off part `held` ("one copy for the same bytes … the second, from the same copy") failed, both the same on `claude/new-system` without this change
+- [ ] Seen on the iPhone (the bar's width with five buttons: 150 px left for the name at a phone's 390)
+
 ## One Music page with the player at its head; table and cards for every group; embedded covers (28 November 2026, asked; `REVIEW.md` 225)
 
 Asked: "Need the table on the Music page to include more than untagged, need card and table even for those cateogorized tracks. Also - the music playback page and the Music app page should be the same page probably - Music playback controls, track image etc as a smaller sticky header on scroll. Also hows the handling of embedded album/single cover metadata?" The plan as built: the project's Claude Doc "One Music page: plan for implementation".
