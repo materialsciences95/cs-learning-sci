@@ -9155,6 +9155,7 @@ const music = { path: null, url: null };
 const canFade = (() => { try { const a = new Audio(); a.volume = 0.5; return a.volume === 0.5; } catch { return false; } })();
 const fadeOn = () => canFade && !!view.crossfade;
 let wanted = false, cut = false;
+let endedAt = '';   // a track taken as ended at a pause near its end (onPlayerPause), so it is not taken so twice
 // Stopped by a press (or by a video beginning): it is not to start again by itself.
 function hush() { wanted = false; cut = false; player.pause(); }
 // How fast the music plays: 1 as recorded, 0.5 to 3 (view.speed, this device). The pitch is kept (the browser's own
@@ -9224,7 +9225,9 @@ function undoClear() {
 }
 // "Play next" (14 November 2026, asked): a file put straight after what is playing, whether it was in the queue or
 // not; with nothing of the queue playing, at its top, which is what plays next. With nothing queued the player was
-// going through every track, so the queue becomes what is playing and this after it. Shuffle keeps it there: the
+// going through every track, so the queue becomes what is playing, this after it, and then the rest of the playing
+// track's folder (`restOf`), so the music goes on after it as it would have (28 November 2026, asked: until then the
+// queue became those two alone, and the player went back and forth between them). Shuffle keeps it there: the
 // order before the shuffle has it at its end if it was not in it.
 const nextAt = () => queue.indexOf(nowPath()) + 1;
 const isNext = (path) => queue[nextAt()] === path && queue.indexOf(path) === nextAt();
@@ -9232,7 +9235,7 @@ function playNext(path) {
   const now = nowPath();
   if (path === now) return;
   cleared = null;
-  if (!queue.length && now && docOf(now)) queue = [now];
+  if (!queue.length && now && docOf(now)) queue = [now, ...restOf().filter((p) => p !== path)];
   queue = queue.filter((p) => p !== path);
   queue.splice(nextAt(), 0, path);
   if (shuffled && !unshuffled.includes(path)) unshuffled = [...unshuffled, path];
@@ -9324,7 +9327,20 @@ function showQueueFly(anchor, focus) {
   sw.append(off, on);
   const head = el('div', 'row');
   head.append(el('span', 'what', 'Shuffle'), sw);
-  const list = [head];
+  // After a track: play on, or stop (one at a time).
+  const after = el('div', 'seg'), goOn = el('button', '', 'Play on'), halt = el('button', '', 'Stop');
+  after.setAttribute('role', 'group');
+  after.setAttribute('aria-label', 'After a track');
+  goOn.setAttribute('aria-pressed', String(!oneAtATime()));
+  halt.setAttribute('aria-pressed', String(oneAtATime()));
+  goOn.title = 'When a track ends, the next one plays';
+  halt.title = 'One at a time: when a track ends the player stops, the next one ready to play';
+  goOn.onclick = () => { setOneAtATime(false); queueFly.querySelector('.after [aria-pressed="true"]')?.focus(); };
+  halt.onclick = () => { setOneAtATime(true); queueFly.querySelector('.after [aria-pressed="true"]')?.focus(); };
+  after.append(goOn, halt);
+  const afterRow = el('div', 'row after');
+  afterRow.append(el('span', 'what', 'After a track'), after);
+  const list = [head, afterRow];
   if (shuffled) {
     const again = el('button', 'item', 'Shuffle again');
     again.title = 'A new random order';
@@ -9358,6 +9374,16 @@ const REPEATS = { all: ['repeat', 'Repeating the queue. Press to repeat this son
 function cycleRepeat() {
   repeat = { all: 'one', one: 'off', off: 'all' }[repeat];
   saveQueue();
+  renderPlayers();
+}
+// After a track (28 November 2026, asked: "a setting to toggle one at a time or autoplay"): play on (the default, as
+// before) or stop, one at a time. Stopped, what follows is made ready, paused, so play (on the screen, the lock screen
+// or a headset) starts it. This device's (`view.oneAtATime`), in the shuffle button's flyout. Repeat one still repeats.
+const oneAtATime = () => view.oneAtATime === true;
+function setOneAtATime(on) {
+  view.oneAtATime = !!on;
+  store.set('view', view);
+  if (on) endFade();
   renderPlayers();
 }
 
@@ -9440,14 +9466,42 @@ function setIcon(b, name, label) {
 function iconBtn(name, label, cls) { const b = el('button', 'ic' + (cls ? ' ' + cls : '')); setIcon(b, name, label); return b; }
 // A small menu under a button of a track's line (14 November 2026, asked): the queue button's ("Play next", "Add
 // last" or "Take out of the queue") and, on a line of the queue, the ⋯'s ("Play next", "To the top", "To the bottom").
-// One for the whole page; a press elsewhere, Escape, a second press on its button, or the players drawn again, closes it.
+// One for the whole page; a press elsewhere, Escape or a second press on its button closes it. The players drawn again
+// (a thumbnail had, the connection changing, a track kept: renderPlayers runs often) do not: it is put back beside the
+// button drawn in its button's place, its own lines kept as they were (`keepTrackFly`). Closed there before (28
+// November 2026, asked: "Play next doesnt work at least on mobile"), a finger's press could land on a menu that had gone,
+// or on a line drawn again between the press and the click, and nothing was queued.
 const trackFly = el('div');
 trackFly.id = 'trackFly';
 trackFly.hidden = true;
 trackFly.setAttribute('role', 'menu');
 document.body.append(trackFly);
-let trackFlyFor = null;   // the button it is open under
-function closeTrackFly() { trackFly.hidden = true; trackFly.replaceChildren(); trackFlyFor?.setAttribute('aria-expanded', 'false'); trackFlyFor = null; }
+let trackFlyFor = null, trackFlyAt = null;   // the button it is open under; how to find that button again once drawn anew
+function closeTrackFly() { trackFly.hidden = true; trackFly.replaceChildren(); trackFlyFor?.setAttribute('aria-expanded', 'false'); trackFlyFor = null; trackFlyAt = null; }
+// Where a button of a track's line is: the player (or the list's foot) it is in, and its place among the same buttons
+// there (a queue button by its track, a ⋯ of the queue by its line), which a redraw gives the button drawn in its place.
+function trackFlyPlace(anchor) {
+  const box = anchor.closest('.player, #mini');
+  const line = anchor.closest('.track[data-path]');
+  const sel = anchor.dataset.q != null ? `[data-q="${CSS.escape(anchor.dataset.q)}"]` : line && anchor.classList.contains('more') ? `.track[data-path="${CSS.escape(line.dataset.path)}"] .mvs button.more` : '';
+  return box && sel ? { box, sel, nth: [...box.querySelectorAll(sel)].indexOf(anchor) } : null;
+}
+function placeTrackFly() {
+  const r = trackFlyFor.getBoundingClientRect(), w = trackFly.offsetWidth, h = trackFly.offsetHeight;
+  trackFly.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
+  trackFly.style.top = (r.bottom + h + 14 > innerHeight && r.top > h + 14 ? r.top - h - 6 : r.bottom + 6) + 'px';
+}
+// After the players are drawn again: the menu beside the button now in its button's place, or closed if there is none.
+function keepTrackFly() {
+  if (trackFly.hidden || !trackFlyFor) return;
+  if (!trackFlyFor.isConnected) {
+    const at = trackFlyAt, b = at?.box.isConnected && [...at.box.querySelectorAll(at.sel)][at.nth];
+    if (!b) return closeTrackFly();
+    trackFlyFor = b;
+    b.setAttribute('aria-expanded', 'true');
+  }
+  placeTrackFly();
+}
 function showTrackFly(anchor, items) {
   if (trackFlyFor === anchor) return closeTrackFly();
   closeTrackFly();
@@ -9459,11 +9513,10 @@ function showTrackFly(anchor, items) {
     trackFly.append(b);
   }
   trackFlyFor = anchor;
+  trackFlyAt = trackFlyPlace(anchor);
   anchor.setAttribute('aria-expanded', 'true');
   trackFly.hidden = false;
-  const r = anchor.getBoundingClientRect(), w = trackFly.offsetWidth, h = trackFly.offsetHeight;
-  trackFly.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
-  trackFly.style.top = (r.bottom + h + 14 > innerHeight && r.top > h + 14 ? r.top - h - 6 : r.bottom + 6) + 'px';
+  placeTrackFly();
   trackFly.querySelector('.item:not(:disabled)')?.focus();
 }
 document.addEventListener('pointerdown', (e) => { if (!trackFly.hidden && !trackFly.contains(e.target) && !trackFlyFor?.contains(e.target)) closeTrackFly(); }, true);
@@ -9577,13 +9630,14 @@ async function playTrack(path, start = true) {
   let old = music.url;
   if (fadeFrom && !player.paused && !player.ended) { crossfadeFrom(); old = null; }   // the fade lets its address go
   if (mend.path !== path) mend = { path, n: 0 };
+  endedAt = '';   // a track given: an end taken at a pause was the one before's
   music.path = path;
   music.url = url;
   player.src = src;
   applySpeed();
   if (old) URL.revokeObjectURL(old);
   if (start) {
-    player.play().catch(() => {});
+    player.play().catch(playRefused);
     if (fading) fadeIn();
     // The last thing opened in each folder it is in: the folder's quick open.
     for (let f = folderOf(path); f; f = folderOf(f)) (state.last ||= {})[f] = path;
@@ -9741,7 +9795,21 @@ addEventListener('focus', wake);
 addEventListener('pagehide', () => sayHeard(true));
 // A sound or video file reached its end.
 function ended(media) {
-  if (repeat === 'one') { media.currentTime = 0; media.play().catch(() => {}); } else stepTrack(1, true);
+  if (repeat === 'one') { media.currentTime = 0; media.play().catch(playRefused); return; }
+  if (!oneAtATime()) return stepTrack(1, true);
+  // One at a time: stopped here, the next made ready, paused, at its start (a video at its end is left as it is).
+  wanted = false;
+  const next = media === player ? nextUp() : null;
+  if (next) playTrack(next, false);
+}
+// play() refused while sound is wanted (a page out of sight, which an iPhone may not let start, or a moment with no
+// sound in which it put the page to sleep): marked as the system's doing (`cut`), so `wake` starts it again as soon as
+// the reader is looked at, rather than leaving the next track loaded and silent. Refused for another reason (another
+// file given meanwhile: AbortError), nothing.
+function playRefused(e) {
+  if (e?.name !== 'NotAllowedError' || !wanted) return;
+  cut = true;
+  sayPlace();
 }
 // The button is drawn as pressed at once (an element says it is playing from the moment it is asked to), not when the
 // first sound comes.
@@ -9751,11 +9819,19 @@ const togglePlay = () => {
   else hush();
   tickPlayers();
 };
-const onPlayerEnded = () => ended(player);
+const onPlayerEnded = () => { if (endedAt === music.path) { endedAt = ''; return; } ended(player); };   // taken as ended at its pause already
 const onPlayerPlay = () => { cut = false; const was = lastMedia; lastMedia = 'music'; if (bg && !bg.el.paused) bg.el.pause(); if (was !== 'music') renderPlayers(); else tickPlayers(); sayPlace(); };
 // Paused (by its button, a video, the system) in a crossfade: the one ending stops too. Paused while sound was wanted:
 // the system did it (`cut`), and `wake` starts it again.
-const onPlayerPause = () => { endFade(); if (wanted && !player.ended) cut = true; sayHeard(true); sayPlace(); };
+const onPlayerPause = () => {
+  endFade();
+  // Stopped by the system within a moment of the end, the end not said (as an iPhone may do with a file whose length
+  // is only estimated, a VBR MP3 above all): taken as the end, so what follows plays, rather than waiting to be looked at.
+  if (wanted && !player.ended && music.path && isFinite(player.duration) && player.duration > 2 && player.duration - player.currentTime < 0.5 && endedAt !== music.path) { endedAt = music.path; sayHeard(true); return ended(player); }
+  if (wanted && !player.ended) cut = true;
+  sayHeard(true);
+  sayPlace();
+};
 const onPlayerTime = () => { fadeSoon(); sayHeard(); };
 function wirePlayer(a, on) {
   const f = on ? 'addEventListener' : 'removeEventListener';
@@ -9850,7 +9926,7 @@ document.addEventListener('pointerdown', (e) => { if (!fadeFly.hidden && !fadeFl
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && !fadeFly.hidden) closeFadeFly(); });
 // Near the end of a track, with crossfade on: the next one begins now.
 function fadeSoon() {
-  if (!fadeOn() || fading || repeat === 'one' || player.paused || !music.path || !isFinite(player.duration)) return;
+  if (!fadeOn() || fading || repeat === 'one' || oneAtATime() || player.paused || !music.path || !isFinite(player.duration)) return;
   const secs = fadeSecs();
   if (player.duration - player.currentTime > secs || player.duration < secs * 2 || fadeAsked === music.path) return;
   const list = playList(), at = list.indexOf(music.path);
@@ -10085,7 +10161,6 @@ function paintMusicBtn() {
 }
 const miniQ = { now: null, top: 0 };   // the sidebar's queue: what was playing when it was last drawn, and how far it was scrolled
 function renderPlayers() {
-  closeTrackFly();   // its button is about to be drawn again
   const name = music.path ? music.path.split('/').pop() : 'Nothing playing', dir = music.path ? music.path.split('/').slice(0, -1).join(' / ') || 'top level' : '';
   for (const box of document.querySelectorAll('.player')) {
     box.replaceChildren(el('div', 'now', name), el('div', 'where', dir), transport(true));
@@ -10201,6 +10276,7 @@ function renderPlayers() {
   if (!mini.hidden && !queue.length && cleared) { const head = el('div', 'mini-qh', 'Queue cleared. '); head.append(undoQBtn()); mini.append(head); }
   if (!stampFly.hidden && stampAt !== music.path && !stampNaming) { if (music.path && docOf(music.path)) showStampFly(music.path); else closeStampFly(); }   // the list is the playing track's
   if (!queueFly.hidden) { const b = document.querySelector(queueFlyAt); if (b) showQueueFly(b); else closeQueueFly(); }
+  keepTrackFly();   // a track's menu stays open, beside its button drawn again
   paintQueueBtns();
   markPlaying();
   tickPlayers();
