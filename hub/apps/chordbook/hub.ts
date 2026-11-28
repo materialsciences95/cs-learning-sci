@@ -177,6 +177,7 @@ if (inHub) {
   const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
   const typing = (t: any) => !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ''));
   const keyOf = (e: KeyboardEvent) => {
+    if ((e.code === 'ArrowLeft' || e.code === 'ArrowRight') && e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey) return !typing(e.target);   // the pane in focus, ⌥⇧← and ⌥⇧→ (28 November 2026)
     if (e.ctrlKey && !e.altKey && !e.metaKey && (e.code === 'Tab' || (mac && !e.shiftKey && e.code === 'KeyW'))) return true;
     if (e.altKey && !e.ctrlKey && !e.metaKey) {
       if (mac && typing(e.target)) return false;

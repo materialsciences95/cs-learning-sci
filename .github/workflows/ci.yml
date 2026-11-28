@@ -145,7 +145,7 @@ jobs:
       - name: One version put in place of the others, then opened with the server stopped
         if: success() || failure()
         run: node hub/test/versions.mjs
-      # Clips typed in the hub (the Studio, the Clips page, "Write a clip…"), and the recorder's way out (REVIEW.md 218).
+      # Clips typed in the hub (the Studio, the Clips page, "Write a clip…"), and the recorder's way out (REVIEW.md 221).
       - name: Clips typed and kept (a refusal, the hub's process stopped, a memo in Ideas, a clip's menu)
         if: success() || failure()
         run: node hub/test/clips.mjs

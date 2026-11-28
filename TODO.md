@@ -1,4 +1,4 @@
-## The Studio's Ideas, and clips from any page (28 November 2026, asked; `REVIEW.md` 218)
+## The Studio's Ideas, and clips from any page (28 November 2026, asked; `REVIEW.md` 221)
 
 Asked: "Review the Ideas section in Studio, evaluate the UX of studio as a whole, see if it should be pulled out", then "Review its implementation first, bug free and good UX/UI", then, of the review's order of work, "Do all that pls". The review's answer: the Studio stays in the hub (it is four rules over tags and Kinds, with nothing of its own to carry out), what moves is capture, to the whole hub.
 
@@ -11,12 +11,56 @@ Asked: "Review the Ideas section in Studio, evaluate the UX of studio as a whole
 - [x] The Clips page: the box and "Written here", lines, over the Kind's tags (`clipPart` in `kindBody`). Only a `.md` under `Clips/` is a typed clip (`kindOf`, `isClip`, `typedClip`).
 - [x] "Edit…" on a clip (`saveClipEdit`): the same file, `id` and `created` kept, sent in place of the hub's only if it is still the version the box was filled from (`replaceScan`, `sendReplace`); a tag taken off a clip is taken out of its file too (`clipUntag`).
 - [x] `npm run test:clips` (`hub/test/clips.mjs`; CI; `test:changed` runs it whole when `clips.mjs` or what it reaches changes).
-- [x] A second review of the change, its findings fixed (`REVIEW.md` 218).
+- [x] A second review of the change, its findings fixed (`REVIEW.md` 221).
 - [ ] Seen on the iPhone, or in any WebKit: the sheet over the keyboard, the caret in a box drawn again, a long press on a clip's line.
 - [ ] A check of its own for an edit made while the clip's first sending is on its way (`op.again` in `flush`).
 - [ ] A keyboard shortcut and a quick-row button for "Write a clip…": the row is full, so which button gives way is the user's to say.
 - [ ] Music paused while a memo is recorded (the microphone hears it).
 - [ ] An already sent clip, edited with the hub away, shows its new first words in the list at once (now only once sent; its page shows them).
+## Keys for a voice memo and the "+" menu (28 November 2026, asked; `REVIEW.md` 220)
+
+Asked: "keyboard shortcuts to start voice recording and to add a file ( bring up the context menu, file, folder, idea note etc that already exists) cmd v for voice memo, cmd I to add". Built on the pane-focus thread's keys (`claude/project-thread-ltl6t4`, merged into this branch first: its scopes and its "?" list).
+
+- [x] `memo`: ⌘V or ⌥V (Ctrl+V, Alt+V) records a voice memo at once, as the microphone beside "+" (`runKey` → `openMemo({ now: true })`)
+- [x] `add`: ⌘I or ⌥I (Ctrl+I, Alt+I) opens the "+" menu by pressing "+" itself (`newBtn.click()`), so what another thread puts in that menu (the Studio's clip and record) is there too; in the middle of the window when "+" is out of sight
+- [x] Never in a box of text for ⌘V and ⌘I (`countsTyping`): paste and italics as before. Never from an app's frame (`hubKey` refuses both)
+- [x] Listed by "?" under "Anywhere", with why not in a box (`GONE.paste`, `GONE.italic`) and the phone's way (`TOUCH`)
+- [x] Reviewed: another layout's ⌘C and ⌘K at those places stay copy and the search (`pressed`); nothing while picking; a menu left up is put away by any shortcut (`runKey`)
+- [x] `npm run test:keys`; `test:offline` part `keys` (server stopped); by hand in Chromium with a stand-in microphone
+- [ ] Tried on a Mac (the keys asked for are a Mac's), in Safari and Firefox, in an installed window, on Windows
+- [ ] Not from inside Writings, YouTube Shelf or Chordbook (⌘V and ⌘I are theirs: paste, italics); ⌥V and ⌥I could be handed over by each app's `hubKeyOf` if wanted (Chordbook's page is generated: `npm run chordbook`)
+- [ ] A second ⌘V does not stop the recording (a dialog up keeps its keys): Stop is the recorder's own button
+
+## The search box and the Look on any screen (28 November 2026, asked; `REVIEW.md` 219)
+
+Asked: "Search mode modal UI fixes. It shouldnt scroll on any regular zoom or resolution levels. The music panel/playing or not, if its there, needs to be pinned to the bottom - maybe other items can scroll inside that container. Also on the theme panel brought up by the cmd 8 shortcut, there close button should float above it regardless of scroll position".
+
+- [x] The search (Search mode) as tall as the room under it, nearer the top and its panels a line each on a short window or a phone (`body.seek #seek:not(.full)`, `@media (max-height: 760px)` after `.seekDock` in `index.html`)
+- [x] The player pinned between what is found and the foot (`seekDock` in `app.js`); only what is found scrolls, inside
+- [x] ⌘8's Look: its title and "close" held at the top while the card scrolls (`#gate .card.lookMenu` as a grid, the two sticky); the card all on the screen
+- [x] Checked at three phones' and six computers' sizes (among them 125% and 150% zoom), on a phone with the hub's process stopped
+- [ ] Seen on the iPhone and in Safari
+- [ ] Other dialogs that scroll (the "?" list, `keysCard`, among them) keep "close" absolute too: give them the Look's sticky first row if asked (not done here: the "?" list is being changed on `claude/project-thread-ltl6t4`)
+
+## The pane in focus, deliberate (28 November 2026, asked; `REVIEW.md` 218)
+
+Asked: "Need to make a clearer system for using keyboard shortcuts on tabs open on middle and right pane - some shortcuts effect the 'focused' one but it seems like the focus is accidental, so we need an intentional system for it, for establishing focus with shortcuts and the rules of whats affected depending on whats focused". The audit and what was done: `REVIEW.md` 218.
+
+The rules (`app.js`, "The pane in focus"; `js/keys.js`, `SCOPES`):
+- One pane is in focus (`state.active`). It is where the keyboard is. It changes only by a press in it (its tabs, its page, a page or an app in a frame there), a Tab into it, ⌥⇧← / ⌥⇧→ (Alt+Shift+← / → elsewhere), a tab stepped to (Ctrl+Tab, ⌥] ⌥[) or something opened into it; never by code focusing something, a pointer passing over, or a dialog.
+- On the pane in focus (`pane`): back, next and previous tab (from it), ⌥\\ (its tab to the other pane), close the tab, ⌘3 tag it, the size, find. What is opened from the list or the search goes there too, and the notes and the outline are its document's.
+- Anywhere (`global`): the way around and its modes, full screen (the window's and the page's), Music (main pane), the look, the settings, the notes panel, the apps (the right pane), close the right pane, search, "?".
+- Marked with two panes: the accent line over its tabs, the other pane's tab name muted; with the bars away a line along its top; moved by a key, a ring for a moment.
+
+- [x] ⌥⇧← and ⌥⇧→ (`focusMain`, `focusRight`; `focusPane`), the keyboard put in the pane, the ring (`flashPane`)
+- [x] a press inside a page in a frame, an app's frame given the focus, and a Tab into a pane move the focus; code focusing does not
+- [x] the mark with two panes and with the bars away (`body.twoPanes`, index.html "The pane in focus")
+- [x] a scope for every shortcut, "?" in three groups with the pane in focus now; `test:keys` checks every shortcut has one
+- [x] YouTube Shelf and Writings hand ⌥⇧← ⌥⇧→ over; Chordbook's source (`apps/chordbook/hub.ts`) too
+- [x] `test:offline` part `focus`, the hub's process stopped
+- [ ] Chordbook's page built again (`npm run chordbook -- --from <its checkout>`) so it hands the two keys over
+- [ ] Tried on a Mac and in an installed window; Windows (Alt+Shift with an arrow)
+- [ ] Asked, not decided: whether a file pressed in the list should always open in the main pane rather than in the pane in focus (kept as it was: the pane in focus, now marked)
 
 ## Internal links: a new tab or to the side, Gauntlet links in a tab of their own (25 November 2026, asked)
 
