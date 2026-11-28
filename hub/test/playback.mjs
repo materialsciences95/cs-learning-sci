@@ -2,7 +2,8 @@
 // through the settings, the server's process stopped, then the player as a person and the system use it: play at once,
 // the next track read ahead and begun on the same element as the one before ends, "play next", the speed, the lock
 // screen's controls (navigator.mediaSession), a pause by the system undone when the reader is looked at again, a file
-// that stops with an error opened again where it was, and what was playing ready again after a reload. Run twice: as
+// that stops with an error opened again where it was, what was playing ready again after a reload, a track's menu kept
+// through a redraw, "play next" with nothing queued, a pause at the very end taken as the end, and "one at a time". Run twice: as
 // Chromium, and as an iPhone names itself with the volume a page cannot set (no crossfade there: one element, always).
 // A scratch copy of the sample under server-cpp/build/playback-test/ (ignored by git); never the live workspace.
 //
@@ -139,10 +140,11 @@ async function run(name, iphone) {
   // With the server's process stopped: the player, its queue in the order pressed.
   await start(A);
   await until(() => document.querySelector('.pane.active .player .pl-play'));
-  if (!(await p.evaluate((x) => !!document.querySelector(`.pane.active .player [data-q="${x}"]`), B))) await p.getByText('show as a flat list').first().click();
+  // The track's page is the Music page (28 November 2026): every track is a line of its "Every track" table, with its queue button.
+  await until((x) => document.querySelector(`.pane.active [data-q="${x}"]`), B);
   // A line of the queue shows its track's artwork, from this device with the server off; a track with none, an empty square.
   const qLine = (path) => `.pane.active .player .track[data-path="${path}"]:has(.mvs)`;   // a line of the queue, not of "All tracks"
-  const queueArt = async (path) => { await p.evaluate((x) => document.querySelector(`.pane.active .player [data-q="${x}"]`).click(), path); await until(() => !document.getElementById('trackFly').hidden); await p.evaluate(() => [...document.querySelectorAll('#trackFly .item')].find((b) => b.textContent === 'Add last').click()); };
+  const queueArt = async (path) => { await p.evaluate((x) => document.querySelector(`.pane.active [data-q="${x}"]`).click(), path); await until(() => !document.getElementById('trackFly').hidden); await p.evaluate(() => [...document.querySelectorAll('#trackFly .item')].find((b) => b.textContent === 'Add last').click()); };
   await queueArt(ART);
   await queueArt(A);
   await until((q) => document.querySelector(q + ' .qart img')?.naturalWidth > 0, qLine(A), 10000).then(() => check(true, 'a track of an album shows the album\'s picture on its line of the queue, with the server off'), () => check(false, 'a track of an album shows the album\'s picture on its line of the queue, with the server off'));
@@ -164,7 +166,7 @@ async function run(name, iphone) {
   const menu = async (sel) => { await p.evaluate((q) => { const b = document.querySelector(q); b.scrollIntoView({ block: 'center' }); b.click(); }, sel);   // in sight first, as a finger finds it
   await until(() => !document.getElementById('trackFly').hidden); return p.evaluate(() => [...document.querySelectorAll('#trackFly .item')].map((b) => ({ t: b.textContent, off: b.disabled }))); };
   const pick = (what) => p.evaluate((w) => [...document.querySelectorAll('#trackFly .item')].find((b) => b.textContent === w).click(), what);
-  const qBtn = (path) => `.pane.active .player [data-q="${path}"]`;
+  const qBtn = (path) => `.pane.active [data-q="${path}"]`;
   // The queue button is one button with a menu: "Play next" or "Add last".
   const offered = await menu(qBtn(A));
   check(offered.map((x) => x.t).join() === 'Play next,Add last', `the queue button of a track opens a menu: play next, or add last (${offered.map((x) => x.t).join()})`);
@@ -304,6 +306,75 @@ async function run(name, iphone) {
   n = await now();
   check(!!n && n.paused && n.blob && n.at >= 19.5 && n.at < 22 && await title() === 'b.wav' && n.rate === 1.5, `after the reader is opened again with the server off, what was playing is ready, paused, at its place and speed (${JSON.stringify(n && { paused: n.paused, at: n.at, rate: n.rate })}, ${await title()})`);
   check(await p.evaluate(() => /b\.wav/.test(document.getElementById('mini').textContent) && !document.getElementById('mini').hidden), '  and named in the small player');
+
+  // A track's menu stays open while the players are drawn again (a thumbnail had, the connection changing: 28 November
+  // 2026, asked: "Play next doesnt work at least on mobile"), beside the button drawn in its button's place, and works.
+  await until(() => document.querySelector('.pane.active .player .pl-play'));
+  await until((x) => document.querySelector(`.pane.active [data-q="${x}"]`), A);
+  await p.evaluate(() => document.querySelector('.pane.active .player .qhead .qclear')?.click());
+  await menu(qBtn(A));
+  const rep = () => p.evaluate(() => document.querySelector('.pane.active .player [data-icon^="repeat"]').click());
+  for (let i = 0; i < 3; i++) await rep();   // each a redraw of every player; three bring repeat back to where it was
+  const kept = await p.evaluate((q) => { const f = document.getElementById('trackFly'), b = document.querySelector(q); return { open: !f.hidden, lines: [...f.querySelectorAll('.item')].map((x) => x.textContent).join(), at: !!b && b.getAttribute('aria-expanded') === 'true' }; }, qBtn(A));
+  check(kept.open && kept.at && kept.lines === 'Play next,Add last', `a track's menu stays open through the players drawn again, beside its button drawn anew (${JSON.stringify(kept)})`);
+  // "Play next" with nothing queued: what is playing, this, then the rest of its folder, so the music goes on after it.
+  await pick('Play next');
+  check((await saved('queue:')).list.join() === [B, A, C].join(), `  and "play next" with nothing queued queues what is playing, it, then the rest of the folder (${(await saved('queue:')).list.join()})`);
+
+  // Stopped by the system a moment before its end, the end not said (an iPhone with an estimated length): what follows plays.
+  await p.evaluate(() => window.__ms.play());
+  await until(() => window.__auds.some((a) => !a.paused && a.currentTime > 0.2));
+  await p.evaluate(() => { const a = window.__auds.find((x) => !x.paused && x.src); a.currentTime = a.duration - 0.3; a.pause(); });
+  await until(() => navigator.mediaSession.metadata?.title === 'a.wav' && window.__auds.some((a) => !a.paused && a.currentTime > 0.2), null, 10000)
+    .then(() => check(true, 'a track paused by the system at its very end, with no end said, goes on to the next'), async () => check(false, `a track paused by the system at its very end, with no end said, goes on to the next (${await title()})`));
+
+  // After a track: one at a time, from the shuffle button's flyout. At the end the player stops, the next ready, paused.
+  await p.evaluate(() => document.querySelector('.pane.active .player .pl-shuf').click());
+  await until(() => !document.getElementById('queueFly').hidden);
+  const after = await p.evaluate(() => [...document.querySelectorAll('#queueFly .after button')].map((b) => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')).join());
+  check(after === 'Play on*,Stop', `the shuffle button's flyout has "after a track": play on (as before) or stop (${after})`);
+  await p.evaluate(() => [...document.querySelectorAll('#queueFly .after button')].find((b) => b.textContent === 'Stop').click());
+  check((await saved('view')).oneAtATime === true, '  "stop" is kept on this device');
+  await p.keyboard.press('Escape');
+  await p.evaluate(() => { const a = window.__auds.find((x) => !x.paused && x.src); a.currentTime = a.duration - 0.5; });
+  await until(() => navigator.mediaSession.metadata?.title === 'c.wav', null, 10000).catch(() => {});
+  await p.waitForTimeout(1200);
+  n = await now();
+  check(await title() === 'c.wav' && n.paused && n.at < 0.5 && await p.getAttribute('.pane.active .player .pl-play', 'aria-label') === 'Play', `one at a time: at the end the player stops, the next ready at its start (${await title()}, ${JSON.stringify(n && { paused: n.paused, at: n.at })})`);
+  await p.evaluate(() => window.__ms.play());
+  await until(() => navigator.mediaSession.metadata?.title === 'c.wav' && window.__auds.some((a) => !a.paused && a.currentTime > 0.2), null, 5000).then(() => check(true, '  and play from the lock screen plays it'), () => check(false, '  and play from the lock screen plays it'));
+  await p.evaluate(() => document.querySelector('.pane.active .player .pl-shuf').click());
+  await until(() => !document.getElementById('queueFly').hidden);
+  await p.evaluate(() => [...document.querySelectorAll('#queueFly .after button')].find((b) => b.textContent === 'Play on').click());
+  check((await saved('view')).oneAtATime === false, '  and "play on" turns it back');
+  await p.keyboard.press('Escape');
+
+  // "Play next" with nothing queued while the last track of its folder plays: the folder that comes next follows, so
+  // the music does not come down to two tracks going back and forth.
+  await p.evaluate(() => document.querySelector('.pane.active .player .qhead .qclear').click());
+  await menu(qBtn(A));
+  await pick('Play next');
+  check((await saved('queue:')).list.join() === [C, A, ART].join(), `"play next" with nothing queued, the last of its folder playing: it, then the folder that comes next (${(await saved('queue:')).list.join()})`);
+  // A menu kept through a redraw says what holds now: the queue cleared under it, "take out" becomes "add last".
+  const was = (await menu(qBtn(A))).map((x) => x.t).join();
+  await p.evaluate(() => document.querySelector('.pane.active .player .qhead .qclear').click());
+  const is = await p.evaluate(() => ({ open: !document.getElementById('trackFly').hidden, lines: [...document.querySelectorAll('#trackFly .item')].map((b) => b.textContent).join() }));
+  check(was === 'Play next,Take out of the queue' && is.open && is.lines === 'Play next,Add last', `a menu kept through a redraw has its lines brought up to date (${was} → ${JSON.stringify(is)})`);
+  await pick('Add last');
+  check((await saved('queue:')).list.join() === A, `  and the line pressed does what it now says (${(await saved('queue:')).list.join()})`);
+
+  // Repeat one, the track taken as ended at a pause by the system: it begins again, and at its real end once more
+  // (the mark of an end taken at a pause is let go when it plays again).
+  for (let i = 0; i < 3 && (await saved('queue:')).repeat !== 'one'; i++) await rep();
+  await p.evaluate(() => window.__ms.play());
+  await until(() => window.__auds.some((a) => !a.paused && a.currentTime > 0.2));
+  const one = await title();
+  await p.evaluate(() => { const a = window.__auds.find((x) => !x.paused && x.src); a.currentTime = a.duration - 0.3; a.pause(); });
+  await until(() => window.__auds.some((a) => !a.paused && a.currentTime > 0.2 && a.currentTime < 5), null, 8000).catch(() => {});
+  await p.evaluate(() => { const a = window.__auds.find((x) => !x.paused && x.src); if (a) a.currentTime = a.duration - 0.4; });
+  await p.waitForTimeout(1500);
+  await until(() => window.__auds.some((a) => !a.paused && a.currentTime > 0.2 && a.currentTime < 5), null, 8000)
+    .then(async () => check(await title() === one, `repeat one: taken as ended at a pause it begins again, and again at its real end (${one})`), async () => check(false, `repeat one: taken as ended at a pause it begins again, and again at its real end (${JSON.stringify(await now())})`));
   await ctx.close();
 }
 

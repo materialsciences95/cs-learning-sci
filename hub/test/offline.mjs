@@ -362,13 +362,13 @@ async function run(name, userAgent, roomToo) {
   // was rewrapped as WAV on the device and read; the copy itself is still the AIFF, byte for byte.
   {
     // The player holds the track before (what was heard last is made ready again): this one is pressed in its list.
-    if (!(await p.evaluate(() => !!document.querySelector('.pane.active .track[data-path="kept/tone.aiff"]')))) await p.evaluate(() => [...document.querySelectorAll('.pane.active .qlink')].find((b) => b.textContent === 'show as a flat list')?.click());
-    await until(() => document.querySelector('.pane.active .track[data-path="kept/tone.aiff"]'), null, 10000).catch(() => {});
-    await p.evaluate(() => document.querySelector('.pane.active .track[data-path="kept/tone.aiff"]')?.click());
+    // A track's page is the Music page (28 November 2026): the track is a line of its "Every track" table.
+    await until(() => document.querySelector('.pane.active tr[data-path="kept/tone.aiff"]'), null, 10000).catch(() => {});
+    await p.evaluate(() => document.querySelector('.pane.active tr[data-path="kept/tone.aiff"]')?.click());
     await until(() => / \/ 0:02/.test(document.querySelector('.pane.active .pl-time')?.textContent || ''), null, 15000).catch(() => {});
     const now = await p.evaluate(() => ({ now: document.querySelector('.pane.active .now')?.textContent, time: document.querySelector('.pane.active .pl-time')?.textContent }));
     check(/tone/.test(now.now || '') && / \/ 0:02/.test(now.time || ''), `a kept AIFF file plays from this device, its length read (rewrapped as WAV here: this browser does not decode AIFF) (${JSON.stringify(now)})`);
-    await p.evaluate(() => document.querySelector('.pane.active .track[data-path="kept/quiet.wav"]')?.click());   // back to the track the checks below go on with
+    await p.evaluate(() => document.querySelector('.pane.active tr[data-path="kept/quiet.wav"]')?.click());   // back to the track the checks below go on with
     await until(() => / \/ 0:03/.test(document.querySelector('.pane.active .pl-time')?.textContent || ''), null, 15000).catch(() => {});
     await p.evaluate(() => { const b = document.querySelector('.pane.active .player .pl-play'); if (b && /pause/i.test(b.title || b.getAttribute('aria-label') || '')) b.click(); });
     const want = createHash('sha256').update(readFileSync(join(ws, 'kept', 'tone.aiff'))).digest('hex');
@@ -460,7 +460,7 @@ async function run(name, userAgent, roomToo) {
       ['README.md', () => document.querySelector('#panes article h2'), 'doc', (o) => o.lines.length > 1 && /headings/.test(o.says) && /% through/.test(o.says), 'a document: its headings, how many, and how far in'],
       ['kept/paper.pdf', () => /Offline page 1/.test(document.querySelector('.pdftext')?.textContent || ''), 'pdf', (o) => o.lines.length === 3 && o.here === 'Page 1' && /page 1 of 3/.test(o.says), 'a PDF: its pages, at the one being read'],
       ['kept/photo.png', () => [...document.querySelectorAll('#panes img')].some((i) => i.complete && i.naturalWidth > 0), 'picture', (o) => o.here === 'photo.png' && o.lines.includes('paper.pdf') && /in its folder/.test(o.says), 'a picture: what is beside it in its folder'],
-      ['kept/quiet.wav', () => /0:00 \/ 0:03/.test(document.getElementById('panes').innerText), 'audio', (o) => o.lines.includes('All tracks') && /0:03/.test(o.says), 'the player: the track it has, and every track by folder'],
+      ['kept/quiet.wav', () => /0:00 \/ 0:03/.test(document.getElementById('panes').innerText), 'audio', (o) => o.lines.includes('Queue') && o.lines.includes('Every track') && /0:03/.test(o.says), 'the player: the track it has, its queue and the Music page under it (every track)'],
       [bookPage, () => document.querySelector('#panes iframe'), 'book', (o) => o.lines.length > 1 && /part \d+ of \d+/.test(o.says), 'a book: its parts'],
     ]) {
       const o = await outline(path, ready).catch((e) => ({ error: String(e).slice(0, 120) }));
@@ -1895,10 +1895,9 @@ async function heldOff(name, userAgent) {
   const plays = async (path, len, what) => {
     try {
       await p.goto(base + '/?doc=' + encodeURIComponent(path));
-      await until(() => document.querySelector('.pane.active .track, .pane.active .pl-time'), null, 20000);
-      if (!(await p.evaluate((x) => !!document.querySelector(`.pane.active .track[data-path="${x}"]`), path))) await p.evaluate(() => [...document.querySelectorAll('.pane.active .qlink')].find((b) => b.textContent === 'show as a flat list')?.click());
-      await until((x) => document.querySelector(`.pane.active .track[data-path="${x}"]`), path, 10000).catch(() => {});
-      await p.evaluate((x) => document.querySelector(`.pane.active .track[data-path="${x}"]`)?.click(), path);
+      await until(() => document.querySelector('.pane.active tr[data-path], .pane.active .pl-time'), null, 20000);
+      await until((x) => document.querySelector(`.pane.active tr[data-path="${x}"]`), path, 10000).catch(() => {});
+      await p.evaluate((x) => document.querySelector(`.pane.active tr[data-path="${x}"]`)?.click(), path);
       await until(([x, l]) => document.querySelector('.pane.active .now')?.textContent.includes(x.split('/').pop()) && document.querySelector('.pane.active .pl-time')?.textContent.endsWith(' / ' + l), [path, len], 15000);
       check(true, what);
     } catch { check(false, what + '  [' + ((await p.evaluate(() => ({ now: document.querySelector('.pane.active .now')?.textContent, time: document.querySelector('.pane.active .pl-time')?.textContent })).catch(() => ({}))) && JSON.stringify(await p.evaluate(() => ({ now: document.querySelector('.pane.active .now')?.textContent, time: document.querySelector('.pane.active .pl-time')?.textContent })).catch(() => ({})))) + ']'); }
@@ -3366,6 +3365,9 @@ async function qbarOff(name, userAgent) {
     const m1 = await tabLines();
     check(first.swipe.join() === 'false,true' && !first.arrowsShown && m1.length === 2 && m1[0].off && m1[0].t === '‹ Tab before' && !m1[1].off && m1[1].t === 'Next tab › · 1',
       `on the first of two tabs, ‹ › are not in the row but ⋯'s first lines: "Tab before" greyed, "Next tab" says 1; a faint › beside the name (${JSON.stringify({ m1, swipe: first.swipe, arrows: first.arrowsShown })})`);
+    // The other tabs are one line, not a line each (28 November 2026, asked; REVIEW.md 223).
+    const all1 = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
+    check(!all1.some((t) => /^Tab: /.test(t)) && all1.filter((t) => /^Other tabs · 1…$/.test(t)).length === 1, `⋯ has one "Other tabs · 1…" line and no line for each tab (${all1.join(' · ')})`);
     await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent.startsWith('Next tab')).click());
     await until(() => !document.getElementById('itemMenu').hidden, null, 5000).catch(() => {});
     await settle(800);
@@ -3376,6 +3378,19 @@ async function qbarOff(name, userAgent) {
     await settle(500);
     await p.keyboard.press('Escape');
     await settle(800);
+    // "Other tabs…" opens a menu of them, and one pressed is the tab in front; and back the same way.
+    const viaOthers = async () => {
+      await p.tap('#mMore');
+      await until(() => !document.getElementById('itemMenu').hidden, null, 5000);
+      await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent.startsWith('Other tabs'))?.click());
+      await settle(300);
+      const lines = await p.evaluate(() => [...document.querySelectorAll('#itemMenu:not([hidden]) button')].map((b) => b.textContent));
+      await p.evaluate(() => document.querySelector('#itemMenu:not([hidden]) button')?.click());
+      await settle(800);
+      return { lines, at: await p.evaluate(() => document.querySelector('#panes .pane.active .tab.active')?.title || '') };
+    };
+    const went = await viaOthers(), back = await viaOthers();
+    check(went.lines.length === 1 && went.at !== 'kept/reading.md' && back.lines.length === 1 && back.at === 'kept/reading.md', `"Other tabs…" lists the one other tab and goes to it, and back (${JSON.stringify({ went, back })})`);
     // Find in the page: under the top bar, faint until something is typed.
     await p.tap('#mFind');
     await until(() => { const f = document.querySelector('.mg-find'); return f && !f.hidden; }, null, 8000);

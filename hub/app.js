@@ -2413,6 +2413,7 @@ function setOnline(on) {
   document.body.classList.toggle('offline', !on);
   renderNet();
   renderPlayers();
+  try { readyNext(); } catch {}   // what follows may have changed: a track on the hub only is in the list or out of it (the music is made further down this file: not yet, at a first failure)
   if (on) cameBack();
   appsNet(on);
 }
@@ -3635,9 +3636,11 @@ async function keepCopy(path, quiet, { own = false } = {}) {   // own: fetched u
     // page shows, and an album's other pictures. Kept as any file is; the track is kept whether or not they are.
     if (isAudio(path)) {
       bringWith(path);
-      // Its own artwork too, as a small picture beside it (keepArt): asked for again now that the track is here.
+      // Its own artwork too, as a small picture beside it (keepArt): asked for again now that the track is here, the one
+      // kept with an earlier copy let go first (a newer version kept showed the old artwork: 28 November 2026).
       fileThumbs.delete(path);
-      if (!thumbOff(path)) fileThumb(path).then(() => renderPlayers()).catch(() => {});
+      artHad.delete(path);
+      if (!thumbOff(path)) dropArt(path).then(() => fileThumb(path)).then(() => renderPlayers()).catch(() => {});
     }
     askDurable();
     stored = true;
@@ -7206,6 +7209,7 @@ function renderTree() {
   stickFolders();
   treeEl.scrollTop = y;
   pinNext();
+  try { keepTrackFly(); } catch {}   // a track's menu open under a line of the list: beside that line drawn again (the menu is made further down this file: not yet, at the very first draw)
 }
 // What a closed folder holds is drawn when it is first opened, not with the list: a workspace of 20,000 files was
 // 100,000 lines and buttons in the sidebar, nearly all inside folders nobody had opened. Rows are marked (open,
@@ -9155,6 +9159,7 @@ const music = { path: null, url: null };
 const canFade = (() => { try { const a = new Audio(); a.volume = 0.5; return a.volume === 0.5; } catch { return false; } })();
 const fadeOn = () => canFade && !!view.crossfade;
 let wanted = false, cut = false;
+let endedAt = '';   // a track taken as ended at a pause near its end (onPlayerPause), so it is not taken so twice
 // Stopped by a press (or by a video beginning): it is not to start again by itself.
 function hush() { wanted = false; cut = false; player.pause(); }
 // How fast the music plays: 1 as recorded, 0.5 to 3 (view.speed, this device). The pitch is kept (the browser's own
@@ -9224,15 +9229,33 @@ function undoClear() {
 }
 // "Play next" (14 November 2026, asked): a file put straight after what is playing, whether it was in the queue or
 // not; with nothing of the queue playing, at its top, which is what plays next. With nothing queued the player was
-// going through every track, so the queue becomes what is playing and this after it. Shuffle keeps it there: the
+// going through every track, so the queue becomes what is playing, this after it, and then the rest of the playing
+// track's folder, or the folder that comes next when it was its folder's last (`goesOn`), so the music goes on after
+// it as it would have (28 November 2026, asked: until then the queue became those two alone, and the player went back
+// and forth between them). Shuffle keeps it there: the
 // order before the shuffle has it at its end if it was not in it.
 const nextAt = () => queue.indexOf(nowPath()) + 1;
+// What the player was going on to with nothing queued, for "play next" to keep after the track put next: the tracks
+// that follow what is playing in its folder, in the order every track is gone through (the same bytes once, nothing
+// locked); what is playing the last of its folder, or a video, the folder that order comes to next (at the very end,
+// the first), so the music never comes down to two tracks going back and forth. Never `path`, which goes before them.
+function goesOn(path) {
+  const now = nowPath(), all = oncePerSet(tracks().map((t) => t.path).filter((p) => docOf(p) && !gateOf(p)), now), at = all.indexOf(now);
+  const here = at < 0 ? [] : all.slice(at + 1).filter((p) => p !== path && folderOf(p) === folderOf(now));
+  if (here.length) return here;
+  const after = [...all.slice(at + 1), ...all.slice(0, Math.max(0, at))].filter((p) => p !== path && p !== now);
+  return after.filter((p) => folderOf(p) === folderOf(after[0]));
+}
 const isNext = (path) => queue[nextAt()] === path && queue.indexOf(path) === nextAt();
 function playNext(path) {
   const now = nowPath();
   if (path === now) return;
   cleared = null;
-  if (!queue.length && now && docOf(now)) queue = [now];
+  if (!queue.length && now && docOf(now)) {
+    const rest = goesOn(path);
+    queue = [now, ...(shuffled ? mix([...rest]) : rest)];
+    if (shuffled) unshuffled = [now, path, ...rest];   // the order to go back to: as it would have been with shuffle off
+  }
   queue = queue.filter((p) => p !== path);
   queue.splice(nextAt(), 0, path);
   if (shuffled && !unshuffled.includes(path)) unshuffled = [...unshuffled, path];
@@ -9324,7 +9347,20 @@ function showQueueFly(anchor, focus) {
   sw.append(off, on);
   const head = el('div', 'row');
   head.append(el('span', 'what', 'Shuffle'), sw);
-  const list = [head];
+  // After a track: play on, or stop (one at a time).
+  const after = el('div', 'seg'), goOn = el('button', '', 'Play on'), halt = el('button', '', 'Stop');
+  after.setAttribute('role', 'group');
+  after.setAttribute('aria-label', 'After a track');
+  goOn.setAttribute('aria-pressed', String(!oneAtATime()));
+  halt.setAttribute('aria-pressed', String(oneAtATime()));
+  goOn.title = 'When a track ends, the next one plays';
+  halt.title = 'One at a time: when a track ends the player stops, the next one ready to play';
+  goOn.onclick = () => { setOneAtATime(false); queueFly.querySelector('.after [aria-pressed="true"]')?.focus(); };
+  halt.onclick = () => { setOneAtATime(true); queueFly.querySelector('.after [aria-pressed="true"]')?.focus(); };
+  after.append(goOn, halt);
+  const afterRow = el('div', 'row after');
+  afterRow.append(el('span', 'what', 'After a track'), after);
+  const list = [head, afterRow];
   if (shuffled) {
     const again = el('button', 'item', 'Shuffle again');
     again.title = 'A new random order';
@@ -9358,6 +9394,16 @@ const REPEATS = { all: ['repeat', 'Repeating the queue. Press to repeat this son
 function cycleRepeat() {
   repeat = { all: 'one', one: 'off', off: 'all' }[repeat];
   saveQueue();
+  renderPlayers();
+}
+// After a track (28 November 2026, asked: "a setting to toggle one at a time or autoplay"): play on (the default, as
+// before) or stop, one at a time. Stopped, what follows is made ready, paused, so play (on the screen, the lock screen
+// or a headset) starts it. This device's (`view.oneAtATime`), in the shuffle button's flyout. Repeat one still repeats.
+const oneAtATime = () => view.oneAtATime === true;
+function setOneAtATime(on) {
+  view.oneAtATime = !!on;
+  store.set('view', view);
+  if (on) endFade();
   renderPlayers();
 }
 
@@ -9440,30 +9486,72 @@ function setIcon(b, name, label) {
 function iconBtn(name, label, cls) { const b = el('button', 'ic' + (cls ? ' ' + cls : '')); setIcon(b, name, label); return b; }
 // A small menu under a button of a track's line (14 November 2026, asked): the queue button's ("Play next", "Add
 // last" or "Take out of the queue") and, on a line of the queue, the ⋯'s ("Play next", "To the top", "To the bottom").
-// One for the whole page; a press elsewhere, Escape, a second press on its button, or the players drawn again, closes it.
+// One for the whole page; a press elsewhere, Escape or a second press on its button closes it. The players drawn again
+// (a thumbnail had, the connection changing, a track kept: renderPlayers runs often) do not: it is put back beside the
+// button drawn in its button's place, its own lines kept as they were (`keepTrackFly`). Closed there before (28
+// November 2026, asked: "Play next doesnt work at least on mobile"), a finger's press could land on a menu that had gone,
+// or on a line drawn again between the press and the click, and nothing was queued.
 const trackFly = el('div');
 trackFly.id = 'trackFly';
 trackFly.hidden = true;
 trackFly.setAttribute('role', 'menu');
 document.body.append(trackFly);
-let trackFlyFor = null;   // the button it is open under
-function closeTrackFly() { trackFly.hidden = true; trackFly.replaceChildren(); trackFlyFor?.setAttribute('aria-expanded', 'false'); trackFlyFor = null; }
+let trackFlyItems = null;   // what makes the menu's lines, asked again when it is kept through a redraw
+let trackFlyFor = null, trackFlyAt = null;   // the button it is open under; how to find that button again once drawn anew
+function closeTrackFly() { trackFly.hidden = true; trackFly.replaceChildren(); trackFlyFor?.setAttribute('aria-expanded', 'false'); trackFlyFor = null; trackFlyAt = null; trackFlyItems = null; }
+// Where a button of a track's line is: the player (or the list's foot) it is in, and its place among the same buttons
+// there (a queue button by its track, a ⋯ of the queue by its line), which a redraw gives the button drawn in its place.
+function trackFlyPlace(anchor) {
+  const box = anchor.closest('.player, #mini, #tree, .pane') || document.body;   // a queue button is on the file list's lines and a folder's page too
+  const line = anchor.closest('.track[data-path]');
+  const sel = anchor.dataset.q != null ? `[data-q="${CSS.escape(anchor.dataset.q)}"]` : line && anchor.classList.contains('more') ? `.track[data-path="${CSS.escape(line.dataset.path)}"] .mvs button.more` : '';
+  return sel ? { box, sel, nth: [...box.querySelectorAll(sel)].indexOf(anchor) } : null;
+}
+function placeTrackFly() {
+  const r = trackFlyFor.getBoundingClientRect(), w = trackFly.offsetWidth, h = trackFly.offsetHeight;
+  trackFly.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
+  trackFly.style.top = (r.bottom + h + 14 > innerHeight && r.top > h + 14 ? r.top - h - 6 : r.bottom + 6) + 'px';
+}
+// After the players (or the file list) are drawn again: the menu beside the button now in its button's place, or
+// closed if there is none, or if that button is out of sight (its box hidden, or its line scrolled out of the small
+// queue as the track changed). Its lines are brought up to date in the buttons they have (what is off, what each
+// says and does: the track playing or the queue may have changed), never made anew, so a press under way lands.
+function keepTrackFly() {
+  if (trackFly.hidden || !trackFlyFor) return;
+  if (!trackFlyFor.isConnected) {
+    const at = trackFlyAt, b = at?.box.isConnected && [...at.box.querySelectorAll(at.sel)][at.nth];
+    if (!b) return closeTrackFly();
+    trackFlyFor = b;
+    b.setAttribute('aria-expanded', 'true');
+  }
+  const r = trackFlyFor.getBoundingClientRect(), clip = trackFlyFor.closest('.mini-q')?.getBoundingClientRect(), mid = (r.top + r.bottom) / 2;
+  if (!r.width || !r.height || (clip && (mid < clip.top || mid > clip.bottom))) return closeTrackFly();
+  const items = trackFlyItems?.() || [], lines = [...trackFly.querySelectorAll('.item')];
+  if (items.length !== lines.length) return closeTrackFly();
+  items.forEach((it, i) => fillTrackLine(lines[i], it));
+  placeTrackFly();
+}
+function fillTrackLine(b, [label, go, off]) {
+  if (b.textContent !== label) b.textContent = label;
+  b.disabled = !!off;
+  b.onclick = (e) => { e.stopPropagation(); closeTrackFly(); go(); };
+}
+// `items`: a function answering the lines, [label, what it does, off], as they are now.
 function showTrackFly(anchor, items) {
   if (trackFlyFor === anchor) return closeTrackFly();
   closeTrackFly();
-  for (const [label, go, off] of items) {
-    const b = el('button', 'item', label);
+  trackFlyItems = items;
+  for (const it of items()) {
+    const b = el('button', 'item');
     b.setAttribute('role', 'menuitem');
-    b.disabled = !!off;
-    b.onclick = (e) => { e.stopPropagation(); closeTrackFly(); go(); };
+    fillTrackLine(b, it);
     trackFly.append(b);
   }
   trackFlyFor = anchor;
+  trackFlyAt = trackFlyPlace(anchor);
   anchor.setAttribute('aria-expanded', 'true');
   trackFly.hidden = false;
-  const r = anchor.getBoundingClientRect(), w = trackFly.offsetWidth, h = trackFly.offsetHeight;
-  trackFly.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px';
-  trackFly.style.top = (r.bottom + h + 14 > innerHeight && r.top > h + 14 ? r.top - h - 6 : r.bottom + 6) + 'px';
+  placeTrackFly();
   trackFly.querySelector('.item:not(:disabled)')?.focus();
 }
 document.addEventListener('pointerdown', (e) => { if (!trackFly.hidden && !trackFly.contains(e.target) && !trackFlyFor?.contains(e.target)) closeTrackFly(); }, true);
@@ -9517,8 +9605,7 @@ function queueBtn(path) {
   b.setAttribute('aria-haspopup', 'menu');
   b.onclick = (e) => {
     e.stopPropagation();
-    const first = ['Play next', () => playNext(path), nowPath() === path || isNext(path)];
-    showTrackFly(b, [first, queue.includes(path) ? ['Take out of the queue', () => toggleQueue(path)] : ['Add last', () => toggleQueue(path)]]);
+    showTrackFly(b, () => [['Play next', () => playNext(path), nowPath() === path || isNext(path)], queue.includes(path) ? ['Take out of the queue', () => toggleQueue(path)] : ['Add last', () => toggleQueue(path)]]);
   };
   return b;
 }
@@ -9574,16 +9661,18 @@ async function playTrack(path, start = true) {
   }
   if (!src) src = await srcOf(path);
   if (turn !== playTurn) { if (url) URL.revokeObjectURL(url); return; }
+  if (!start && wanted) { start = true; cut = false; }   // play pressed while this was being read (one at a time, the next made ready): the press is for this track
   let old = music.url;
   if (fadeFrom && !player.paused && !player.ended) { crossfadeFrom(); old = null; }   // the fade lets its address go
   if (mend.path !== path) mend = { path, n: 0 };
+  endedAt = '';   // a track given: an end taken at a pause was the one before's
   music.path = path;
   music.url = url;
   player.src = src;
   applySpeed();
   if (old) URL.revokeObjectURL(old);
   if (start) {
-    player.play().catch(() => {});
+    player.play().catch(playRefused);
     if (fading) fadeIn();
     // The last thing opened in each folder it is in: the folder's quick open.
     for (let f = folderOf(path); f; f = folderOf(f)) (state.last ||= {})[f] = path;
@@ -9596,7 +9685,7 @@ async function playTrack(path, start = true) {
     const dt = detailsFor(path);   // its details, where they are known: the lock screen names the song, not the file
     navigator.mediaSession.metadata = new MediaMetadata({ title: dt.title || path.split('/').pop(), artist: dt.artist || '', album: dt.album || path.split('/').slice(0, -1).join(' / ') });
     // The artwork on the lock screen and in the system's controls: the track's thumbnail, once it is had.
-    fileThumb(path).then((u) => { if (u && music.path === path && navigator.mediaSession.metadata) navigator.mediaSession.metadata.artwork = [{ src: new URL(u, location.href).href, sizes: '480x480', type: 'image/jpeg' }]; });
+    fileThumb(path).then((u) => { if (u && music.path === path) sayArtwork(u); });
   }
   renderPlayers();
   sayHeard(true);
@@ -9720,10 +9809,21 @@ function onPlayerError() {
   if (!path || !err) return;
   if (mend.path !== path) mend = { path, n: 0 };
   if (mend.n >= 2 || !playable(path)) {
-    wanted = false;
-    net.said = `“${path.split('/').pop()}” stopped and could not be started again (${err.message || 'media error ' + err.code}).`;
+    // A track on the hub only that cannot be had (the phone away from the hub, the reader still taking it as in reach:
+    // nothing says otherwise until a request fails): what follows it on this device plays, rather than the music
+    // ending there with a queue left (28 November 2026, asked: "songs often just play one at a time on mobile").
+    // Said all the same. Not from a track that is on this device: one that cannot be read stops, as before.
+    let next = '';
+    if (wanted && !onDevice(path) && repeat !== 'one' && !oneAtATime()) {
+      const list = (queue.length ? queue : oncePerSet(tracks().map((t) => t.path), path)).filter((p) => docOf(p)), at = list.indexOf(path);
+      const after = at < 0 ? list : repeat === 'off' ? list.slice(at + 1) : [...list.slice(at + 1), ...list.slice(0, at)];
+      next = after.find((p) => isAudio(p) && onDevice(p)) || '';
+    }
+    if (!next) wanted = false;
+    net.said = `“${path.split('/').pop()}” stopped and could not be started again (${err.message || 'media error ' + err.code})${next ? `: playing “${next.split('/').pop()}”, which is on this device` : ''}.`;
     renderNet();
     setTimeout(() => { net.said = ''; renderNet(); }, 20000);
+    if (next) playTrack(next);
     return;
   }
   mend.n++;
@@ -9741,7 +9841,21 @@ addEventListener('focus', wake);
 addEventListener('pagehide', () => sayHeard(true));
 // A sound or video file reached its end.
 function ended(media) {
-  if (repeat === 'one') { media.currentTime = 0; media.play().catch(() => {}); } else stepTrack(1, true);
+  if (repeat === 'one') { media.currentTime = 0; media.play().catch(playRefused); return; }
+  if (!oneAtATime()) return stepTrack(1, true);
+  // One at a time: stopped here, the next made ready, paused, at its start (a video at its end is left as it is).
+  wanted = false;
+  const next = media === player ? nextUp() : null;
+  if (next) playTrack(next, false);
+}
+// play() refused while sound is wanted (a page out of sight, which an iPhone may not let start, or a moment with no
+// sound in which it put the page to sleep): marked as the system's doing (`cut`), so `wake` starts it again as soon as
+// the reader is looked at, rather than leaving the next track loaded and silent. Refused for another reason (another
+// file given meanwhile: AbortError), nothing.
+function playRefused(e) {
+  if (e?.name !== 'NotAllowedError' || !wanted) return;
+  cut = true;
+  sayPlace();
 }
 // The button is drawn as pressed at once (an element says it is playing from the moment it is asked to), not when the
 // first sound comes.
@@ -9751,11 +9865,19 @@ const togglePlay = () => {
   else hush();
   tickPlayers();
 };
-const onPlayerEnded = () => ended(player);
-const onPlayerPlay = () => { cut = false; const was = lastMedia; lastMedia = 'music'; if (bg && !bg.el.paused) bg.el.pause(); if (was !== 'music') renderPlayers(); else tickPlayers(); sayPlace(); };
+const onPlayerEnded = () => { if (endedAt === music.path) { endedAt = ''; return; } ended(player); };   // taken as ended at its pause already
+const onPlayerPlay = () => { cut = false; endedAt = ''; const was = lastMedia; lastMedia = 'music'; if (bg && !bg.el.paused) bg.el.pause(); if (was !== 'music') renderPlayers(); else tickPlayers(); sayPlace(); };
 // Paused (by its button, a video, the system) in a crossfade: the one ending stops too. Paused while sound was wanted:
 // the system did it (`cut`), and `wake` starts it again.
-const onPlayerPause = () => { endFade(); if (wanted && !player.ended) cut = true; sayHeard(true); sayPlace(); };
+const onPlayerPause = () => {
+  endFade();
+  // Stopped by the system within a moment of the end, the end not said (as an iPhone may do with a file whose length
+  // is only estimated, a VBR MP3 above all): taken as the end, so what follows plays, rather than waiting to be looked at.
+  if (wanted && !player.ended && music.path && isFinite(player.duration) && player.duration > 2 && player.duration - player.currentTime < 0.5 && endedAt !== music.path) { endedAt = music.path; sayHeard(true); ended(player); if (!wanted) sayPlace(); return; }   // nothing follows (the end of the list, one at a time): the system's controls say paused
+  if (wanted && !player.ended) cut = true;
+  sayHeard(true);
+  sayPlace();
+};
 const onPlayerTime = () => { fadeSoon(); sayHeard(); };
 function wirePlayer(a, on) {
   const f = on ? 'addEventListener' : 'removeEventListener';
@@ -9850,7 +9972,7 @@ document.addEventListener('pointerdown', (e) => { if (!fadeFly.hidden && !fadeFl
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && !fadeFly.hidden) closeFadeFly(); });
 // Near the end of a track, with crossfade on: the next one begins now.
 function fadeSoon() {
-  if (!fadeOn() || fading || repeat === 'one' || player.paused || !music.path || !isFinite(player.duration)) return;
+  if (!fadeOn() || fading || repeat === 'one' || oneAtATime() || player.paused || !music.path || !isFinite(player.duration)) return;
   const secs = fadeSecs();
   if (player.duration - player.currentTime > secs || player.duration < secs * 2 || fadeAsked === music.path) return;
   const list = playList(), at = list.indexOf(music.path);
@@ -9966,19 +10088,95 @@ function transport(withSeek) {
   }
   return all;
 }
+// A track's page is the Music page (28 November 2026, asked: "the music playback page and the Music app page should be
+// the same page probably - Music playback controls, track image etc as a smaller sticky header on scroll"): the player
+// at its head (musicHead), then everything the Music page has. The tab stays the track's, so its notes are the track's
+// (notesDoc), as they were on the player's page.
 function showPlayer(pane, path) {
   const v = views[pane];
-  const box = el('div', 'player');
   v.bar.style.width = '0%';
-  v.body.replaceChildren(box);
+  const scroller = el('div', 'scroller'), article = el('article', 'md');
+  article.append(el('h1', '', 'Music'));
+  scroller.append(article);
+  v.body.replaceChildren(scroller);
+  v.scroller = scroller;
+  kindBody(article, pane, 'music');
+  addCollectionCrumbs(article, pane, path, null);
+  ensureSlider(article);
+  scroller.addEventListener('scroll', () => keepPlace(path, scroller.scrollTop), { passive: true });
+  scroller.scrollTop = scrollMem.get(pane + ':' + path) ?? placesOf()[path] ?? 0;
   // Opening the page does not start anything. With nothing loaded yet, this track is made ready, paused.
   if (!music.path) playTrack(path, false); else renderPlayers();
+}
+// The player at the head of the Music page: the large player (a `.player`, drawn by renderPlayers as every player is,
+// without "All tracks": the page under it has every track), and over the page a small bar that comes once the
+// player's controls are scrolled out of sight (`.musicStick`: its picture, its name, previous, play, next, the time),
+// pressed on its name back up to the player. The bar is drawn by renderPlayers too, and ticked by the classes every
+// player's controls have (tickPlayers). `--playH` on the scroller is its height while it is out, so what else sticks
+// at the top of the page (the list's bar, a table's headings) sticks under it.
+function musicHead(article) {
+  const stick = el('div', 'musicStick'), bar = el('div', 'mstick'), box = el('div', 'player inPage');
+  stick.setAttribute('aria-hidden', 'true');
+  stick.append(bar);
+  article.append(stick, box);
+  drawPlayer(box);
+  fillStick(bar);
+  queueMicrotask(() => { try { tickPlayers(); } catch {} });   // its time and play button as they are now, drawn again by a page's redraw
+  let ask = 0;
+  stick.check = () => {
+    const sc = stick.closest('.scroller');
+    if (!sc || !stick.isConnected) return;
+    const c = box.querySelector('.pl-all') || box, on = c.getBoundingClientRect().bottom < sc.getBoundingClientRect().top + 4;
+    if (on === stick.classList.contains('on')) return;
+    stick.classList.toggle('on', on);
+    stick.setAttribute('aria-hidden', String(!on));
+    sc.style.setProperty('--playH', on ? bar.offsetHeight + 'px' : '0px');
+  };
+  requestAnimationFrame(() => {
+    const sc = stick.closest('.scroller');
+    sc?.addEventListener('scroll', () => { if (!ask) ask = requestAnimationFrame(() => { ask = 0; stick.check(); }); }, { passive: true });
+    stick.check();
+  });
+}
+const trackTitle = (p) => (!gateOf(p) && detailsFor(p).title) || p.split('/').pop();
+const trackSub = (p) => { const d = gateOf(p) ? {} : detailsFor(p); return [d.artist || d.albumArtist, d.album].filter(Boolean).join(' · ') || p.split('/').slice(0, -1).join(' / ') || 'top level'; };
+function fillStick(bar) {
+  const p = music.path, art = el('span', 'mart');
+  if (p) {
+    if (artHad.has(p)) art.append(thumbImg(p, artHad.get(p)));
+    fileThumb(p).then((u) => { if (u && bar.isConnected && music.path === p && art.querySelector('img')?.src !== u) art.replaceChildren(thumbImg(p, u)); }).catch(() => {});
+  }
+  const words = el('button', 'mwords');
+  words.type = 'button';
+  words.title = 'Back up to the player';
+  words.onclick = () => bar.closest('.scroller')?.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  words.append(el('b', '', p ? trackTitle(p) : 'Nothing playing'), el('small', '', p ? trackSub(p) : ''));
+  const prev = iconBtn('prev', 'Back to the start; press again for the track before'), play = iconBtn('play', 'Play', 'pl-play'), next = iconBtn('next', 'Next track');
+  prev.onclick = () => stepTrack(-1);
+  play.onclick = togglePlay;
+  next.onclick = () => stepTrack(1);
+  bar.replaceChildren(art, words, prev, play, next, el('span', 'pl-time', ''));
 }
 // The picture at the start of a line of the queue (14 November 2026, asked): a track's artwork (fileThumb: its
 // album's picture, or the artwork inside it), small; until it is had, and for a file with none, an empty square of the
 // same size, so the names stand in one line. Asked for as the line comes into sight (coverSeen), and what was had is
 // put back at once when the players are drawn again (`artHad`), so the pictures do not blink at every change of track.
 const artHad = new Map();   // path → its thumbnail's address, as last had
+// The artwork on the lock screen and in the system's controls (navigator.mediaSession): the track's thumbnail, said with
+// its own size (it was said to be a 480 by 480 JPEG whatever it was), and held while it is shown there: a thumbnail let
+// go of by the cache meanwhile (letGoThumb) is let go of only once another takes its place (28 November 2026).
+const lockArt = { url: '', spare: false };
+function sayArtwork(u) {
+  if (!('mediaSession' in navigator) || !navigator.mediaSession.metadata || !u) return;
+  if (lockArt.url && lockArt.url !== u && lockArt.spare) URL.revokeObjectURL(lockArt.url);
+  lockArt.url = u;
+  lockArt.spare = false;
+  const src = new URL(u, location.href).href, img = new Image();
+  const put = (sizes) => { if (lockArt.url === u && navigator.mediaSession.metadata) navigator.mediaSession.metadata.artwork = [{ src, ...(sizes ? { sizes } : {}) }]; };
+  img.onload = () => put(img.naturalWidth && img.naturalHeight ? `${img.naturalWidth}x${img.naturalHeight}` : '');
+  img.onerror = () => put('');
+  img.src = u;
+}
 function queueArt(path) {
   const box = el('i', 'qart');
   const show = (u) => { const img = el('img'); img.alt = ''; img.onerror = () => { img.remove(); if (artHad.get(path) === u) artHad.delete(path); }; img.src = u; box.replaceChildren(img); };
@@ -10011,7 +10209,7 @@ function queueRows(where) {
     }
     const more = iconBtn('more', 'Play next, to the top, to the bottom', 'q mv more');
     more.setAttribute('aria-haspopup', 'menu');
-    more.onclick = (e) => { e.stopPropagation(); showTrackFly(more, [['Play next', () => playNext(p), now || isNext(p)], ['To the top of the queue', () => moveQueue(p, 'top'), first], ['To the bottom of the queue', () => moveQueue(p, 'bottom'), last]]); };
+    more.onclick = (e) => { e.stopPropagation(); showTrackFly(more, () => [['Play next', () => playNext(p), p === nowPath() || isNext(p)], ['To the top of the queue', () => moveQueue(p, 'top'), p === queue[0]], ['To the bottom of the queue', () => moveQueue(p, 'bottom'), p === queue[queue.length - 1]]]); };
     moves.append(more);
     row.append(moves);
     const out = iconBtn('remove', 'Take out of the queue', 'q');
@@ -10085,10 +10283,19 @@ function paintMusicBtn() {
 }
 const miniQ = { now: null, top: 0 };   // the sidebar's queue: what was playing when it was last drawn, and how far it was scrolled
 function renderPlayers() {
-  closeTrackFly();   // its button is about to be drawn again
-  const name = music.path ? music.path.split('/').pop() : 'Nothing playing', dir = music.path ? music.path.split('/').slice(0, -1).join(' / ') || 'top level' : '';
-  for (const box of document.querySelectorAll('.player')) {
+  const name = music.path ? music.path.split('/').pop() : 'Nothing playing';
+  for (const box of document.querySelectorAll('.player')) drawPlayer(box);
+  for (const st of document.querySelectorAll('.musicStick')) { fillStick(st.firstChild); st.check?.(); }
+  playersRest(name);
+}
+// One player drawn: what is playing (its title where its details give one, the artist and album under it, else its
+// folder), its controls, its timeline and timestamps, the queue; then every track, but in the Music page's own player
+// (`.inPage`), which has the page under it, and the phone's sheet says where that page is.
+function drawPlayer(box) {
+  const name = music.path ? trackTitle(music.path) : 'Nothing playing', dir = music.path ? trackSub(music.path) : '';
+  {
     box.replaceChildren(el('div', 'now', name), el('div', 'where', dir), transport(true));
+    if (music.path && name !== music.path.split('/').pop()) box.querySelector('.now').title = music.path.split('/').pop();
     const playing = music.path;   // its artwork (fileThumb), over its name, once it is had
     if (playing) fileThumb(playing).then((u) => { if (u && box.isConnected && music.path === playing && !box.querySelector('img.nowArt')) { const a = thumbImg(playing, u); a.classList.add('nowArt'); box.prepend(a); } });
     if (music.path) box.append(marksRail(music.path), stampRow(music.path));
@@ -10112,6 +10319,14 @@ function renderPlayers() {
       const keep = el('button', 'qlink', 'save as a tag…');
       keep.onclick = () => startPick(queue.filter((p) => !gateOf(p)).map((p) => ({ label: p.split('/').pop(), target: encPath(p) })));
       box.append(keep);
+    }
+    if (box.classList.contains('inPage')) return;
+    if (box === playBox) {   // the phone's sheet: the Music page, with every track as tables or cards, is a press away
+      const page = el('button', 'qlink', 'the Music page →');
+      page.type = 'button';
+      page.title = 'Open the Music page: the player at its head, every track under it';
+      page.onclick = () => { closePlaySheet(); openDoc(kindPath('music'), { pane: 0 }); };
+      box.append(page);
     }
     box.append(el('h5', '', 'All tracks'));
     // Folders, each a line that opens out with its contents indented under it, unless "show as a flat list" is chosen.
@@ -10142,6 +10357,8 @@ function renderPlayers() {
     else musicTree(box, all, '', (t) => trackRow(t, false));
     if (!tracks().filter(inView).length) box.append(el('p', 'empty', view.onlyKept && tracks().length ? 'No sound files are kept on this device. “Show everything” in the file list brings the rest back.' : 'No sound files in this folder yet.'));
   }
+}
+function playersRest(name) {
   // The small controls in the sidebar: for the video that is carrying on in
   // the background, or else for the music.
   const mini = $('mini'), video = bg && nowEl() === bg.el;
@@ -10201,6 +10418,7 @@ function renderPlayers() {
   if (!mini.hidden && !queue.length && cleared) { const head = el('div', 'mini-qh', 'Queue cleared. '); head.append(undoQBtn()); mini.append(head); }
   if (!stampFly.hidden && stampAt !== music.path && !stampNaming) { if (music.path && docOf(music.path)) showStampFly(music.path); else closeStampFly(); }   // the list is the playing track's
   if (!queueFly.hidden) { const b = document.querySelector(queueFlyAt); if (b) showQueueFly(b); else closeQueueFly(); }
+  keepTrackFly();   // a track's menu stays open, beside its button drawn again
   paintQueueBtns();
   markPlaying();
   tickPlayers();
@@ -12176,7 +12394,10 @@ async function smallPicture(src) {
     const pw = pic.naturalWidth || pic.width, ph = pic.naturalHeight || pic.height, w = Math.min(480, pw), c = el('canvas');
     c.width = w;
     c.height = Math.max(1, Math.round((ph * w) / pw));
-    c.getContext('2d').drawImage(pic, 0, 0, c.width, c.height);
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff';   // as smallOf: a transparent ground made white, not black
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(pic, 0, 0, c.width, c.height);
     pic.close?.();
     const small = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.82));
     c.width = c.height = 0;
@@ -12380,19 +12601,28 @@ const fileThumbs = new Map();   // path → Promise<{ url, own } or { folder }>:
 function fileThumb(path) {
   if (!path || isImage(path) || isBookPage(path) || thumbOff(path)) return Promise.resolve('');
   if (!thumbable(path)) return Promise.resolve('');
+  // A thumbnail is the file's as it was when made: a file changed since (sent again, "Update from this device…", changed
+  // on the hub's disk) has its own made again, not the old one shown for ever (28 November 2026).
+  const ch = docOf(path)?.changed || 0;
   let got = fileThumbs.get(path);
+  if (got && got.ch !== ch) { fileThumbs.delete(path); letGoThumb(got); got = null; }
   if (got) { fileThumbs.delete(path); fileThumbs.set(path, got); }   // the latest asked for are the last let go
   else {
-    got = (isAudio(path) ? audioThumb(path) : pageThumb(path)).catch(() => null).then((t) => { if (!t) fileThumbs.delete(path); return t || { url: '' }; });
+    const made = (isAudio(path) ? audioThumb(path) : pageThumb(path)).catch(() => null).then((t) => { if (!t && fileThumbs.get(path) === made) fileThumbs.delete(path); return t || { url: '' }; });
+    got = made;
+    got.ch = ch;
     fileThumbs.set(path, got);
     while (fileThumbs.size > THUMBS_HELD) {
       const [old, was] = fileThumbs.entries().next().value;
       fileThumbs.delete(old);
-      was.then((t) => { if (t.own) URL.revokeObjectURL(t.url); });
+      letGoThumb(was);
     }
   }
   return got.then((t) => (t.folder != null ? folderArt(t.folder) : t.url || ''));   // an album's picture is asked of folderArt each time: it is held there
 }
+// A picture made here let go of, unless it is the lock screen's artwork now (sayArtwork): that one is let go of when
+// another takes its place.
+const letGoThumb = (was) => was.then((t) => { if (t.own && t.url) { if (t.url === lockArt.url) lockArt.spare = true; else URL.revokeObjectURL(t.url); } });
 // What is known to have no thumbnail ({ url: '' } held), told apart from what could not be read now (null: asked again).
 const NONE = { url: '' };
 // A picture's bytes, drawn at most 480 pixels wide as a JPEG of its own.
@@ -12401,7 +12631,10 @@ async function smallOf(blob) {
   const w = Math.min(480, pic.width), c = el('canvas');
   c.width = w;
   c.height = Math.max(1, Math.round((pic.height * w) / pic.width));
-  c.getContext('2d').drawImage(pic, 0, 0, c.width, c.height);
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff';   // a JPEG has no see-through: a cover with a transparent ground was drawn black
+  g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(pic, 0, 0, c.width, c.height);
   pic.close?.();
   const small = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.82));
   c.width = c.height = 0;
@@ -12468,13 +12701,40 @@ function folderArt(folder) {
 // A folder that is an album: beside its pictures, nothing but sound. There the folder's picture stands for every track
 // and the tracks are not read for their own; elsewhere (a folder of singles, a mix) a track's own artwork comes first.
 const isAlbum = (folder) => { const here = docs.filter((d) => folderOf(d.path) === folder && !isImage(d.path) && !isFront(d.path)); return here.length > 0 && here.every((d) => isAudio(d.path)); };
+// A folder of nothing but sound whose tracks' details name more than one album (singles kept together, a compilation of
+// covers, a few albums in one folder): not an album for its pictures (28 November 2026, asked: "hows the handling of
+// embedded album/single cover metadata?"). Each track there shows the artwork inside it first, and the folder's picture
+// only when it has none. Worked out from the details read so far: until they are, the folder is taken as one album.
+function mixedAlbums(folder) {
+  const seen = new Set();
+  for (const d of docs) {
+    if (folderOf(d.path) !== folder || !isAudio(d.path) || gateOf(d.path)) continue;
+    const a = String(detailsFor(d.path).album || '').trim().toLowerCase();
+    if (a) { seen.add(a); if (seen.size > 1) return true; }
+  }
+  return false;
+}
+const albumArtFolder = (folder) => isAlbum(folder) && !mixedAlbums(folder);
+// A folder found to hold more than one album once its details were read: its tracks' thumbnails, made as the album's
+// before, are made again (each folder once: `mixedSeen`).
+const mixedSeen = new Set();
+function thumbsAfterDetails() {
+  for (const p of [...fileThumbs.keys()]) {
+    const f = folderOf(p);
+    if (!isAudio(p) || mixedSeen.has(f) || !isAlbum(f) || !mixedAlbums(f)) continue;
+    mixedSeen.add(f);
+    for (const q of [...fileThumbs.keys()]) if (folderOf(q) === f) { const was = fileThumbs.get(q); fileThumbs.delete(q); letGoThumb(was); artHad.delete(q); }
+  }
+}
 async function audioThumb(path) {
   const folder = folderOf(path);
-  if (isAlbum(folder) && (await folderArt(folder))) return { folder };
+  if (albumArtFolder(folder) && (await folderArt(folder))) return { folder };
   // A track kept on this device: its artwork as it was kept with it (keepArt), with nothing read from the track.
   if (kept.has(path)) { const had = await keptArt(path); if (had) return { url: had, own: true }; }
   const url = await embeddedArt(path);
   if (url) return { url, own: true };   // not an album (a mix, an inbox): its own artwork or none, never a picture that happens to be beside it
+  // Singles or a compilation in a folder of nothing but sound, this one with no artwork inside it: the folder's picture.
+  if (url === '' && isAlbum(folder) && (await folderArt(folder))) return { folder };
   return url === '' && net.online ? NONE : null;
 }
 // The artwork inside a sound file, as a small picture: '' if it has none; null if the file cannot be read now.
@@ -12482,7 +12742,7 @@ async function audioThumb(path) {
 async function embeddedArt(path) {
   const r = byteReader(path);
   let art;
-  try { art = await audioArt(r.read, r.size); } catch { return null; }
+  try { art = await audioArt(r.read, () => r.size); } catch { return null; }   // its length as known once read (it was the null it began as)
   if (!art) return '';
   const small = await smallOf(new Blob([art.bytes], { type: art.type })).catch(() => null);
   if (!small) return '';
@@ -12531,7 +12791,7 @@ async function catchUpArt() {
     if (!isAudio(p) || !docOf(p) || gateOf(p) || thumbOff(p)) continue;
     const folder = folderOf(p), art = artOf(folder);
     if (net.online && !shed.has(p)) await Promise.all(bringWith(p));   // its album's picture, its folder's front page and pictures (trackCompany)
-    if (have.has(artKey(p)) || (isAlbum(folder) && art && kept.has(art))) continue;
+    if (have.has(artKey(p)) || (albumArtFolder(folder) && art && kept.has(art))) continue;
     const u = await embeddedArt(p).catch(() => null);   // keeps it (keepArt) if there is one
     if (u) { URL.revokeObjectURL(u); made++; fileThumbs.delete(p); }
   }
@@ -13381,7 +13641,7 @@ let bulkRead = null, bulkEnded = false;   // { root, done, total }; the reading 
 const bulkSays = () => `reading… ${bulkRead.done} of ${bulkRead.total}`;
 // `whileOpen`: started by the Music page itself (asked 22 November 2026: "Both"): it stops once no pane shows the Music
 // page, and the page starts it again for what is left when it is opened. Pressed, it goes on to the end.
-const musicPageOpen = () => views.some((_, i) => state.panes[i]?.active === kindPath('music'));
+const musicPageOpen = () => views.some((_, i) => { const p = state.panes[i]?.active; return p === kindPath('music') || (!!p && isAudio(p)); });   // a track's page is the Music page
 async function readAllDetails(paths, { whileOpen = false } = {}) {
   if (bulkRead) return;
   const run = (bulkRead = { root: config.root, done: 0, total: paths.length });
@@ -13402,11 +13662,12 @@ let detailsRedraw = 0;
 function detailsChanged() {
   clearTimeout(detailsRedraw);
   detailsRedraw = setTimeout(() => {
+    thumbsAfterDetails();
     const ended = bulkEnded;
     bulkEnded = false;
     for (let i = 0; i < views.length; i++) {
       const p = state.panes[i]?.active;
-      if (p === kindPath('music') || p === kindPath('book') || p === STUDIO_PATH || isTagPath(p) || isCollPath(p)) showDoc(i, null, true);   // a table's details (infoOf) too
+      if (p === kindPath('music') || (p && isAudio(p)) || p === kindPath('book') || p === STUDIO_PATH || isTagPath(p) || isCollPath(p)) showDoc(i, null, true);   // a track's page is the Music page   // a table's details (infoOf) too
       // The Move over page holds fields being typed in: while every track is read only its count moves, in place; it is
       // drawn again once, when the reading ends.
       else if (p === MOVEOVER) { if (ended) showDoc(i, null, true); else if (bulkRead) for (const b of views[i].body.querySelectorAll('.moveOnce .readAll')) b.textContent = bulkSays(); }
@@ -13529,7 +13790,7 @@ function playInOrder(list, shuffle = false) {
   playTrack(queue[0]);
 }
 const playBtn = (label, title, go) => { const b = el('button', 'qlink', label); b.type = 'button'; b.title = title; b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); go(); }; return b; };
-function musicPart(article, pane, items) {
+function musicPart(article, pane, items, cards = true) {
   const nameOf = (it) => detailsFor(it.path).title || kindNameOf(it);
   const latest = (it) => docOf(it.path)?.changed || 0;
   const box = el('div', 'library kindPage musicPage'), run = el('div', 'panels');
@@ -13552,12 +13813,19 @@ function musicPart(article, pane, items) {
   if (!bulkRead && autoRead.length) {
     setTimeout(() => readAllDetails(autoRead.map((it) => it.path), { whileOpen: true }), 0);
   }
-  box.append(bar, sizeSlider(' auto'), run);
-  const panel = (key, sign, name, sub, list, extras = [], fill = null) => foldPanel({ key: 'music:' + key, opened: kindOpen, sign, name, sub, extras, cover: list[0] ? () => fileThumb(list[0].path) : null, fill: fill || ((d) => kindCards(d, list, pane)) });
+  box.append(bar, ...(cards ? [sizeSlider(' auto')] : []), run);
+  // Each group as cards or as a table, as the page's switch says (28 November 2026, asked: "need card and table even for
+  // those categorized tracks"): a table keeps the group's own order (an album's tracks in theirs, the latest first)
+  // until a heading is pressed, its sort kept for that group on this device.
+  const tracksIn = (d, list) => (cards ? kindCards(d, list, pane) : d.append(itemsTable(list, pane, 'kind:music:' + d.dataset.key + ':order', '')));
+  // A group's picture: its first track's, else the next one's (of the first few): an album whose first track has no
+  // artwork inside it showed none (28 November 2026).
+  const groupCover = (list) => async () => { for (const it of list.slice(0, 4)) { const u = await fileThumb(it.path).catch(() => ''); if (u) return u; } return ''; };
+  const panel = (key, sign, name, sub, list, extras = [], fill = null) => foldPanel({ key: 'music:' + key, opened: kindOpen, sign, name, sub, extras, cover: list[0] ? groupCover(list) : null, fill: fill || ((d) => { d.dataset.key = key; tracksIn(d, list); }) });
   // Carry on: what was playing, from where it was.
   const byPath = new Map(items.flatMap((it) => (it.same || [it]).map((m) => [m.path, it])));   // any path of an item to it (step 8b)
   const was = store.get('heard:' + config.root), on = was?.path && byPath.get(was.path);
-  if (on) {
+  if (on && on.path !== music.path) {   // what the player at the head has is not said again here
     const t = Number(was.t) || 0, go = playBtn('play', 'Go on from where it was', async () => { if (music.path === on.path) player.play().catch(() => {}); else { await playTrack(on.path); if (t > 1) seekMedia(on.path, t, true); } });
     run.append(panel('carry', KIND_ICONS.audio, 'Carry on', `${nameOf(on)}${t > 1 ? ' · at ' + clock(t) : ''}${queue.length ? ` · ${countOf(queue.length, 'track')} in the queue` : ''}`, [on], [go]));
   }
@@ -13580,7 +13848,7 @@ function musicPart(article, pane, items) {
           const albums = ar.albums.map((k) => byKey.get(k)).filter(Boolean), inAlbum = new Set(albums.flatMap((a) => a.tracks.map((t) => t.path))), rest = ar.tracks.filter((t) => !inAlbum.has(t.path));
           inner.append(panel('artist:' + ar.artist.toLowerCase(), KIND_ICONS.audio, ar.artist, [albums.length ? countOf(albums.length, 'album') : '', countOf(ar.tracks.length, 'track')].filter(Boolean).join(' · '), ar.tracks,
             [playBtn('shuffle', 'Play every track of theirs, in a random order', () => playInOrder(ar.tracks, true))],
-            (x) => { if (albums.length) { const k = el('div', 'panels kindIn'); k.append(...albums.map((a) => albumPanel(a, 'artist-album:' + a.key))); x.append(k); } if (rest.length) kindCards(x, trackOrder(rest, { detailsFor: (it) => detailsFor(it.path), nameOf: kindNameOf }), pane); }));
+            (x) => { if (albums.length) { const k = el('div', 'panels kindIn'); k.append(...albums.map((a) => albumPanel(a, 'artist-album:' + a.key))); x.append(k); } if (rest.length) { x.dataset.key = 'artist:' + ar.artist.toLowerCase(); tracksIn(x, trackOrder(rest, { detailsFor: (it) => detailsFor(it.path), nameOf: kindNameOf })); } }));
         }
         d.append(inner);
       },
@@ -13591,7 +13859,7 @@ function musicPart(article, pane, items) {
   if (notRead.length) run.append(panel('unread', KIND_ICONS.audio, 'Not read yet', `${countOf(notRead.length, 'track')} whose details are not read yet: ${bulkRead ? bulkSays() : net.online ? 'read while this page is open' : 'the hub is out of reach; those kept here are read from here'}`, notRead));
   if (noAlbum.length && (g.albums.length || notRead.length)) run.append(panel('loose', KIND_ICONS.audio, 'No album', countOf(noAlbum.length, 'track') + ' whose details name no album (“Details…” in a menu gives them one)', noAlbum));
   article.append(box);
-  article.append(el('h5', 'musicTags', 'By tag'));
+  if (cards) article.append(el('h5', 'musicTags', 'By tag'));
 }
 // The Studio (decided, A: ORGANIZATION.md, Section 11): a page of four fixed rules over Kinds and tags, nothing kept of
 // its own. A song exported from Chordbook is a page whose own title is "Chordbook" (nameAlike keeps it as `ownTitle`).
@@ -14025,8 +14293,10 @@ function bookPart(article, pane, items, cards) {
 // Things of a Kind (asItems: files, and books as one line each) as a table of their own, under a heading, sorted by its
 // headings (kept under `key` on this device), so many at a time.
 const ITEM_SORTS = ['name', 'by', 'album', 'year', 'publisher', 'language', 'genre', 'progress', 'kind', 'added'];
+// A key ending ":order" keeps the order the items came in until a heading is pressed (`order`, sortCollection). A
+// track is named by its title where its details give one, as the Music page's cards are.
 function itemsTable(items, pane, key, heading) {
-  const list = items.map((it) => (it.book ? { kind: 'book', target: encPath(it.path), path: it.path, d: it, name: bookInfoOf(it.path).title, type: 'EPUB', rank: 3 } : { kind: 'file', target: encPath(it.path), path: it.path, d: it, name: sortName(it), type: sortKind(it) || '—', rank: 3 }));
+  const list = items.map((it, order) => (it.book ? { kind: 'book', target: encPath(it.path), path: it.path, d: it, name: bookInfoOf(it.path).title, type: 'EPUB', rank: 3, order } : { kind: 'file', target: encPath(it.path), path: it.path, d: it, name: (isAudio(it.path) && !gateOf(it.path) && detailsFor(it.path).title) || sortName(it), type: sortKind(it) || '—', rank: 3, order }));
   const part = el('div', 'itemsTable');
   let room = CARDS_AT_ONCE * 2;
   const draw = () => {
@@ -14035,7 +14305,7 @@ function itemsTable(items, pane, key, heading) {
     more.type = 'button';
     more.textContent = `show ${Math.min(CARDS_AT_ONCE * 2, sorted.length - shown.length)} more (${sorted.length - shown.length} left)`;
     more.onclick = () => { room += CARDS_AT_ONCE * 2; draw(); };
-    part.replaceChildren(el('h5', '', heading), collectionTable(shown, pane, key, draw, ITEM_SORTS), ...(shown.length < sorted.length ? [more] : []));
+    part.replaceChildren(...(heading ? [el('h5', '', heading)] : []), collectionTable(shown, pane, key, draw, ITEM_SORTS), ...(shown.length < sorted.length ? [more] : []));
   };
   draw();
   return part;
@@ -14062,18 +14332,19 @@ function kindBody(article, pane, id) {
   const k = kindById(id), items = kindItems().get(id) || [];
   if (!k) { article.append(el('p', 'say', 'There is no such Kind.')); return; }
   if (id === 'clip') clipPart(article, pane, items);
+  if (id === 'music' && (items.length || music.path)) musicHead(article);
   if (!items.length) {
     article.append(el('p', 'sub', `No ${k.one}s in the hub yet${view.onlyKept ? ' that are kept on this device' : ''}.`));
     return;
   }
   const g = kindGroups(items), tagged = items.length - g.untagged.length;
   article.append(el('p', 'sub kindSays', `${countOf(items.length, k.one)}. ${!g.tags.length ? 'None carries a tag yet: “Tag…” in any item’s menu puts it under one.' : `${tagged} under ${countOf(g.tags.length, 'tag')}, the tag last added to first${g.untagged.length ? `; ${g.untagged.length} with no tag, last` : ''}.`}`));
-  if (id === 'music') musicPart(article, pane, items);
   // Its tags as a table or as panels (24 November 2026, asked: "table views on all tags, tables and cards - often getting
   // the horizontal bar expandables, but that should just be on card mode"): kept for this Kind on this device
   // (`state.tables`, 'kind:<id>'), a table unless cards were chosen. The table is a line for each tag, its picture
   // (tagCoverUrl), how many of this Kind it holds, each to its page; then the untagged ones as lines of their own.
   const tkey = 'kind:' + id, cards = state.tables?.[tkey] === false, viewAs = el('div', 'viewAs');
+  if (id === 'music') musicPart(article, pane, items, cards);
   viewAs.setAttribute('role', 'group');
   viewAs.setAttribute('aria-label', 'Show as');
   for (const [on, label] of [[false, 'table'], [true, 'cards']]) {
@@ -14102,16 +14373,23 @@ function kindBody(article, pane, id) {
     // The Books page (24 November 2026, asked: "the Books kind views to be tailored to books"): every book in one table
     // first, its author, year, publisher, language and how far it is read, sortable by each; its tags after, "By tag".
     if (id === 'book') { box.append(itemsTable(items, pane, tkey + ':all', 'Every book')); if (tagTable) box.append(el('h5', '', 'By tag'), tagTable); }
+    // The Music page the same (28 November 2026, asked: "Need the table on the Music page to include more than
+    // untagged"): every track in one table, tagged or not, sortable by artist, album, year and genre; its tags after.
+    else if (id === 'music') {
+      box.append(itemsTable(items, pane, tkey + ':all', 'Every track'));
+      if (tagTable) box.append(el('h5', '', 'By tag'), tagTable);
+    }
     else {
       if (tagTable) box.append(...(held.length ? [el('h5', 'kindHead', 'Tags')] : []), tagTable);
       if (g.untagged.length) box.append(itemsTable(g.untagged, pane, tkey + ':untagged', 'Untagged'));
     }
+    if (id === 'music') article.querySelector(':scope > .kindSays')?.after(kbar);   // over the Music page's own part, where it is seen
     article.append(box);
     return;
   }
   const box = el('div', 'library kindPage'), run = el('div', 'panels');
   box.append(kbar, ...(id === 'music' || id === 'book' ? [] : [sizeSlider(' auto')]), run);   // the Music and Books pages have their slider over their own part
-  if (id === 'book') article.querySelector(':scope > .kindSays')?.after(kbar);   // the Books page's own part is long: its switch over it, where it is seen
+  if (id === 'book' || id === 'music') article.querySelector(':scope > .kindSays')?.after(kbar);   // the Books and Music pages' own parts are long: the switch over them, where it is seen
   if (held.length) {
     const colls = el('div', 'panels kindColls');
     colls.append(...held.map(({ c, raw, held: h }) => {
@@ -16835,7 +17113,10 @@ function pageMenu() {
   const up = path ? upButton(pane, path, '') : null;
   if (up && !up.disabled) put(up.title, () => up.click());
   put('The latest opened…', () => showRecent(pane, $('mMore')));
-  for (const t of (p?.tabs || []).filter((x) => x !== path)) put('Tab: ' + tabName(t), () => { remember(pane); leave(pane); p.active = t; renderTabs(pane); showDoc(pane).then(chrome); });
+  // The other tabs are one line, opening a menu of them (28 November 2026, asked: "Too many other 'go to' other tabs in
+  // the … button on docs, takes up room in the context menu, remove those"; REVIEW.md 223): never a line for each tab here.
+  const others = (p?.tabs || []).filter((x) => x !== path);
+  if (others.length) put(`Other tabs · ${others.length}…`, () => { const r = $('mMore').getBoundingClientRect(); showMenu(others.map((t) => [tabName(t), () => { remember(pane); leave(pane); p.active = t; renderTabs(pane); showDoc(pane).then(chrome); }]), r.right - 240, r.bottom + 4); });
   if (path) put('Close this tab', () => closeTab(pane, path));
   put('Open another page in a new tab', () => addTab());
   // A thought caught from whatever page is in front (28 November 2026, asked): a clip typed, or a memo recorded at once.
@@ -16860,7 +17141,7 @@ const SORTS = [
   ['notes', true, 'Most notes first'], ['notes', false, 'Fewest notes first'], ['kind', false, 'By kind of file'], ['kind', true, 'By kind of file, reversed'],
 ];
 // A tag's page and the inbox are by when each was put there, latest first, until another rule is chosen.
-const defaultSort = (key) => (key.startsWith('browse:collection:') || key.startsWith('tag:') || key === 'inbox' ? { by: 'added', desc: true } : { by: 'name', desc: false });
+const defaultSort = (key) => (key.endsWith(':order') ? { by: 'order', desc: false } : key.startsWith('browse:collection:') || key.startsWith('tag:') || key === 'inbox' ? { by: 'added', desc: true } : { by: 'name', desc: false });
 const sortFor = (key) => state.sort?.[key] || defaultSort(key);
 function setSort(key, by, desc) { state.sort = { ...(state.sort || {}), [key]: { by, desc } }; save(); }
 const sortName = (d) => (d.book ? d.title : isBinary(d.path) ? showName(d.path) : titleOf(d));
@@ -17536,7 +17817,7 @@ function pageOutline(pane = state.active) {
     scrolls(v.scroller);
     return o;
   }
-  // The player: the moments noted on the track it has, then its queue and every track, by folder.
+  // The player: the moments noted on the track it has, then its queue and the Music page under it.
   if (isAudio(path)) {
     const now = music.path && docOf(music.path) ? music.path : path, box = v.body.querySelector('.player');
     o.title = docOf(now)?.title || givenName(now);
@@ -17545,7 +17826,9 @@ function pageOutline(pane = state.active) {
     if (music.path) o.says.push(player.paused ? 'paused' : 'playing');
     const moments = momentLines(now);
     if (moments.length) o.lines.push({ level: 1, text: 'Timestamps and notes', small: String(moments.length), go: () => {} }, ...moments);
-    if (box) o.lines.push(...landmarks(box, v.body));
+    // A track's page is the Music page (28 November 2026): its queue, then the page's own groups and every track.
+    if (v.scroller) { o.lines.push(...landmarks(v.scroller, v.scroller)); scrolls(v.scroller); }
+    else if (box) o.lines.push(...landmarks(box, v.body));
     o.none = 'Nothing to go to on this track.';
     return o;
   }
@@ -21323,7 +21606,7 @@ function sortCollection(entries, { by, desc }) {
   const info = (e, k) => (e.info || (e.info = infoOf(e)))[k];
   const value = { name: (e) => e.name, kind: (e) => e.rank + ' ' + e.type, added: (e) => e.changed || 0, size: (e) => e.size ?? -1, opened, notes: (e) => (e.d ? counts.get(e.path) || 0 : 0),
     by: (e) => info(e, 'by') || '\uffff', album: (e) => info(e, 'album') || '\uffff', publisher: (e) => info(e, 'publisher') || '\uffff', language: (e) => info(e, 'language') || '\uffff', genre: (e) => info(e, 'genre') || '\uffff',
-    year: (e) => Number(info(e, 'year')) || 0, progress: (e) => info(e, 'progress') ?? -1 }[by] || ((e) => e.name);   // what has no author, album… last
+    year: (e) => Number(info(e, 'year')) || 0, progress: (e) => info(e, 'progress') ?? -1, order: (e) => e.order ?? 0 }[by] || ((e) => e.name);   // what has no author, album… last
   const names = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
   return [...entries].sort((a, b) => {
     const x = value(a), y = value(b);
@@ -21493,6 +21776,9 @@ function collectionTable(entries, pane, key, redraw, sorts = null) {
     if (e.kind === 'book' && e.d.pages.length) dl.append(bookKeep(e.d));
     else if (e.kind === 'file' && isPending(e.path)) dl.append(el('small', '', 'not sent yet'));
     else if (e.kind === 'file' && canKeep(e.path) && !gateOf(e.path)) dl.append(keepBtn(e.path));
+    // A track's line has its queue button (one button, its menu "Play next" or "Add last"), as the player's "All tracks"
+    // had before the Music page took its place (28 November 2026), a phone's too: lining a track up is what such a line is for.
+    if (e.kind === 'file' && (isAudio(e.path) || isVideo(e.path)) && !gateOf(e.path) && docOf(e.path)) dl.prepend(queueBtn(e.path));
     else if (e.kind === 'folder' && !gateOf(frontOf(e.path)) && keepableIn(e.path).length) dl.append(cardKeep(e.path));
     if (e.inTag && e.target) {   // on a tag's page: out from under it, asked twice (as its lines were: REVIEW.md 77); on a phone, its menu's
       const out = el('button', 'qlink untag', 'remove…');
