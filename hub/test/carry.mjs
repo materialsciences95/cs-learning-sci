@@ -35,5 +35,9 @@ const far = planCarry({ quote: 'cache keeps the most recent' }, v2, anchor, head
 check(far.placed === 'fuzzy' && far.quote === 'cache holds the most recent', `with no anchor, the best block over the whole document (${far.placed})`);
 const headingNote = planCarry({ quote: '', heading: 'closing-words', headingText: 'Closing words' }, v2, anchor, heads);
 check(headingNote.placed === 'heading' && headingNote.heading === 'closing-words', 'a note on a heading goes on the same heading');
+// A page's blocks as htmlBlocks gives them, the white space between elements among them: the new words are read
+// from the block they are in (28 November 2026: they were read from the block that many entries along, white space counted).
+const gapped = planCarry({ quote: 'cache keeps the most recent' }, ['\n  ', v2[0], '\n  ', v2[1], '\n', v2[2]], anchor, heads);
+check(gapped.placed === 'fuzzy' && gapped.quote === 'cache holds the most recent', `white space between a page's blocks does not move where the words are read from (${gapped.quote})`);
 console.log(`carry: ${n - bad} of ${n} checks ok`);
 if (bad) process.exit(1);

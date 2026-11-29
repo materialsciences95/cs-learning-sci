@@ -52,6 +52,9 @@ export const TOLERANCE = 0.2;
 // `headings`: [{ slug, text }] of the other version. Returns { placed, quote, anchor?, heading, headingText, quoteFrom? }.
 export function planCarry(note, texts, anchorMod, headings = []) {
   const { mapOf, blocksOf, place, anchorAt, squeeze } = anchorMod;
+  // The map counts no block of white space alone (htmlBlocks gives one between elements): left out here too, so the
+  // map's block i is texts[i] where a copy's words are read back from it (`made`).
+  texts = texts.filter((t) => /\S/.test(t));
   const quote = note.quote || '', heading = note.heading || '', headingText = note.headingText || '';
   const headingHere = headings.find((h) => (heading && h.slug === heading) || (headingText && h.text === headingText));
   const onHeading = () => ({ placed: 'heading', quote: '', heading: headingHere ? headingHere.slug : heading, headingText: headingHere ? headingHere.text : headingText, quoteFrom: quote || undefined });

@@ -8,6 +8,7 @@ import { isAiff, aiffToWav } from './js/aiff.js';
 import { validAuto, mergeAuto, setAuto, autoOn, dueOf, coveredBy } from './js/autokeep.js';
 import { validList as validAffirmations, merge as mergeAffirmations, covers as affirmationsCover, added as affirmationAdded, without as affirmationWithout, drawFly as drawAffirmations, play as playAffirmations } from './js/affirm.js';
 import { planCarry } from './js/carry.js';
+import { LIMITS as HYP_LIMITS, readExport as readHypothesisExport, pageKey, savedFrom, byPage as hypothesisPages, planPage as planHypothesisPage, tally as hypothesisTally } from './js/hypothesis.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
 import { copySet, copyMarkdown, writeRich } from './js/copy.js';
 import { liftPictures, placeOf, pictureBytes, sizeOf as pictureSize } from './js/pictures.js';
@@ -2503,7 +2504,10 @@ function renderNet() {
   const removed = el('button', '', 'removed folders…');
   removed.title = 'Folders removed from this workspace in the last seven days: put one back, or let it go for good';
   removed.onclick = showRemoved;
-  box.append(el('div', 'sub', '● on this device   ○ server only   ↑ waiting to be sent'), everything, ' ', space, ' ', asideB, ' ', removed);
+  const hyp = el('button', '', 'import from Hypothesis…');
+  hyp.title = 'Highlights and notes made with Hypothesis on a web page, from the file its Share → Export writes (JSON), put on the copy of that page saved here. A list of what would be added is shown first; nothing is sent anywhere';
+  hyp.onclick = importHypothesis;
+  box.append(el('div', 'sub', '● on this device   ○ server only   ↑ waiting to be sent'), everything, ' ', space, ' ', asideB, ' ', removed, ' ', hyp);
   if (net.said) box.append(el('div', 'say', net.said));
   if (roomSaid) {
     const full = el('div', 'say', roomSaid + ' '), ok = el('button', '', 'dismiss'), see = el('button', '', 'on this device…');
@@ -3259,6 +3263,18 @@ async function noteOp(op) {
   renderNotes();
   renderTree();
   refreshSheets(true);   // a sheet that is open shows the change
+  renderNet();
+  stampsChanged();
+  await flush();
+}
+// Many notes added at once (an import: importHypothesis): each as noteOp adds one, kept on this device at once and
+// sent in order, but drawn and saved once for all of them.
+async function addNotes(list) {
+  for (const note of list) { notes.push(note); outbox.push({ kind: 'add', note, at: stamp() }); }
+  saveLocal();
+  renderNotes();
+  renderTree();
+  refreshSheets(true);
   renderNet();
   stampsChanged();
   await flush();
@@ -12047,6 +12063,122 @@ function appendAlike(article, pane) {
   article.append(box);
 }
 
+// ---- Import from Hypothesis (28 November 2026, asked; TODO.md, "Import from Hypothesis"; REVIEW.md 154) --------------
+// Highlights and notes made with Hypothesis (hypothes.is) on a web page, put on the copy of that page saved in the hub
+// by page capture (klyle-11/ig-rb-ext, which writes "Saved from: <address>" at the top of each page it saves). The
+// file is the one Hypothesis's own Share → Export writes, picked by hand: nothing is fetched from Hypothesis, and
+// nothing new can write into the hub (TODO.md, the decision of 21 October 2026). js/hypothesis.js reads and checks the
+// file and says what becomes of each annotation; here: the file picked, the saved pages looked through for the ones
+// it names, the list shown before anything is done, and the notes added as any note is (the outbox). Each note's id
+// is made from its annotation's, so the same file again adds nothing. An annotation on a page that is not saved here
+// is left out and listed: saved later, the same file brings it.
+const savedFromSeen = new Map();   // a page's path and when it changed → the address its top names ('' for none)
+async function savedFromOf(d) {
+  const key = d.path + '\n' + (d.changed || 0);
+  if (savedFromSeen.has(key)) return savedFromSeen.get(key);
+  const r = await call(rawUrl(d.path), { headers: { Range: 'bytes=0-4095' }, quiet: true });
+  if (!r.ok) return '';   // not sent yet, or gone: asked again another time
+  const from = savedFrom((await r.text()).slice(0, 8192));
+  savedFromSeen.set(key, from);
+  return from;
+}
+// What the file comes to here: { pages: [{ doc, address, others, plan, sum }], missing: [{ address, count }] }.
+async function planHypothesis(data, progress) {
+  const pages = hypothesisPages(data.annotations), copies = new Map();
+  const html = docs.filter((d) => isHtml(d.path) && !isBookPage(d.path) && !gateOf(d.path));
+  let next = 0;
+  const look = async () => {
+    while (next < html.length) {
+      const d = html[next++], key = pageKey(await savedFromOf(d));
+      if (key && pages.has(key)) copies.set(key, [...(copies.get(key) || []), d]);
+      progress(next, html.length);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(6, html.length) }, look));
+  const have = new Set(notes.map((n) => n.id)), mod = { mapOf, blocksOf, place, anchorAt, squeeze }, out = { pages: [], missing: [] };
+  for (const [key, page] of pages) {
+    const found = (copies.get(key) || []).sort((a, b) => (b.changed || 0) - (a.changed || 0));   // of several copies of a page, the newest
+    if (!found.length) { out.missing.push({ address: page.address, count: page.annotations.length }); continue; }
+    const r = await call('/api/doc?path=' + encodeURIComponent(found[0].path), { quiet: true });
+    if (!r.ok) throw new Error(`“${givenName(found[0].path)}” could not be read from the hub`);
+    const plan = planHypothesisPage(page.annotations, found[0].path, htmlBlocks(await r.text()), mod, have, data.user);
+    out.pages.push({ doc: found[0].path, address: page.address, others: found.length - 1, plan, sum: hypothesisTally(plan) });
+  }
+  return out;
+}
+function importHypothesis() {
+  const input = el('input');
+  input.type = 'file';
+  input.accept = '.json,application/json';
+  input.hidden = true;
+  input.onchange = () => { const file = input.files[0]; input.remove(); if (file) readHypothesis(file); };
+  document.body.append(input);   // in the page: WebKit may let go of one that is not before it answers
+  input.click();
+}
+async function readHypothesis(file) {
+  let card, say;
+  showGate('Import from Hypothesis', (c) => { card = c; c.classList.add('replaceAsk'); say = el('p', 'replaceSay', 'Reading the file…'); c.append(say); }, true);
+  try {
+    if (!net.online) throw new Error('the hub is out of reach, and the saved pages are read from it. Try again once it answers');
+    if (file.size > HYP_LIMITS.bytes) throw new Error(`the file is larger than ${HYP_LIMITS.bytes / 1024 / 1024} MB`);
+    const data = readHypothesisExport(await file.text());
+    if (!data.annotations.length) throw new Error('the file has no annotations in it');
+    const found = await planHypothesis(data, (n, of) => { say.textContent = `Looking for the pages among what is saved here… ${n} of ${of}`; });
+    if (!card.isConnected) return;   // closed meanwhile
+    say.remove();
+    drawHypothesisPlan(card, found, file.name, data);
+  } catch (e) { say.textContent = `Nothing was imported: ${e.offline ? 'the hub went out of reach' : e.message}.`; }
+}
+const HYPOTHESIS_SAYS = [['exact', 'at their words'], ['fuzzy', 'where the words come closest'], ['lost', 'not found on this copy, kept with their words'], ['page', 'on the page as a whole'], ['reply', 'as replies']];
+function drawHypothesisPlan(card, found, name, data) {
+  const adds = found.pages.flatMap((p) => p.plan.filter((x) => x.act === 'add').map((x) => x.note));
+  const cut = (s) => (s.length > 90 ? s.slice(0, 90) + '…' : s), count = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+  card.append(el('p', '', `“${name}”. Each highlight and note is put on the copy of its page saved here, with its time. Nothing is changed or removed, and what is here already is not added twice.`));
+  // Whose they are: the owner the file names (Hypothesis's own export), else everyone in it, said so where that is more than one.
+  const users = new Set(data.annotations.map((a) => a.user).filter(Boolean));
+  if (data.user) card.append(el('p', 'sub', `Only ${data.user.replace(/^acct:/, '')}'s are taken.`));
+  else if (users.size > 1) card.append(el('p', 'sub warn', `The file names no owner and holds annotations by ${users.size} people: all of them are added.`));
+  if (found.pages.length) {
+    const list = el('ul', 'replacePlan');
+    for (const p of found.pages) {
+      const li = el('li', p.sum.add ? 'replace' : 'skip'), s = p.sum;
+      li.append(el('b', '', givenName(p.doc)), el('small', '', `${folderOf(p.doc) || 'at the top'} · saved from ${cut(p.address)}${p.others ? ` · the newest of its ${p.others + 1} copies here` : ''}`));
+      const how = HYPOTHESIS_SAYS.filter(([k]) => s[k]).map(([k, says]) => `${s[k]} ${says}`).join(', ');
+      li.append(el('small', '', s.add ? `${count(s.add, 'to add', 'to add')}: ${how}` : 'nothing to add'));
+      const out = [s.here && `${s.here} here already`, s.other && `${count(s.other, 'by someone else', 'by other people')}, left out`, s.orphan && `${count(s.orphan, 'reply', 'replies')} to a note that is neither in the file nor here, left out`, s.empty && `${s.empty} with nothing in ${s.empty === 1 ? 'it' : 'them'}`].filter(Boolean).join(' · ');
+      if (out) li.append(el('small', '', out));
+      if (s.lost) li.append(el('small', 'warn', 'The page may have changed since, or this copy holds a part of it: a note not found is shown with its words, on no place.'));
+      list.append(li);
+    }
+    card.append(list);
+  }
+  if (found.missing.length) {
+    const total = found.missing.reduce((n, m) => n + m.count, 0), web = found.missing.filter((m) => m.address);
+    card.append(el('p', '', `${count(total, 'annotation')} left out: ${total === 1 ? 'its page is' : 'their pages are'} not saved here.`));
+    const list = el('ul', 'replacePlan');
+    for (const m of found.missing.slice(0, 20)) { const li = el('li', 'skip'); li.append(el('b', '', m.address ? cut(m.address) : 'not on a web page (a PDF or a file opened in the browser)'), el('small', '', count(m.count, 'annotation'))); list.append(li); }
+    if (found.missing.length > 20) list.append(el('li', 'skip', `and ${found.missing.length - 20} more pages`));
+    card.append(list);
+    if (web.length) card.append(el('p', 'sub', 'Save the page (“Capture a page…” under +, or page capture in the browser), then import this file again.'));
+  }
+  if (!adds.length) { const ok = el('button', '', 'OK'); ok.onclick = closeGate; card.append(el('p', 'sub', 'Nothing to add.'), ok); return; }
+  const go = el('button', 'main', `Add ${adds.length}`), no = el('button', '', 'Cancel');
+  no.onclick = closeGate;
+  go.onclick = async () => {
+    go.remove(); no.remove();
+    const say = el('p', 'replaceSay', 'Adding…');
+    card.append(say);
+    // `placed` was for the list above: a note is kept with the hub's own fields. One with no date of its own is of now.
+    await addNotes(adds.map(({ placed, ...note }) => ({ ...note, ts: note.ts || new Date().toISOString() })));
+    const waiting = outbox.some((op) => op.kind === 'add' && adds.some((n) => n.id === op.note.id));
+    say.textContent = `Added ${adds.length}${waiting ? ': kept on this device, and sent when the hub answers' : ''}.`;
+    const ok = el('button', '', 'OK'), open = el('button', 'main', `Open “${givenName(found.pages.find((p) => p.sum.add).doc)}”`);
+    ok.onclick = closeGate;
+    open.onclick = () => { closeGate(); openDoc(found.pages.find((p) => p.sum.add).doc); };
+    card.append(open, ok);
+  };
+  card.append(go, no);
+}
 // ---- notes carried between versions of a document -------------------------------------------------------------
 // (js/carry.js says where a note goes in another version; POST /api/notes/carry makes the copies, each with every
 // field of its original, `from`, `placed` and, where the words differed, `quoteFrom`.) The notes panel of a document
