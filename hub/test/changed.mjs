@@ -29,7 +29,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSy
 import { createHash } from 'node:crypto';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readMap } from './map.mjs';
+import { lineHash, readMap } from './map.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url)), hubDir = resolve(here, '..'), repo = resolve(hubDir, '..');
 const args = process.argv.slice(2);
@@ -240,7 +240,8 @@ const jsImporters = (mod) => readdirSync(join(hubDir, 'js')).filter((f) => f.end
 const moduleMap = flag('--no-map') ? null : readMap();
 const topLines = [];
 const touched = new Map();   // app.js function -> { why, lines: the changed (or using) lines in it }
-const markFns = (list, why, linesOf = () => []) => { for (const f of list) { if (!touched.has(f)) touched.set(f, { why, lines: [] }); touched.get(f).lines.push(...linesOf(f)); } };
+// `others`: touched for another reason than its own lines (it uses or loads a changed module), so not narrowed by lines.
+const markFns = (list, why, linesOf = () => [], own = false) => { for (const f of list) { if (!touched.has(f)) touched.set(f, { why, lines: [], others: false }); const t = touched.get(f); t.lines.push(...linesOf(f)); if (!own) t.others = true; } };
 
 const EVERYTHING = [/^hub\/sw\.js$/, /^hub\/local\.js$/, /^hub\/vault\.js$/, /^hub\/package-lock\.json$/, /^hub\/test\/phone-bars\.mjs$/, /^hub\/test\/cover\.mjs$/, /^hub\/engine\.mjs$/, /^server-cpp\/(src|Makefile)/, /^start\.sh$/, /^sample\//];
 const NOTHING = [/\.md$/i, /\.(png|jpe?g|pdf|txt)$/i, /^SUITE\.html$/, /^\.github\//, /^\.gitignore$/, /(^|\/)LICENSE/];
@@ -257,7 +258,7 @@ for (const file of changedFiles) {
   if (rel === 'app.js') {
     for (const line of changedLines(file)) {
       const f = fnAt(line);
-      if (f) markFns([f], `line ${line} changed`, () => [line]);
+      if (f) markFns([f], `line ${line} changed`, () => [line], true);
       else topLines.push(line);
     }
     // Top-level lines: by the names on and near them; matching nothing, said.
@@ -331,14 +332,46 @@ for (const file of changedFiles) {
 // check the map does not know (newer than it) is matched by names alone, as everything was before the map.
 const HOT = 0.2;
 const map = NO_MAP ? null : readMap(), idOf = (c) => `${c.suite}/${c.name}`;
-const mapSays = { known: 0, unknown: 0, hot: 0 };
-for (const [f, { why, lines }] of touched) {
+const mapSays = { known: 0, unknown: 0, hot: 0, lines: 0 };
+// The map's lines are those of the app.js it was made on, so the changed lines are taken as the base had them (the
+// diff's old side; an insertion counts the lines on either side of it), each as a place in its function; where the
+// function has changed since the map, found again by the text of the lines around it (`linesRan` in test/map.mjs).
+const oldPlaces = new Map();   // function name -> { sig, rels: Set of lines counted from its first }
+if (map?.lines && fork && changedFiles.includes('hub/app.js')) {
+  const oldSrc = git('show', `${fork}:hub/app.js`);
+  if (oldSrc) {
+    const ol = oldSrc.split('\n'), of = [];
+    ol.forEach((l, i) => { const m = /^(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)/.exec(l); if (m) of.push({ name: m[1], from: i + 1 }); });
+    of.forEach((f, i) => { f.end = endOf(ol, f.from, i + 1 < of.length ? of[i + 1].from - 1 : ol.length); });
+    const at = (line) => { let lo = 0, hi = of.length - 1, x = null; while (lo <= hi) { const mid = (lo + hi) >> 1; if (of[mid].from <= line) { x = of[mid]; lo = mid + 1; } else hi = mid - 1; } return x && line <= x.end ? x : null; };
+    const place = (line) => { const f = at(line); if (!f) return; if (!oldPlaces.has(f.name)) { const body = ol.slice(f.from - 1, f.end); oldPlaces.set(f.name, { sig: createHash('sha1').update(body.join('\n')).digest('hex'), hashes: body.map(lineHash), rels: new Set() }); } oldPlaces.get(f.name).rels.add(line - f.from); };
+    for (const m of (git('diff', '-U0', fork, '--', 'hub/app.js') || '').matchAll(/^@@ -(\d+)(?:,(\d+))? /gm)) {
+      const a = Number(m[1]), n = m[2] === undefined ? 1 : Number(m[2]);
+      if (n === 0) { place(a); place(a + 1); } else for (let i = 0; i < n; i++) place(a + i);
+    }
+  }
+}
+for (const [f, { why, lines, others }] of touched) {
   const byName = matchFn(f, lines);
   if (map && map.knows(f.name)) {
     mapSays.known++;
-    const ran = checks.filter((c) => map.ran(idOf(c), f.name)), isNew = (c) => !map.has(idOf(c));
+    let ran = checks.filter((c) => map.ran(idOf(c), f.name));
+    const isNew = (c) => !map.has(idOf(c));
+    // Measured by lines: only the checks that ran the lines changed, and those whose lines were not measured.
+    const op = others ? null : oldPlaces.get(f.name), byLine = op ? map.linesRan(f.name, op, [...op.rels]) : null;
+    let lineWhy = '';
+    if (byLine) {
+      mapSays.lines++;
+      const atLines = ran.filter((c) => byLine.has(idOf(c))), unmeasured = ran.filter((c) => !map.byLines.has(idOf(c)));
+      if (!atLines.length && !unmeasured.length) {
+        for (const [c, w] of byName) if (isNew(c)) want(c, `${f.name}(): ${w} (a check newer than the map)`);
+        if (![...byName.keys()].some(isNew)) plan.unmatched.push(`${f.name}() in app.js (${why}; no check ran the lines changed when the map was made)`);
+        continue;
+      }
+      ran = [...atLines, ...unmeasured]; lineWhy = ' (its lines changed)';
+    }
     if (ran.length <= map.size * HOT) {
-      for (const c of ran) want(c, `ran ${f.name}() (measured)`);
+      for (const c of ran) want(c, `ran ${f.name}()${lineWhy} (measured${map.byLines.has(idOf(c)) || !byLine ? '' : '; its lines not'})`);
       for (const [c, w] of byName) if (isNew(c)) want(c, `${f.name}(): ${w} (a check newer than the map)`);
       if (!ran.length && ![...byName.keys()].some(isNew)) plan.unmatched.push(`${f.name}() in app.js (${why}; no check ran it when the map was made)`);
       continue;
@@ -346,7 +379,7 @@ for (const [f, { why, lines }] of touched) {
     mapSays.hot++;
     const narrowed = [...byName].filter(([c]) => isNew(c) || ran.includes(c));
     if (!narrowed.length) { plan.unmatched.push(`${f.name}() in app.js (${why}; ${ran.length} checks run it and no name near the change says which)`); continue; }
-    for (const [c, w] of narrowed) want(c, `${f.name}(): ${w}, and it ran it`);
+    for (const [c, w] of narrowed) want(c, `${f.name}(): ${w}, and it ran it${lineWhy}`);
     continue;
   }
   if (map) mapSays.unknown++;
@@ -371,7 +404,7 @@ for (const s of E2E) {
   say(`  ${s}: ${list.map(([c]) => c.name).join(', ')}`);
   if (WHY) for (const [c, why] of list) say(`      ${c.name}: ${why}`);
 }
-if (!ALL && touched.size) say(map ? `  the map (${map.made}, ${map.commit}): ${mapSays.known} of ${touched.size} changed functions measured${mapSays.hot ? `, ${mapSays.hot} run by many checks and narrowed by names` : ''}${mapSays.unknown ? `, ${mapSays.unknown} newer than it and matched by names` : ''}` : '  no map (test/coverage-map.json): matched by names alone; `npm run test:map` measures it');
+if (!ALL && touched.size) say(map ? `  the map (${map.made}, ${map.commit}): ${mapSays.known} of ${touched.size} changed functions measured${mapSays.lines ? `, ${mapSays.lines} by their lines` : ''}${mapSays.hot ? `, ${mapSays.hot} run by many checks and narrowed by names` : ''}${mapSays.unknown ? `, ${mapSays.unknown} newer than it and matched by names` : ''}` : '  no map (test/coverage-map.json): matched by names alone; `npm run test:map` measures it');
 if (plan.unmatched.length) say(`  matched by nothing, so the general parts too (--all to be sure): ${[...new Set(plan.unmatched)].slice(0, 12).join('; ')}${plan.unmatched.length > 12 ? ` … ${plan.unmatched.length - 12} more` : ''}`);
 for (const n of plan.notes) say('  note: ' + n);
 if (LIST) process.exit(0);
