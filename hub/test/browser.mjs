@@ -4957,7 +4957,7 @@ const checks = [
     check(t, true, 'the tag’s page and the collection’s page are each a lock to open');
     await p.fill('.pane.active .lockbox input[type=password]', 'open sesame');
     await p.click('.pane.active .lockbox button.main');
-    await until(p, () => !document.querySelector('.pane.active .lockbox') && /Apart|c\.md|Kept apart/.test(document.querySelector('.pane.active').textContent), undefined, 10000);
+    await until(p, () => !document.querySelector('.pane.active .lockbox') && /c\.md|Kept apart|^Apart$/m.test([...document.querySelectorAll('.pane.active [data-path], .pane.active tr, .pane.active .thumb')].map((e) => (e.dataset.path || '') + ' ' + e.textContent).join('\n')), undefined, 10000);   // what it holds, not only its title
     check(t, (await status('Kept apart/c.md')) === 200 && (await status('Hushed/t.md')) === 404, 'the collection opened, on the hub too; the tag is still locked (each is opened by itself)');
     await api('/api/unlock', 'POST', { target: '#hush', password: 'open sesame' });
     await api('/api/config', 'PUT', { tagLocks: {}, collLocks: {} });
@@ -5157,14 +5157,15 @@ const checks = [
     await p.fill('#organize .orgBar input[type="search"]', 'Sorting');
     await until(p, () => [...document.querySelectorAll('#organize .orgSpace > .orgRow')].every((r) => r.dataset.path.startsWith('Sorting/')) && document.querySelectorAll('#organize .orgSpace > .orgRow').length === 3);
     check(t, true, 'words typed narrow the table');
-    // Terms between ", " (as the reader's search): every one, or any one with the switch.
+    // Terms between ", " (as the reader's search): any one by default (29 November 2026, asked: "should be OR"), every
+    // one with the switch.
     await p.fill('#organize .orgBar input[type="search"]', 'sorting, ch1');
-    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length === 1);
-    await p.evaluate(() => document.querySelector('#organize .orgBar button.orgAny').click());
     // Any term: the three Sorting files and whatever else holds "ch1" (other checks of the suite add such files before
     // this one: the table is the whole workspace), never one holding neither.
     await until(p, () => { const rows = [...document.querySelectorAll('#organize .orgSpace > .orgRow')]; return rows.filter((r) => r.dataset.path.startsWith('Sorting/')).length === 3 && rows.length >= 3; });
-    check(t, true, 'two terms: the file with both; switched to any term, every file with either');
+    await p.evaluate(() => document.querySelector('#organize .orgBar button.orgAny').click());
+    await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length === 1);
+    check(t, true, 'two terms: any term at first, every file with either; switched to every term, the file with both');
     await p.evaluate(() => document.querySelector('#organize .orgBar button.orgAny').click());
     await p.fill('#organize .orgBar input[type="search"]', 'Sorting');
     await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length === 3);
@@ -5315,7 +5316,8 @@ const checks = [
       await until(p, () => document.querySelector('#organize .orgTab.on'));
     };
     const tab = (name) => p.evaluate((n) => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith(n)).click(), name);
-    const find = async (words, n) => { await tab('Files'); await until(p, () => document.querySelector('#organize .orgBar input[type="search"]')); await p.fill('#organize .orgBar input[type="search"]', words); await until(p, ([k, has]) => { const rows = [...document.querySelectorAll('#organize .orgSpace > .orgRow')]; return rows.length === k && rows.every((r) => r.dataset.path.includes(has)); }, [n, words.split(',')[0]]); };
+    // (Several terms are asked for together: "every term", where any term is the default since 29 November 2026.)
+    const find = async (words, n) => { await tab('Files'); await until(p, () => document.querySelector('#organize .orgBar input[type="search"]')); if (words.includes(', ')) await until(p, () => { const b = document.querySelector('#organize .orgBar button.orgAny'); if (b && b.getAttribute('aria-pressed') === 'true') b.click(); return b && b.getAttribute('aria-pressed') === 'false'; }); await p.fill('#organize .orgBar input[type="search"]', words); await until(p, ([k, has]) => { const rows = [...document.querySelectorAll('#organize .orgSpace > .orgRow')]; return rows.length === k && rows.every((r) => r.dataset.path.includes(has)); }, [n, words.split(',')[0]]); };
     const pick = (path) => p.evaluate((x) => document.querySelector(`#organize .orgSpace > .orgRow[data-path="${CSS.escape(x)}"] input[type="checkbox"]`).click(), path);
     const tagThem = async (name) => {
       await p.evaluate(() => [...document.querySelectorAll('#organize .orgSelBar button')].find((b) => b.textContent === 'Tag…').click());
@@ -5866,21 +5868,22 @@ const checks = [
     check(t, (await picked(q)) === 'p3,p5' && await q.evaluate(() => document.querySelector('#organize .orgSide').hidden), 'then a tap picks one more, and opens nothing');
   }],
   ['search terms', async (t) => {
-    // The search by terms between ", " (22 November 2026, asked), each found as a string or as keywords: every term
-    // must be found, or (the switch) any one; a line holding a term as typed comes first.
+    // The search by terms between ", " (22 November 2026, asked), each found as a string or as keywords: any one term is
+    // enough (the default since 29 November 2026, asked: "should be OR"), or (the switch) every term must be found; a
+    // line holding a term as typed comes first.
     for (const [f, text] of [['terms/raft.md', '# Raft notes\n\nThe election of a leader comes first.\n'], ['terms/paxos.md', '# Paxos notes\n\nA leader election here, as written.\n']]) await fetch(base + '/api/upload?path=' + encodeURIComponent(f), { method: 'POST', body: text });
     const p = await page(t);
     await open(p, 'attack.md');
     const lines = () => p.evaluate(() => [...document.querySelectorAll('#found .hit')].map((h) => h.dataset.path).filter((x) => x?.startsWith('terms/')));
     await p.fill('#find', 'raft, leader election');
-    await until(p, () => /in documents/.test(document.querySelector('#found .sub')?.textContent || ''), undefined, 10000);
+    await until(p, () => [...document.querySelectorAll('#found .hit')].some((h) => h.dataset.path === 'terms/paxos.md') && [...document.querySelectorAll('#found .hit')].some((h) => h.dataset.path === 'terms/raft.md'), undefined, 10000);
+    check(t, await p.evaluate(() => [...document.querySelectorAll('#found button.findAny')].some((b) => /^any term/.test(b.textContent))), 'two terms: any one is enough by default, both documents found, and the switch says so');
+    await p.evaluate(() => document.querySelector('#found button.findAny').click());
+    await until(p, () => /every term/.test(document.querySelector('#found button.findAny')?.textContent || '') && !/^any/.test(document.querySelector('#found button.findAny')?.textContent || ''), undefined, 10000);
+    await until(p, () => /in documents/.test(document.querySelector('#found .sub')?.textContent || '') && ![...document.querySelectorAll('#found .hit')].some((h) => h.dataset.path === 'terms/paxos.md'), undefined, 10000);
     const every = await lines();
-    check(t, every.includes('terms/raft.md') && !every.includes('terms/paxos.md'), `two terms: the document with both (raft as written, "leader election" as keywords), not the one with only the second (${every})`);
-    check(t, await p.evaluate(() => [...document.querySelectorAll('#found button.findAny')].some((b) => /every term/.test(b.textContent))), 'a switch says every term is wanted');
-    await p.evaluate(() => document.querySelector('#found button.findAny').click());
-    await until(p, () => [...document.querySelectorAll('#found .hit')].some((h) => h.dataset.path === 'terms/paxos.md'), undefined, 10000);
-    check(t, true, 'switched to any term: the other document too');
-    await p.evaluate(() => document.querySelector('#found button.findAny').click());
+    check(t, every.includes('terms/raft.md') && !every.includes('terms/paxos.md'), `switched to every term: the document with both (raft as written, "leader election" as keywords), not the one with only the second (${every})`);
+    await p.evaluate(() => document.querySelector('#found button.findAny').click());   // any term again
     await p.fill('#find', 'leader election');
     await until(p, () => [...document.querySelectorAll('#found .hit')].filter((h) => h.dataset.path?.startsWith('terms/')).length >= 2, undefined, 10000);
     const order = await lines();
@@ -5899,12 +5902,10 @@ const checks = [
     let m = await marks('terms/paxos.md');
     check(t, m?.[0] === 'hitKind:Document' && m.includes('hitColl:Reading list'), `a file found: its Kind first, then the collection it is in (${JSON.stringify(m)})`);
     await p.fill('#find', 'raft, distributed');
-    await until(p, () => document.querySelector('#found button.findAny'));
-    await p.evaluate(() => document.querySelector('#found button.findAny').click());   // any term: the file has "raft", the tag "distributed"
+    await until(p, () => document.querySelector('#found button.findAny'));   // any term (the default): the file has "raft", the tag "distributed"
     await until(p, () => [...document.querySelectorAll('#found .hit')].some((h) => h.dataset.path === 'terms/raft.md' && h.querySelector('.hitMeta .hitTag')));
     m = await marks('terms/raft.md');
     check(t, m?.[0] === 'hitKind:Document' && m[1] === '*hitTag:#distributed-systems', `  a tag it carries that the search matches, after its Kind and marked (${JSON.stringify(m)})`);
-    await p.evaluate(() => document.querySelector('#found button.findAny').click());   // every term again
     for (const [typed, path, kind] of [['cs-learning', 'cs-learning.epub', 'Book'], ['photo-1', 'trips/pictures/photo-1.png', 'Picture']]) {
       await p.fill('#find', typed);
       await until(p, (w) => [...document.querySelectorAll('#found .hit')].some((h) => h.dataset.path?.startsWith(w) && h.querySelector('.hitMeta .hitKind')), path);
@@ -6751,7 +6752,10 @@ const checks = [
     await q.fill('.pane.active .lockbox input[type=password]', 'open sesame');
     await q.click('.pane.active .lockbox button.main');
     await until(q, () => !document.querySelector('.pane.active .lockbox'), undefined, 10000);
-    const raw = await q.evaluate(async () => (await fetch('/raw/Shut3/in/b.md')).status);
+    // (The box can go before the reader has given the hub the password for the folder too: the page is drawn again as
+    // the tag opens. Asked for a few seconds, as a person pressing on would.)
+    let raw = 0;
+    for (let i = 0; i < 25 && raw !== 200; i++) { raw = await q.evaluate(async () => (await fetch('/raw/Shut3/in/b.md')).status); if (raw !== 200) await q.waitForTimeout(200); }
     check(t, raw === 200, `the tag opened, the folder it came from is open too, on the hub (${raw})`);
     await until(q, () => /Shut3\/\s*2 items/.test(document.querySelector('.pane.active')?.textContent || ''), undefined, 10000).catch(() => {});
     const shown = await q.evaluate(() => document.querySelector('.pane.active')?.textContent || '');
