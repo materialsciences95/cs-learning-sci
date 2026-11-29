@@ -1,3 +1,14 @@
+## Files from an iPhone's photo library through "Add files…" (29 November 2026, asked; `REVIEW.md` 228)
+
+Asked: "Does the phone pwa / hub in general take videos and heic / photo library items from ios? Tried twice and it just didnt respond at all", then "picked downloaded tiktok vids and screenshots".
+
+- [x] The chooser is a new input each time, in the page, not `display: none` (`pickFiles`, `chosen` in `app.js`), as the scan's photo picker that works on the iPhone; `#fileInput` stays for the checks and goes through `chosen`.
+- [x] A chooser that gives files with no names says so (`addOrScan`), never nothing.
+- [x] Kinds the hub keeps but does not list (HEIC, HEIF, AVIF, TIFF, BMP, DNG, 3GP, AVI, MKV: `unlisted`) are named in the dialog, with what to do on an iPhone.
+- [x] `test:offline` part `chooser` (Chromium and as an iPhone, the hub's process stopped).
+- [ ] Seen on the iPhone: pick a video and a screenshot from Photos through "+" → "Add files…" and see the dialog. If it still does not come up, look at iOS ending the page while it prepares a large video.
+- [ ] HEIC listed and shown where the browser can (Safari): a decision first, since Chromium cannot show it and `isImage` is read everywhere; or made a JPEG on the device when added, as a note's photo is.
+
 ## The Music page's sticky bar has ten seconds back and forward (28 November 2026, asked; `REVIEW.md` 226)
 
 Asked: "the new Music page combined, sticky header. Sticky header should include the back and forward 10 sec buttons".

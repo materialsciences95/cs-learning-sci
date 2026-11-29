@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=internallinks,scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
+// HUB_TEST_ONLY=internallinks,chooser,scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -608,6 +608,58 @@ async function outOfRoom() {
   }
 
   await stopHub();
+}
+// Files chosen through "+" → "Add files…" (29 November 2026, asked: an iPhone's videos and screenshots chosen from the
+// photo library came to nothing, with nothing said): the chooser is a new input each time, in the page, and what it
+// gives reaches the dialog, which lists a video, a screenshot and a HEIC photo, says the HEIC is kept but not listed,
+// and holds what is added on this device with the hub's process stopped. Chromium at a phone's size; not the iPhone.
+async function chooserOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  rmSync(join(ws, 'inbox'), { recursive: true, force: true });
+  await startHub();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async () => { await p.goto(base + '/'); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  await start();
+  await p.evaluate(() => navigator.serviceWorker.ready);
+  if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+  await p.waitForTimeout(1000);
+  await stopHub();
+  await start();
+  const pickAgain = async (files) => {
+    await p.evaluate(() => document.getElementById('newBtn').click());
+    await until(() => !document.getElementById('itemMenu').hidden);
+    const [chooser] = await Promise.all([p.waitForEvent('filechooser'), p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Add files…').click())]);
+    const fresh = await p.evaluate(() => { const i = [...document.querySelectorAll('body > input[type=file]')].filter((x) => x.id !== 'fileInput'); return i.length === 1 && getComputedStyle(i[0]).display !== 'none'; });
+    await chooser.setFiles(files);
+    return fresh;
+  };
+  const video = { name: 'tiktok 7301.mp4', mimeType: 'video/mp4', buffer: Buffer.concat([Buffer.from('\0\0\0\x18ftypmp42'), Buffer.alloc(4096, 1)]) };
+  const shot = { name: 'IMG_0412.PNG', mimeType: 'image/png', buffer: Buffer.concat([Buffer.from(PNG, 'base64'), Buffer.from('a screenshot')]) };
+  const heic = { name: 'IMG_0413.HEIC', mimeType: 'image/heic', buffer: Buffer.alloc(2048, 3) };
+  const fresh = await pickAgain([video, shot, heic]);
+  check(fresh, 'the chooser is a new input in the page, not display: none');
+  let ok = true;
+  try { await until(() => !document.getElementById('gate').hidden && document.querySelectorAll('#gate .upFile').length === 3); } catch { ok = false; }
+  const says = await p.evaluate(() => document.getElementById('gate').innerText.replace(/\s+/g, ' '));
+  check(ok, `a video, a screenshot and a HEIC photo chosen reach the dialog (${JSON.stringify(says.slice(0, 300))})`);
+  check(/kept but not listed/.test(says) && /HEIC/.test(says) && /kept on this device now/.test(says), 'the dialog says the HEIC is kept but not listed, and that they are kept here while the hub is away');
+  await p.evaluate(() => document.querySelector('#gate button.main').click());
+  const waiting = () => p.evaluate(async () => { const { store } = await import('/local.js'); return (store.get('pending:' + store.get('hub:config')?.root) || []).map((f) => f.path).sort(); });
+  for (let i = 0; i < 60 && (await waiting()).length < 3; i++) await p.waitForTimeout(250);
+  const held = await waiting();
+  check(held.includes('inbox/tiktok 7301.mp4') && held.includes('inbox/IMG_0412.PNG'), `the video and the screenshot are held on this device to be sent (${held.join(', ')})`);
+  const back = await p.evaluate(async () => { const { idb, store } = await import('/local.js'); const r = await idb.get('files', store.get('hub:config')?.root + '|inbox/tiktok 7301.mp4'); return r?.blob ? (await r.blob.arrayBuffer()).byteLength : null; }).catch((e) => String(e));
+  check(back === video.buffer.length, `and the video reads back from this device's storage (${back})`);
+  // A second time: the chooser before has gone, and a new one works the same.
+  await pickAgain([{ ...shot, name: 'IMG_0414.PNG', buffer: Buffer.concat([shot.buffer, Buffer.from('2')]) }]);
+  let again = true;
+  try { await until(() => !document.getElementById('gate').hidden && document.querySelectorAll('#gate .upFile').length === 1); } catch { again = false; }
+  check(again, 'chosen a second time, the files reach the dialog again');
+  await ctx.close();
 }
 // Files added with the hub out of reach (the + button): held on this device, opened from there at once, still there after
 // a reload, and sent by themselves once the hub answers again; then still on this device, as kept copies. While away,
@@ -4529,6 +4581,8 @@ try {
   if (runs('scanned')) await scanned('[scanned, as an iPhone] ', IPHONE);
   if (runs('edited')) await editedScan('[edited scan] ', null);
   if (runs('edited')) await editedScan('[edited scan, as an iPhone] ', IPHONE);
+  if (runs('chooser')) await chooserOff('[files chosen] ', null);
+  if (runs('chooser')) await chooserOff('[files chosen, as an iPhone] ', IPHONE);
   if (runs('added')) await addedOffline('[added offline] ', null);
   if (runs('added')) await addedOffline('[added offline, as an iPhone] ', IPHONE);
   if (runs('linked')) await linked('[links] ', null);
