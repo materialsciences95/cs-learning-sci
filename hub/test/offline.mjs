@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=internallinks,scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
+// HUB_TEST_ONLY=internallinks,scanned,edited,added,heldup,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -686,6 +686,110 @@ async function addedOffline(name, userAgent) {
   await allOpen('after it was sent, with the hub off again', { md: 'inbox/memo.md', pdf: 'inbox/paper.pdf', png: 'inbox/clash 2.png', wav: 'inbox/same.wav' });
   await ctx.close();
   rmSync(join(ws, 'inbox'), { recursive: true, force: true });   // the runs after this one keep the sample as it was
+}
+// Uploads held until the hub answers (part "heldup", 28 November 2026, asked: "Upload from desktop and hold until
+// connected to the server … just hold until ready to sync"): on a computer, with the hub's process stopped, a folder is
+// uploaded through the folder chooser and a file of the hub is updated from its menu. Both are kept on this device (read
+// back), listed and openable from here, marked ↑, and kept through a reload; once the hub is back, nothing pressed, the
+// files are on it, the folder has its front page and its tag (the copy the hub had elsewhere under the tag where it
+// is), the new version is beside the old one and the two are said to be versions, and nothing is left waiting.
+async function heldUploadOff(name) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  rmSync(join(ws, 'Held trip'), { recursive: true, force: true });
+  rmSync(join(ws, 'updates'), { recursive: true, force: true });
+  rmSync(join(ws, 'elsewhere'), { recursive: true, force: true });
+  mkdirSync(join(ws, 'updates'), { recursive: true });
+  mkdirSync(join(ws, 'elsewhere'), { recursive: true });
+  writeFileSync(join(ws, 'updates', 'plan.md'), '# Plan\n\nThe first.\n');
+  const DUP = '# The same bytes\n\nAlready on the hub, elsewhere.\n';
+  writeFileSync(join(ws, 'elsewhere', 'dup-held.md'), DUP);
+  const src = join(work, 'held-src', 'Held trip');
+  rmSync(join(work, 'held-src'), { recursive: true, force: true });
+  const files = [['readme.md', '# Trip notes\n\nWritten before the train.\n'], ['day 1/a.md', '# Day one\n\nThe coast.\n'], ['day 2/b.md', '# Day two\n\nThe hills.\n'], ['dup.md', DUP]];
+  for (const [rel, text] of files) { mkdirSync(dirname(join(src, rel)), { recursive: true }); writeFileSync(join(src, rel), text); }
+  await startHub();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'allow' });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  await p.addInitScript(() => { delete window.showOpenFilePicker; });   // the chooser every browser has, so the check can answer it
+  await start('updates/plan.md');
+  await p.evaluate(() => navigator.serviceWorker.ready);
+  if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start('updates/plan.md');
+  // The hub had elsewhere/dup-held.md hashed before it goes (its pass runs at start, --index-settle 0).
+  for (let i = 0; i < 50; i++) { const ix = await fetch(base + '/api/index').then((r) => r.json()).catch(() => null); if (ix && !ix.busy && ix.whole) break; await p.waitForTimeout(200); }
+  await stopHub();
+
+  // A folder uploaded with the hub off.
+  await start();
+  await p.setInputFiles('#folderInput', src);
+  await until(() => !document.getElementById('gate').hidden && document.querySelector('#gate button.main'));
+  const says = await p.evaluate(() => document.querySelector('#gate p').textContent);
+  check(/out of reach: they are kept on this device/.test(says), `the upload's dialog says the files will be kept here and sent when the hub answers (${says})`);
+  await p.click('#gate button.main');
+  await until(() => /kept on this device and sent/.test(document.getElementById('gate').textContent) && [...document.querySelectorAll('#gate button.main')].some((b) => b.textContent === 'OK'), null, 20000)
+    .then(() => check(true, 'pressed, it says they are kept on this device, to be sent when the hub answers'), async () => check(false, 'pressed, it says they are kept on this device  [' + (await p.evaluate(() => document.getElementById('gate').textContent)).slice(0, 300) + ']'));
+  await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => b.textContent === 'OK')?.click());
+  const waiting = () => p.evaluate(async () => { const { store } = await import('/local.js'); const root = store.get('hub:config')?.root; return { pending: (store.get('pending:' + root) || []).map((f) => f.path).sort(), outbox: (store.get('outbox:' + root) || []).map((o) => o.kind) }; });
+  let w = await waiting();
+  check(w.pending.join() === 'Held trip/day 1/a.md,Held trip/day 2/b.md,Held trip/dup.md,Held trip/readme.md' && w.outbox.join() === 'file,file,file,file,upload', `the four files are held, and after them what follows the upload (${w.pending.join(', ')} | ${w.outbox.join(',')})`);
+
+  // A file updated from its menu with the hub off.
+  await start('updates/plan.md');
+  await until(() => document.querySelector('.pane .tab.active'));
+  const tab = p.locator('.pane .tab.active').first(), box = await tab.boundingBox();
+  await p.mouse.move(box.x + 8, box.y + box.height / 2);
+  await until(() => !document.getElementById('itemDots').hidden);
+  await p.locator('#itemDots').click();
+  await until(() => !document.getElementById('itemMenu').hidden);
+  const lines = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
+  check(lines.includes('Update from this device…'), `with the hub off, a file's menu still has "Update from this device…"`);
+  if (lines.includes('Update from this device…')) {
+    const [chooser] = await Promise.all([p.waitForEvent('filechooser'), p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Update from this device…').click())]);
+    await chooser.setFiles([{ name: 'plan.md', mimeType: 'text/markdown', buffer: Buffer.from('# Plan\n\nThe second, written offline.\n') }]);
+    await until(() => /kept on this device and sent when it answers/.test(document.getElementById('gate').textContent), null, 10000)
+      .then(() => check(true, 'the new version is kept on this device, to go beside the old one when the hub answers'), async () => check(false, 'the new version is kept on this device  [' + (await p.evaluate(() => document.getElementById('gate').textContent)).slice(0, 300) + ']'));
+    await p.evaluate(() => document.querySelector('#gate button.main')?.click());
+  }
+
+  // The app closed and opened again, the hub still off: all of it is still here, and opens.
+  await start();
+  w = await waiting();
+  check(w.pending.length === 5 && w.outbox.filter((k) => k === 'upload').length === 2, `after a reload, still held (${w.pending.join(', ')} | ${w.outbox.join(',')})`);
+  const opens = async (path, re, what) => {
+    try { await p.goto(base + '/?doc=' + encodeURIComponent(path)); await until((r) => new RegExp(r).test(document.querySelector('#panes article')?.textContent || ''), re.source, 20000); check(true, what); }
+    catch { check(false, what + '  [' + ((await p.evaluate(() => document.getElementById('panes')?.innerText.slice(0, 160)).catch(() => '')) || '').replace(/\s+/g, ' ') + ']'); }
+  };
+  await opens('Held trip/day 2/b.md', /The hills/, 'with the hub off, a file of the folder held opens from this device');
+  await opens('updates/plan 2.md', /written offline/, 'and so does the new version held');
+  const marked = await p.evaluate(() => document.querySelectorAll('#tree .st.wait').length);
+  check(marked >= 1, `the held files are marked as waiting in the list (${marked} marks)`);
+
+  // The hub back: nothing pressed.
+  await startHub();
+  const onHub = (n) => { try { return readFileSync(join(ws, n), 'utf8'); } catch { return null; } };
+  const arrived = () => files.filter(([rel]) => rel !== 'dup.md').every(([rel, text]) => onHub('Held trip/' + rel) === text) && onHub('updates/plan 2.md')?.includes('written offline');
+  for (let i = 0; i < 160 && !arrived(); i++) await p.waitForTimeout(250);
+  check(arrived(), 'once the hub is back, every file held is on it, as it was, without anything pressed');
+  check(onHub('updates/plan.md') === '# Plan\n\nThe first.\n', 'the file updated was not written over: the new one is beside it');
+  check(onHub('Held trip/dup.md') === null, 'the file the hub had elsewhere was not written again');
+  let cfg = null;
+  const of = (t) => (cfg?.tags?.find((g) => g.tag.toLowerCase() === t)?.items || []).map((x) => x.target).sort().join();
+  const done = () => onHub('Held trip/FRONTPAGE.md') && of('held-trip').includes('Held%20trip/') && of('held-trip').includes('elsewhere/dup-held.md') && (cfg?.alike?.same || []).some((s) => s.includes('updates/plan.md') && s.includes('updates/plan 2.md'));
+  for (let i = 0; i < 80 && !done(); i++) { await p.waitForTimeout(250); cfg = await fetch(base + '/api/config').then((r) => r.json()).catch(() => null); }
+  check(/Trip notes/.test(onHub('Held trip/FRONTPAGE.md') || ''), 'the folder has its front page, a copy of its readme, as the dialog had it');
+  check(of('held-trip').includes('Held%20trip/') && of('held-trip').includes('elsewhere/dup-held.md'), `its tag holds the folder, and the copy the hub had elsewhere where it is (${of('held-trip')})`);
+  check((cfg?.alike?.same || []).some((s) => s.includes('updates/plan.md') && s.includes('updates/plan 2.md')), 'the new version and the old are said to be versions of one document');
+  for (let i = 0; i < 40 && (await waiting()).outbox.length; i++) await p.waitForTimeout(250);
+  w = await waiting();
+  check(!w.outbox.length && !w.pending.length, `nothing is left waiting (${w.outbox.join(',')})`);
+  const refusedNow = await p.evaluate(async () => { const { store } = await import('/local.js'); return store.get('refused:' + store.get('hub:config')?.root) || []; });
+  check(!refusedNow.length, `nothing was refused (${JSON.stringify(refusedNow).slice(0, 200)})`);
+  await ctx.close();
+  await stopHub();
+  for (const d of ['Held trip', 'updates', 'elsewhere']) rmSync(join(ws, d), { recursive: true, force: true });   // the runs after this one keep the sample as it was
 }
 // Pages scanned into a PDF (openScan in app.js, js/scan.js): with the hub in reach, two photos of printed pages chosen
 // through the scan button are made one PDF whose words are its text, and text recognition is kept on this device on
@@ -4531,6 +4635,7 @@ try {
   if (runs('edited')) await editedScan('[edited scan, as an iPhone] ', IPHONE);
   if (runs('added')) await addedOffline('[added offline] ', null);
   if (runs('added')) await addedOffline('[added offline, as an iPhone] ', IPHONE);
+  if (runs('heldup')) await heldUploadOff('[uploads held, a computer] ');
   if (runs('linked')) await linked('[links] ', null);
   if (runs('linked')) await linked('[links, as an iPhone] ', IPHONE);
   if (runs('pinned')) await pinned('[front page kept] ', null);

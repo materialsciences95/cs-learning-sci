@@ -300,3 +300,7 @@ It checks Gauntlet links opening reader tabs, hover/right-click and long-press c
 a long press, opening beside or here, middle-click markdown links, note and annotation flyouts, Escape, unknown
 destinations, a note's link to a locked folder (no flyout; a press opens the lock's form: 27 November 2026, `REVIEW.md` 217)
 and the existing external-link dialog. The part takes its lock and folder out of the scratch workspace again after itself. Chromium at phone size does not verify WebKit or an actual iPhone.
+
+## Uploads held until the hub answers (28 November 2026; `REVIEW.md` 227)
+
+`HUB_TEST_ONLY=heldup node test/offline.mjs` runs only the held-upload part, at a computer's size, with the hub's process stopped: a folder (a readme, two inner folders, a file whose bytes the hub has elsewhere) uploaded and a file updated from the device while the hub is away, both held (the outbox's `file` entries and its `upload` entry, in order), opened after a reload, then the hub started: every file on it, the readme its front page, the same-bytes file not written but under the folder's tag, the updated file beside the old as its newer version, nothing left waiting or refused. `test:changed` selects it with every other part when `test/offline.mjs` changes.
