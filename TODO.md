@@ -1,16 +1,86 @@
-## Passwords with the hub away; any search term by default (29 November 2026, asked; `REVIEW.md` 227, 228)
+## Passwords with the hub away; any search term by default (29 November 2026, asked; `REVIEW.md` 230, 231; 227 and 228 on its branch)
 
 Asked: "Can passwords work while offline/away from the server? They should"; then, offline: "it found it once, the password was correct, but it closed out … said Nothing open … and then when searching for the folder again, it wasn't there. Instead if the password's right and the user just hasn't downloaded them, the metadata … should show, and just say it's not on this device … tell me if that's breaking any security rules". And: "comma, divided" "should be OR".
 
 - [x] The password was always checked on the device (PBKDF2 against the salt and hash the hub sends every device for that reason; `lockForm`, `serverUnlock`); what failed was that there was nothing behind it: the hub sends a lock's things only to a device holding its grant, and the reader replaced its list with each one sent, so one start with the hub up left nothing (the case: unlocked once, started again with the hub up, then away)
 - [x] What the hub sent behind a lock while this device held it open is kept on the device per lock (`heldBehindLocks`, `lockedList:<root>`; a locked tag's items `heldTagItems`, `lockedTags:<root>`; both in the larger store, `LARGE` in `local.js`), refreshed whenever the hub sends that lock's things again, dropped with the lock, and put back into the list when the hub sends the lock shut or is away. Every entry put back is hidden while its lock is shut here (`heldGate`, in `gateOf`), whatever the shut tag or collection says
 - [x] Security, said to the user: the hub's rule holds (nothing under a lock to a device that has not given the password); the device keeps the names and details it was given with the password, behind the reader's own check, as it already keeps the files themselves (no sealing, `ORGANIZATION.md` step 5); a device that never opened the lock with the hub in reach has nothing of it
-- [x] Found on the way: `stopHub` in `test/offline.mjs` waited for ever when the hub had stopped already, so a check that failed after stopping it (the part `lockkin`, as an iPhone) hung the whole suite; it returns at once now
+- [x] Found on the way: `stopHub` in `test/offline.mjs` waited for ever when the hub had stopped already, so a check that failed after stopping it (the part `lockkin`, as an iPhone) hung the whole suite; it returns at once now (another thread made the same fix the same day; the merge keeps theirs)
 - [x] Any term is the default (`findAny`: `state.findAny !== false`; Organize's find box `validDraft`'s `any !== false`); "every term" is the switch, kept on the device. The server's `/api/search` is unchanged (every term unless `any=1`; the reader sends `any=1`)
 - [x] Checked: `test:offline` part `lockaway` (new: kept with the hub up; started again with the hub up and the list sent cut; the hub stopped; nothing behind the lock named before the password; the folder found, opened by its password onto what it held, the kept file opened, the one never fetched listed and saying "Not on this device", found again; the tag made from it listing it; a computer and as an iPhone; fails on the code before in both); browser "search terms", "organize", "organize: kept from before, and put back" (it asked for "every term" now); `test:organize`, `test:find`; `lockkin` (passes, and now ends); `npm run test:changed`, which took everything (`local.js` changed): browser 122 of 127, the five failing being "documents full screen on a phone", "YouTube Shelf, an app of the hub" and "moments" (all three the same on `claude/new-system`), "shuffle and clear" (passes alone, on both) and "locked folders to tags" (a race in the check, now waited out; passes); offline, run whole for the first time to its end, 15 failing, among them "search panels" and "one copy for the same bytes" (the same on `claude/new-system`), and the parts auto, organize, keys, focus, back, quick run alone giving the same on both branches (286 passing, the three of "keys" failing): the rest fail only in the whole run's sequence, which `claude/new-system` cannot finish (the hang above); playback, versions, clips passed
 - [ ] Not seen on the iPhone itself
 - [ ] A collection locked: its items are not kept like a tag's (the shut collection still comes empty); the files it covers that the hub cut are kept and hidden by `heldGate`, but its page lists nothing with the hub away
 - [ ] The kept list of a lock is refreshed only when the hub sends some of its things: a folder emptied on the hub stays listed here until it is opened again with the hub in reach
+
+## Files from an iPhone's photo library through "Add files…" (29 November 2026, asked; `REVIEW.md` 229)
+
+Asked: "Does the phone pwa / hub in general take videos and heic / photo library items from ios? Tried twice and it just didnt respond at all", then "picked downloaded tiktok vids and screenshots".
+
+- [x] The chooser is a new input each time, in the page, not `display: none` (`pickFiles`, `chosen` in `app.js`), as the scan's photo picker that works on the iPhone; `#fileInput` stays for the checks and goes through `chosen`.
+- [x] A chooser that gives files with no names says so (`addOrScan`), never nothing.
+- [x] Kinds the hub keeps but does not list (HEIC, HEIF, AVIF, TIFF, BMP, DNG, 3GP, AVI, MKV: `unlisted`) are named in the dialog, with what to do on an iPhone.
+- [x] `test:offline` part `chooser` (Chromium and as an iPhone, the hub's process stopped).
+- [ ] Seen on the iPhone: pick a video and a screenshot from Photos through "+" → "Add files…" and see the dialog. If it still does not come up, look at iOS ending the page while it prepares a large video.
+- [ ] HEIC listed and shown where the browser can (Safari): a decision first, since Chromium cannot show it and `isImage` is read everywhere; or made a JPEG on the device when added, as a note's photo is.
+
+## Only the necessary checks, per thread (28 November 2026, asked)
+
+Asked: "Need a thread dedicated to sorting out the testing suites, to reduce the amount of time running tests per feature, per thread we make here as it expends usage and has to be managed. Theres already a command to start doing this, but evaluate it and see where else this general issue whether its testing or something else is contributing to this. The testing is necessary but I only want to run the necessary tests, even on ultracode multi-agent independent review mode." The rules threads follow are in `CLAUDE.md`, "Checks: only what a change needs" and "Large files: search, do not read whole".
+
+**What was found.**
+- [x] `test:changed` (24 November 2026) guessed from names, over whole function bodies and whole callers. On the 19 commits of `claude/new-system` from 24 to 28 November that changed `hub/`, it picked 20 to 88 of about 125 browser checks for most and the whole of `test:offline` for six (any changed line of `offline.mjs` outside a part's function ran all 39 parts). On the 21 commits that changed code and a check together, only 65% of the checks the commit itself touched were picked from its code change alone (measured with a copy of the script that ignores changed test files: `CODE_ONLY`, in the thread's scratch folder, not committed): the guess was both too wide and blind to a third.
+- [x] It ran `test/apps.mjs` as a "quick" Node check whenever `app.js` or `index.html` changed: it starts the hub and a browser twice. And it missed the `internallinks` part of `test:offline` altogether (its line is `if (runs('internallinks')) { … }`, which the pattern did not read).
+- [x] Every run printed every `ok` line: a whole browser run is about 130 KB, a whole `test:offline` more, read back by the thread each time.
+- [x] `test/service-worker.mjs` had failed on `main` since the shell list grew (it counted 11 fetches at install and answered the engine's manifest with the same bytes as any file); it was in no script and not in CI, so threads met it and looked into it again.
+- [x] A fresh container has no `node_modules`, no `hubd` and no mbedTLS 3; each thread worked out the build again (`make mbedtls` existed, but nothing said to use it).
+- [x] Review "modes" (several reviewers, each finding verified) ran suites from each reviewer; nothing said not to.
+- [x] `CLAUDE.md` is about 29,000 tokens and is loaded whole by every thread and every subagent: the largest fixed cost there is. The other docs threads read whole: `TODO.md` about 190,000, `REVIEW.md` 120,000, `hub/README.md` 50,000.
+
+**What was done.**
+- [x] `npm run setup` (`node start.mjs setup`, and `setup:win`): the libraries, mbedTLS 3.6.2 into `server-cpp/build/mbedtls` where the system has none (`make mbedtls`), the server; about a minute in a fresh container, nothing when done.
+- [x] The map: `hub/test/cover.mjs` turns on Chromium's JS coverage for every page the end-to-end suites open, under the check (browser) or part (offline) running, when `HUB_TEST_COVER` is set, and nothing otherwise; `npm run test:map` (`hub/test/map.mjs`) runs every suite so and writes `hub/test/coverage-map.json` (for each check, a bit for each top-level function of `app.js` and each `js/` module it ran). `test:changed` picks from it first: a function run by at most a fifth of the checks picks exactly those; one run by more is narrowed by the names near the changed lines; anything newer than the map falls back to names.
+- [x] The names fallback narrowed: the words on and near the changed lines, then a short function's body, then the lines in callers that call it (not their whole bodies). A changed line of `offline.mjs` or `browser.mjs` outside a check maps to the checks using that helper, the part it runs, or nothing for a comment or an import.
+- [x] `apps` is an end-to-end suite of `test:changed` like `playback`, `versions`, `clips`; `internallinks` is a part.
+- [x] Output: one line a suite and the FAIL lines; the whole of it in `server-cpp/build/test-logs/`. `--failed` runs only what failed. The same tree after a pass says so and runs nothing (`last.json`; `--again`). `hub/test/known-failures.json` lists what fails on the base: shown as `known`, not counted.
+- [x] `test/service-worker.mjs` fixed (counts from `SHELL` and `AT_START`), `npm run test:service-worker`.
+- [x] `CLAUDE.md`: "Checks: only what a change needs" (when to run what; `--all` once per joint pull request; reviewers read and do not run; pictures once) and "Large files: search, do not read whole".
+- [x] `test:offline` waited for ever after its `lockkin` part (both runs here, 28 November 2026): the part stops the hub, then stops it again "to be sure", and `stopHub` waited for an `exit` that had already been. `stopHub` now returns when the server has exited. `HUB_TEST_ONLY=lockkin` passes in 8 s.
+- [x] `test:map` takes a suite's output left by a run cut off before the map was written (newer than the map), so one suite need not run twice.
+- [ ] Measured: MEASURED
+
+**Left.**
+- [ ] `CLAUDE.md` as a router (asked 28 November 2026, "Do it later, separately"; and: "CLAUDE may be able to be a centralized hub to send agents to reviews and directions for whatever feature/aspect theyre looking for"): keep the rules in it and move each feature's notes (the Layout bullets, about 25,000 tokens) to a file of their own, with one line per feature pointing to its section, its `REVIEW.md` numbers and the UX index (`/mnt/project-files/ux-context/README.md`). Its own thread, after the joint pull request with this work merges: every thread edits `CLAUDE.md`, so moving it while others run makes conflicts.
+- [ ] The map goes stale as code moves: whoever makes a joint pull request runs `npm run test:map` and commits the map (`CLAUDE.md` says so). A function the map does not know is matched by names, so a stale map runs more, not less; but a function whose callers changed is still matched by what it ran before.
+- [ ] Not tried on Windows or macOS (`test:map` needs Chromium's coverage, which Playwright gives on any of them).
+- [ ] An environment setup script that runs `npm run setup` before a thread starts would make even the minute free; it is a change to the user's cloud environment, so it is theirs to make (Project settings, Cloud environment, Setup script).
+- [ ] CI runs everything on every pull request, as before (Actions could not start jobs on 28 November 2026).
+
+## The apps' cards swipe sideways on a phone (28 November 2026, asked; `REVIEW.md` 228)
+
+Asked (25 November): "Swipe functionality on phone on the App select modal is janky, barely swipes"; then (28 November): "theres a tiny vertical scroll in it so it gets confused between scrolling y or x. Should just be x".
+
+- [x] The strip of cards (`.appCards`) scrolls sideways only: `overflow-y: hidden` (with `overflow-x: auto` alone the other way computed to `auto`, and a pixel of height over made it a scroller both ways), `overscroll-behavior-x: contain`; in the dialog (`#gate .appCards`: ⌘⇧Space, the quick row's ▦) `touch-action: pan-x`, so a vertical pan never begins on it. The search's "Apps" panel keeps vertical panning, so a swipe up there still scrolls the search.
+- [x] A sheet's swipe down to close (`swipeDown`, every sheet on a phone) decides its way on the first 8 px: sideways or up is let go of, and nothing begun on `.appCards` is its. Before, the sheet followed the few pixels down a sideways thumb drifts, so the dialog shook under the swipe.
+- [x] `test:offline` part `quick` (a phone and an iPhone by its user agent, the hub's process stopped): real touches through the browser's input over the dialog's cards, sideways with a drift down and straight down: the strip has no height to scroll, moves sideways, the sheet stays put and open. Both checks fail on the code before.
+- [ ] Seen on the iPhone: iOS's own scrolling is what the user felt and is not in Chromium's emulation.
+
+## Uploads held on this device until the hub answers (28 November 2026, asked; `REVIEW.md` 227)
+
+Asked: "Upload from desktop and hold until connected to the server", then "continue, really need full functionality offline, just hold until ready to sync". Files added with "+ Add files" were held already (`addFiles`); a folder's upload, a folder's "update…" and a file's "Update from this device…" needed the hub there and then.
+
+- [x] A folder uploaded (one or several, the chooser or a drop) with the hub out of reach, or gone part way through: what is left is held on this device (`holdUpload` in `app.js`): every file in `files`, read back whole, all or none; a `file` entry in the outbox for each (`orig`, `job`, `drop`, `from`) and one `upload` entry after them. The dialog says so before ("The hub is out of reach: they are kept on this device (N KB) and sent when it answers") and after, with the lock's "(put on once it reaches the hub)".
+- [x] The browser's room asked before anything is held (`roomLeft`), and a refusal said with its numbers (`roomSays`, `noteRefusal`); what was held of that upload taken back.
+- [x] Held files are in the list at once, marked ↑, open from the device, and are under the upload's tags while they wait (`tagFolders` at hold time); kept through a reload (the outbox and `pending:` as before).
+- [x] Sent in order by `flush` when the hub answers, nothing pressed (`sendFile` with `merge=1` and the upload's `from`); where each landed is noted on its `upload` entry (`landed`, `merged`), and then `finishUpload`: its front page (`PUT /api/front`), its lock, "a codebase", its tags again for what the hub had elsewhere (`mergedTargets`), a folder that never arrived taken out of its tags (said), and which files are versions of which (`saveAlike(…, true)`). Each step is safe to run twice; out of reach part way it is done again; anything refused is listed with the other refusals.
+- [x] Not kept as copies once sent (`drop`): they are copies of files on the computer's disk.
+- [x] "update…" on a folder with the hub away: compared with the list as the hub last sent it (no sizes there, so by the time a file was changed), what is new or changed held, a changed one beside the old as its newer version once sent; and from the point where the hub went away, if it went part way.
+- [x] "Update from this device…" offered with the hub away too, the file held and sent beside the old one as its newer version.
+- [x] `test:offline` part `heldup` (a computer's size, the hub's process stopped): a folder uploaded and a file updated, held, opened after a reload, then the hub started: every file on it, the readme as its front page, the folder and the copy the hub had elsewhere under its tag, the two versions joined, nothing left waiting or refused.
+- [x] Reviewed (an independent pass over the change, 11 findings, all fixed): the list taken stale or refused is retried, not read as "nothing arrived"; a file already waiting is not held twice by "update…"; versions joined only for files actually written; the outbox and `pending:` checked as saved before "held" is said; sent at once when the hub is there; a failure part way told from a refusal by asking the hub (`probe`); a same-named file on the hub left alone (`leave`), as the upload with the hub there does.
+- [ ] A held upload's lock and front page wait behind the whole outbox: a file stuck earlier in it leaves the files already sent unlocked until it goes through. Put the lock on as soon as the folder's first file is on the hub.
+- [ ] A held upload's files go in the order they were held, so notes made after a large upload wait behind it: let notes go first (they are small) without sending a note on a file before the file.
+- [ ] Very large folders (thousands of files): the outbox is written whole after each file sent; measured only on a handful.
+- [ ] Not seen on Windows, macOS or the iPhone; only in Chromium (desktop Safari's storage of large files not tried).
 
 ## The Music page's sticky bar has ten seconds back and forward (28 November 2026, asked; `REVIEW.md` 226)
 
@@ -19,6 +89,19 @@ Asked: "the new Music page combined, sticky header. Sticky header should include
 - [x] `fillStick`: previous, ten seconds back, play, ten seconds on, next, in the large player's order (`transport`), through the same `skipButtons` (on the player's element); nothing else changed. The system's own controls still leave ten seconds out on purpose (`sayPlace`)
 - [x] Checked: browser check "music sticky bar" (new: a track's page scrolled until the bar sticks, the five buttons in order and inside the bar with the name still readable, ten seconds on moving the place by ten and back bringing it back; a computer and a phone's size), and what `npm run test:changed` picked for it: browser "voice memo" and "crossfade", `test:playback`, quick checks anchors, kept, shell passed; the quick check service-worker (it needs the engine's manifest served) and server-off part `held` ("one copy for the same bytes … the second, from the same copy") failed, both the same on `claude/new-system` without this change
 - [ ] Seen on the iPhone (the bar's width with five buttons: 150 px left for the name at a phone's 390)
+
+
+## The hub's UX as a whole: one index (28 November 2026, asked)
+
+Asked: keep every UX review and plan pinned where all agents see it, so one feature can be judged against the whole app.
+
+- [x] The index written from all 107 project threads, the project files and `claude/new-system`: `/mnt/project-files/ux-context/README.md` (live), copied here as `docs/ux-context.md`.
+- [x] The index and every file it names moved into one folder, `docs/ux-context/` (29 November 2026, asked: "all the files it references, can they be put in a folder in docs"): the index as its `README.md`, 57 folders of screenshots and the proposals (`.md`) at their project names. The 347 files were 78 MB as taken; their PNGs are quantized to 256 colours (Floyd–Steinberg), 30 MB in all. Left out: the release tarballs, `.sha256`, `.patch` and `.zip` files (about 112 MB in `offline-hub/` alone) and `temple-track`. The Claude Docs reviews (Gestalt, Studio, Phone ways, Organizing) stay linked, not copied.
+- [x] `CLAUDE.md` points every UX evaluation at it.
+- [ ] Keep the two copies in step: a thread that changes the index brings `docs/ux-context/README.md` (and any new review's pictures) along in its pull request.
+- [ ] Re-check the overview sections (app map, principles, gaps) after the next round of merges.
+
+Checked: links to threads and screenshot folders match real ones. Docs only; no code or tests touched.
 
 ## One Music page with the player at its head; table and cards for every group; embedded covers (28 November 2026, asked; `REVIEW.md` 225)
 
@@ -2931,7 +3014,7 @@ The browser and server-off suites take about an hour whole. `hub/test/changed.mj
 - [x] Reads the changes since `claude/new-system` (else `main`), maps a changed `app.js` function, `js/` module, `index.html` line, app page or test to the Node checks, the browser checks (by name) and the `test:offline` parts (`HUB_TEST_ONLY`) that reach it, by name-like words in strings and the functions a check names, through callers if needed; the service worker, `local.js`, `vault.js`, the lockfile, `sample/` and the server run everything. `--list`, `--all`, `--quick`, `--base`.
 - [x] Documented: `hub/README.md`, `CLAUDE.md` ("The reader on a phone, offline").
 - Checked: the plan for seven earlier commits of this branch looked sensible by reading (a tab-bar button change: the tab and keys checks, not 100+; a `package.json`/`sw.js` change: everything); the quick checks run through it; the end-to-end suites it picks were not run here (the server is not built in this container). Not tried on Windows.
-- [ ] It is a guess from names: a check reaching code by a path no name shows is missed. CI still runs everything. If it misses one in use, add that word to the check (a string or a comment naming the function), not a case in the script.
+- [x] It was a guess from names: a check reaching code by a path no name shows was missed (about a third, measured). Since 28 November 2026 it picks from a measured map first ("Only the necessary checks, per thread", at the top); names are the fallback for what the map does not know.
 
 
 ### A line found's ⋯ and → (25 November 2026, asked: "the nav/search closes … it wont let me open the gauntlet pages context menu really from the search")

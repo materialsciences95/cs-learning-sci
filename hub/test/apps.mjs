@@ -19,6 +19,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { barsOut } from './phone-bars.mjs';
+import { covered } from './cover.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url)), hubDir = resolve(here, '..'), repo = resolve(hubDir, '..');
 const work = join(repo, 'server-cpp', 'build', 'apps-test'), ws = join(work, 'ws');
@@ -52,7 +53,7 @@ for (const t of [process.env.HUB_TEST_BROWSER && { executablePath: process.env.H
   try { browser = await chromium.launch({ headless: true, ...t }); break; } catch { /* the next */ }
 }
 if (!browser) throw new Error('no browser found');
-barsOut(browser);
+barsOut(covered(browser, 'apps'));
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Mobile/15E148 Safari/604.1';
 
 async function run(name, phone) {

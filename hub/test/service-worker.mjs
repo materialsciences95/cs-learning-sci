@@ -19,11 +19,14 @@ const context = vm.createContext({
     clients: { matchAll: async () => [{ postMessage: (m) => messages.push(m) }] },
     skipWaiting: async () => {},
   },
-  fetch: async () => {
+  fetch: async (request) => {
     calls++; peak = Math.max(peak, ++active);
     await new Promise((resolve) => setTimeout(resolve, 2));
     active--;
-    return new Response(body, { status, headers: { etag: tag, ...(policy ? { 'content-security-policy': policy } : {}) } });
+    // The engine's manifest names its version (the install reads it); Devbox's names none here, so none of its files are asked for.
+    const path = new URL(String(request?.url || request), 'https://hub.test').pathname;
+    const text = path === '/vendor/marginalia/manifest.json' ? '{"version":"9.9.9"}' : path === '/vendor/devbox/manifest.json' ? '{}' : body;
+    return new Response(text, { status, headers: { etag: tag, ...(policy ? { 'content-security-policy': policy } : {}) } });
   },
 });
 vm.runInContext(await readFile(new URL('../sw.js', import.meta.url), 'utf8'), context);
@@ -47,8 +50,13 @@ calls = 0;
 let installing;
 events.install({ waitUntil: (promise) => { installing = promise; } });
 await installing;
-assert.equal(calls, 11, 'install fetches shell only; engine stays lazy');
+// Every file of the list, the engine's manifest and its modules needed at the start, Devbox's manifest: counted from
+// sw.js itself, so a module added to the list does not fail this (the 11 written here was from before the list grew, and
+// the manifest was answered with the same bytes as everything else: the check failed on main from then until 28 November 2026).
+const due = vm.runInContext('SHELL.length + 1 + AT_START.length + 1', context);
+assert.equal(calls, due, 'install fetches the shell, the engine\'s manifest and its modules for the start; the rest of the engine stays lazy');
+assert.ok([...held.keys()].some((k) => String(k.url || k).includes('/vendor/marginalia/9.9.9/anchor.js')), 'the engine is kept under its version');
 status = 503;
 events.install({ waitUntil: (promise) => { installing = promise; } });
 await assert.rejects(installing, /Shell file unavailable/);
-console.log('Service worker: 7 checks passed');
+console.log('Service worker: 8 checks passed');

@@ -16,6 +16,7 @@ import { dirname, join, resolve } from 'node:path';
 import { pbkdf2Sync } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { barsOut } from './phone-bars.mjs';
+import { covered, mark } from './cover.mjs';   // HUB_TEST_COVER=<folder>: which code each check runs (test:map)
 import Weave from '../js/weave.js';
 
 const here = dirname(fileURLToPath(import.meta.url)), hubDir = resolve(here, '..'), repo = resolve(hubDir, '..');
@@ -6783,11 +6784,12 @@ let failed = 0;
 try {
   prepare();
   await startHub();
-  browser = barsOut(await launch());   // phones start with documents' full screen off: see phone-bars.mjs
+  browser = barsOut(covered(await launch(), 'browser'));   // phones start with documents' full screen off: see phone-bars.mjs
   console.log(`browser: ${browser.version()} | hub: ${base} on ${ws}`);
   for (const [name, fn] of run) {
     const t = { contexts: [], errors: [], done: [], failed: false };
     const started = Date.now();
+    mark(name);
     try { await fn(t); } catch (e) {
       // Where in this file it stopped, and what Playwright was waiting for: a timeout alone does not say which step.
       const said = String(e.message || e).split('\n'), at = [...String(e.stack || '').matchAll(/browser\.mjs:(\d+)/g)].map((m) => m[1]).join(' < '), on = said.find((l) => /waiting for /.test(l))?.replace(/\x1b\[[0-9;]*m/g, '').trim().replace(/^- /, '');

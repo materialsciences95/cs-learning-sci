@@ -1711,42 +1711,69 @@ async function updateFolder(folder) {
     no.onclick = () => ok(false);
     box.append(go, no);
   }))) return closeGate();
-  let have;
+  let have, away = false;
   try { have = new Map((await api('/api/files?path=' + encodeURIComponent(folder))).map((f) => [f.asked || f.path, f])); }   // a file saved under a shorter name, by the one it was given
-  catch (e) { return done(e.offline ? 'The server is not reachable.' : `The server that is running is older than this: ${startAgain}, then press "update\u2026" once more.`); }
+  catch (e) {
+    if (!e.offline) return done(`The server that is running is older than this: ${startAgain}, then press "update\u2026" once more.`);
+    // Out of reach: what the list held when the hub last answered stands in for it (no sizes there: a file is
+    // changed if it was touched on this device after its copy was made), and what is new or changed is held here.
+    away = true;
+    have = new Map(allDocs.filter((d) => d.path.startsWith(folder + '/')).map((d) => [d.asked || d.path, { path: d.path, changed: d.changed || 0 }]));
+  }
   // New: not in the copy. Changed: another size, or touched on this device after its copy was made (two seconds' grace: some disks keep time in steps).
   const send = [];
   let skipped = 0;
   for (const { rel, file } of src.files) {
     if (leftOut(rel, file)) { skipped++; continue; }
     const path = folder + rel.slice(src.name.length), was = have.get(path);
+    if (isPending(path)) continue;   // waiting to be sent already (held, or added here): as it was
     if (!was) send.push({ path, file, fresh: true });
-    else if (was.size !== file.size || file.lastModified / 1000 > was.changed + 2) send.push({ path, file, fresh: false });
+    else if ((was.size != null && was.size !== file.size) || file.lastModified / 1000 > was.changed + 2) send.push({ path, file, fresh: false });
   }
   // A changed file is a new version beside the old one, never written over it (ORGANIZATION.md, step 4, decision 1):
   // it goes to the next free name in its folder ("notes 2.md") and the two are said to be versions of one document
   // (hub.json's "alike"), the newer shown first. Only an edited scan replaces its file, on purpose, and moves its notes.
   let added = 0, updated = 0, failed = 0, same = 0;
   const samePairs = [];
-  const versions = [], taken = new Set([...have.keys(), ...allDocs.map((d) => d.path)]);
-  for (const [i, { path, file, fresh }] of send.entries()) {
+  const versions = [], taken = new Set([...have.keys(), ...allDocs.map((d) => d.path), ...pendingFiles.map((f) => f.path)]);
+  // What is left to send, held on this device when the hub is out of reach (holdUpload): each under the name it was
+  // to have, a changed one said a version of the one before once it is there.
+  const holdRest = async (from) => {
+    const list = [], alike = [];
+    for (const { path, file, fresh } of send.slice(from)) {
+      let to = path;
+      if (!fresh) for (let n = 2; taken.has(to); n++) to = path.replace(/(\.[^./]*)?$/, ` ${n}$1`);
+      taken.add(to);
+      list.push({ path: to, file });
+      if (!fresh) alike.push([path, to]);
+    }
+    return holdUpload(list, { id: newId(), title: name, alike }, (k, n) => { line.textContent = `The hub is out of reach: keeping ${k + 1} of ${n} on this device…`; });
+  };
+  let held = null;
+  if (away && send.length) held = await holdRest(0);
+  for (const [i, { path, file, fresh }] of (away ? [] : send).entries()) {
     line.textContent = `Sending ${i + 1} of ${send.length}\u2026`;
     let to = path;
     if (!fresh) for (let n = 2; taken.has(to); n++) to = path.replace(/(\.[^./]*)?$/, ` ${n}$1`);
     taken.add(to);
     try {
-      const r = await call('/api/upload?path=' + encodeURIComponent(to) + '&merge=1', { method: 'POST', body: file }).then((res) => res.json()).catch(() => ({}));
+      const r = await call('/api/upload?path=' + encodeURIComponent(to) + '&merge=1', { method: 'POST', body: file }).then((res) => res.json().catch(() => ({})));   // out of reach throws, to the catch below
       if (r.same) { same++; samePairs.push({ from: to, to: r.same }); }
       else if (r.saved && !fresh) { updated++; versions.push([path, r.path || to]); }
       else if (r.saved) added++; else failed++;
-    } catch { failed += send.length - i; break; }   // out of reach: the rest would go the same way
+    } catch {   // out of reach: this one and the rest are held here (this one was given its name already)
+      taken.delete(to);
+      held = await holdRest(i);   // said below either way: kept here, or why not
+      break;
+    }
   }
   if (src.handle) await folderHandles.set(folder, src.handle);
   if (versions.length) await saveAlike({ same: [...(config.alike?.same || []), ...versions], apart: config.alike?.apart || [] });
   if (added || updated) await loadDocs();
   if (samePairs.length) queueAsks([{ kind: 'merged', pairs: samePairs }]);
   const some = (n, what) => `${n} ${what}`;
-  done((send.length ? [added && some(added, 'added'), updated && some(updated, 'changed, each added beside the one before as its newer version'), same && some(same, 'the hub had already elsewhere, so not sent again'), failed && some(failed, 'not sent (press "update\u2026" again to retry)')].filter(Boolean).join(', ') + '.' : 'Nothing is new or changed.')
+  const heldSays = held?.held ? `${held.held} kept on this device (${kbmb(held.size)}) while the hub is out of reach, sent when it answers (a changed one beside the one before, as its newer version)` : held ? `not sent and not kept on this device either: ${held.why}` : '';
+  done((send.length ? [added && some(added, 'added'), updated && some(updated, 'changed, each added beside the one before as its newer version'), same && some(same, 'the hub had already elsewhere, so not sent again'), heldSays, failed && some(failed, 'not sent (press "update\u2026" again to retry)')].filter(Boolean).join(', ') + '.' : 'Nothing is new or changed.')
     + ` ${src.files.length - skipped - send.length} as they were.` + (skipped ? ` ${skipped} hidden or over 50 MB left out.` : ''));
 }
 // One file brought up to date from this device (24 November 2026, asked: "need to be able to update individual files'
@@ -1783,7 +1810,6 @@ async function updateFile(path) {
   showGate(`Update “${givenName(path)}”`, (card) => { box = card; card.append(line); });
   if (!src.file) return done('That file could not be read. It may have been moved or renamed: press "Update from this device…" again and choose it.');
   if (src.file.size > uploadLimit) return done(`“${src.file.name}” is over the most the hub takes in one file (${mb(uploadLimit)}).`);
-  if (!net.online) return done('The server is not reachable: nothing was sent.');
   if (src.file.name !== name && !src.known && !(await new Promise((ok) => {
     const go = el('button', 'main', `Update from “${src.file.name}”`), no = el('button', 'link', 'Cancel');
     line.textContent = `The file chosen is “${src.file.name}”, and this one is “${name}”. It would be added beside it as its newer version.`;
@@ -1793,13 +1819,21 @@ async function updateFile(path) {
   }))) return closeGate();
   // Its own ending, if it has one, else the one on the hub: "notes.md" from "notes.txt" would be read as the wrong kind.
   const ext = (src.file.name.match(/\.[^./]+$/) || name.match(/\.[^./]+$/) || [''])[0], stem = path.replace(/\.[^./]*$/, '');
-  const taken = new Set(allDocs.map((d) => d.path));
+  const taken = new Set([...allDocs.map((d) => d.path), ...pendingFiles.map((f) => f.path)]);
   let to = stem + ext;
   for (let n = 2; taken.has(to); n++) to = `${stem} ${n}${ext}`;
+  // The hub out of reach: held on this device and sent when it answers, said a version of this one then (holdUpload).
+  const hold = async () => {
+    line.textContent = 'Keeping it on this device…';
+    const h = await holdUpload([{ path: to, file: src.file }], { id: newId(), title: givenName(path), alike: [[path, to]] });
+    if (src.handle) await folderHandles.set('file:' + path, src.handle);
+    return done(h.held ? `The hub is out of reach: “${to.split('/').pop()}” is kept on this device and sent when it answers, beside “${givenName(path)}” as its newer version. Until then it opens from here, marked ↑.` : `The hub is out of reach, and it was not kept on this device either: ${h.why}. Nothing was sent.`);
+  };
+  if (!net.online) return hold();
   line.textContent = 'Sending…';
   let r;
   try { r = await call('/api/upload?path=' + encodeURIComponent(to) + '&merge=1', { method: 'POST', body: src.file }).then((res) => res.json()); }
-  catch (e) { return done(e.offline || !net.online ? 'The server is not reachable: nothing was sent.' : `It was not sent: ${e.message || e}`); }
+  catch (e) { return e.offline || !net.online ? hold() : done(`It was not sent: ${e.message || e}`); }
   if (src.handle) await folderHandles.set('file:' + path, src.handle);
   if (r?.same) return done(r.same === path ? `“${givenName(path)}” is already as it is on this device: nothing was sent.` : `The hub has these bytes already, at “${r.same}”: nothing was sent.`);
   if (!r?.saved) return done('The hub did not take it. Press "Update from this device…" again to retry.');
@@ -2014,6 +2048,8 @@ async function hashHave(file) {
     return r.ok ? (await r.json()).same || '' : '';
   } catch (e) { if (e?.offline) throw e; return ''; }
 }
+// With the hub out of reach, an upload's dialog says what will happen to the files (holdUpload).
+const holdNote = (files) => (net.online ? '' : ` The hub is out of reach: ${files.length === 1 ? 'it is' : 'they are'} kept on this device (${kbmb(files.reduce((n, f) => n + f.file.size, 0))}) and sent when it answers.`);
 // The folder chosen is remembered for "update\u2026" under the name it goes by here.
 function pickedAs(from, to) { if (to !== from && picked.has(from)) { picked.set(to, picked.get(from)); picked.delete(from); } }
 // After a folder is picked: say what was found, and ask what of it to send (see chooseFiles) and where it should go.
@@ -2027,7 +2063,7 @@ async function offerUpload(files) {
     chosen = how;
     const c = chooseFiles(files, info, how);
     ok = c.ok;
-    said.textContent = saysChosen(c) + '. Where should they go?';
+    said.textContent = saysChosen(c) + '. Where should they go?' + holdNote(c.ok);
     add.disabled = fresh.disabled = !ok.length;
   };
   const controls = chooseControls(files, info, choose);
@@ -2056,7 +2092,7 @@ async function offerUpload(files) {
     const to = as.name(), tags = tagged.tags();
     pickedAs(folder, to);
     if (chosen.code.size) markCode([to]);
-    runUpload(underName(ok, folder, to), null, to, front(), lock.checked, [], { plans: [{ folder: to, tags, inner: inner.inner() }], from: as.from() });
+    runUpload(underName(ok, folder, to), null, to, front(), lock.checked, [], { plans: [{ folder: to, tags, inner: inner.inner() }], from: as.from(), code: chosen.code.size ? [to] : [] });
   };
   const fresh = el('button', '', 'Open as its own workspace, in place of this one');
   fresh.title = 'Nothing is deleted: the current workspace stays on disk and in the workspace menu';
@@ -2066,7 +2102,7 @@ async function offerUpload(files) {
   // A folder added to this workspace can be locked: its password is chosen the first time it is opened.
   const lockWrap = el('label', 'check'), lock = el('input');
   lock.type = 'checkbox';
-  lockWrap.append(lock, ' Lock this folder: ask for a password before showing it');
+  lockWrap.append(lock, ' Lock this folder: ask for a password before showing it' + (net.online ? '' : ' (put on once it reaches the hub)'));
   lock.onchange = () => { fresh.disabled = lock.checked; fresh.title = lock.checked ? 'A lock is for a folder inside a workspace' : 'Nothing is deleted: the current workspace stays on disk and in the workspace menu'; };
   const cancel = el('button', 'link', 'Cancel');
   cancel.onclick = closeGate;
@@ -2104,7 +2140,7 @@ async function offerUploads(files, folders) {
     chosen = how;
     const c = chooseFiles(files, info, how);
     ok = c.ok;
-    said.textContent = `${folders.length} folders: ` + saysChosen(c) + ':';
+    said.textContent = `${folders.length} folders: ` + saysChosen(c) + '.' + holdNote(c.ok) + ' Each:';
     for (const [f, n] of counts) n.textContent = ` ${ok.filter(({ rel }) => rel.startsWith(f + '/')).length} files${chosen.code.has(f) ? ', a codebase' : ''} `;
   };
   const counts = new Map();
@@ -2141,7 +2177,7 @@ async function offerUploads(files, folders) {
   };
   const lockWrap = el('label', 'check'), lock = el('input');
   lock.type = 'checkbox';
-  lockWrap.append(lock, ' Lock these folders: ask for a password before showing them');
+  lockWrap.append(lock, ' Lock these folders: ask for a password before showing them' + (net.online ? '' : ' (put on once it reaches the hub)'));
   const tagged = tagField([], { says: true });
   tagged.els[0].firstChild.textContent = 'Also under ';
   const from = el('input'), fromRow = el('label', 'nameRow', 'Came from ');
@@ -2155,7 +2191,7 @@ async function offerUploads(files, folders) {
     for (const f of folders) { all = underName(all, f, to(f)); pickedAs(f, to(f)); }
     if (chosen.code.size) markCode(folders.filter((f) => chosen.code.has(f)).map(to));
     const also = tagged.tags(), plans = folders.map((f) => ({ folder: to(f), tags: [...new Map([...own.get(f)(), ...also].map((t) => [t.toLowerCase(), t])).values()], inner: [] }));
-    runUpload(all, null, to(folders[0]), fronts.get(folders[0]), lock.checked, folders.slice(1).map((f) => ({ folder: to(f), front: fronts.get(f) })), { plans, from: from.value.trim().replace(/[\x00-\x1f\x7f]/g, '').slice(0, 80) });
+    runUpload(all, null, to(folders[0]), fronts.get(folders[0]), lock.checked, folders.slice(1).map((f) => ({ folder: to(f), front: fronts.get(f) })), { plans, from: from.value.trim().replace(/[\x00-\x1f\x7f]/g, '').slice(0, 80), code: folders.filter((f) => chosen.code.has(f)).map(to) });
   };
   const cancel = el('button', 'link', 'Cancel');
   cancel.onclick = closeGate;
@@ -2178,6 +2214,9 @@ async function runUpload(files, workspace, folder, front, lock, more = [], taggi
     if (changedFiles.size && !changeTimer) changeTimer = setTimeout(applyChanges, 250);
   }
 }
+// The folder's front page: a copy of the chosen file, or a new one with the folder's name as its title. Never replaces
+// one that is already there (sendUpload, finishUpload).
+const frontText = async (front, folder) => (front.from ? await front.from.text() : `# ${folder}\n\nWhat this folder is for. Press the pencil to change this.\n`);
 async function sendUpload(files, workspace, folder, front, lock, more, tagging = {}) {
   const line = el('p');
   let box;
@@ -2187,7 +2226,9 @@ async function sendUpload(files, workspace, folder, front, lock, more, tagging =
   const notSaved = [];      // the first few files that were tried and refused, by name
   const merged = [];        // { rel, same }: the same bytes were on the hub already, at `same` (ORGANIZATION.md, step 4)
   const from = tagging.from ? '&from=' + encodeURIComponent(tagging.from) : '';
+  let holdFrom = -1;   // the hub out of reach: the files from here on are held on this device (holdUpload), not lost
   for (const [i, { rel, file }] of files.entries()) {
+    if (!workspace && !net.online) { holdFrom = i; break; }
     line.textContent = `Uploading ${i + 1} of ${files.length}…`;
     const path = workspace ? rel.split('/').slice(1).join('/') : rel;
     // Into this workspace the same bytes are one item: asked to merge, the hub keeps one copy and names it.
@@ -2208,23 +2249,40 @@ async function sendUpload(files, workspace, folder, front, lock, more, tagging =
       // The connection broke on this file. That need not mean the server has
       // gone, so it is asked: if it answers, only this file is counted as failed
       // and the rest go on.
-      const there = await call('/api/config').then((r) => r.ok, () => false);
+      const there = await call('/api/config', { probe: true }).then((r) => r.ok, () => false);   // a probe: the failed send has set the page offline, and a plain call would not even ask
+      if (!there && !workspace) { holdFrom = i; break; }   // this one and the rest wait on this device
       why = there ? 'the connection was dropped while sending it' : 'the server was not reachable';
       stop = !there;
     }
     if (why) { failed++; whyNot.set(why, (whyNot.get(why) || 0) + 1); if (notSaved.length < 5) notSaved.push(rel.split('/').pop() + ` (${(file.size / 1048576).toFixed(1)} MB)`); }
     if (stop) { const rest = files.length - i - 1; if (rest) { failed += rest; whyNot.set('not tried after that', rest); } break; }
   }
+  // Held: everything not sent yet is kept on this device and sent when the hub answers, with what follows an upload
+  // (its front page, its lock, "a codebase", the tags of what the hub had elsewhere) done once it is there.
+  let held = null;
+  if (holdFrom >= 0) {
+    const rest = files.slice(holdFrom).map(({ rel, file }) => ({ path: rel, file }));
+    const folders = await Promise.all([{ folder, front }, ...more].map(async (one) => ({ folder: one.folder, front: one.front ? await frontText(one.front, one.folder) : null })));
+    held = await holdUpload(rest, { id: newId(), leave: true, title: more.length ? `${more.length + 1} folders` : folder, folders, lock: !!lock, code: tagging.code || [], plans: tagging.plans || [], from: tagging.from || '', merged: merged.map((x) => ({ rel: x.rel, same: x.same })) },
+      (k, n) => { line.textContent = `The hub is out of reach: keeping ${k + 1} of ${n} on this device…`; });
+    if (!held.held) { failed += rest.length; whyNot.set('not held on this device: ' + held.why, rest.length); }
+  }
   line.textContent = `${saved} added` + (merged.length ? `, ${merged.length} the hub had already elsewhere (one copy kept, put under the tags where ${merged.length === 1 ? 'it is' : 'they are'})` : '') + (skipped ? `, ${skipped} already here and left alone` : '') + '.'
     + (shortened ? ` ${shortened} had a name too long for the hub's system: ${shortened === 1 ? 'it is' : 'they are'} kept under a shorter one, and listed by the name you gave.` : '');
+  if (held?.held) line.textContent = (saved || merged.length ? line.textContent + ' ' : '') + `The hub is out of reach: ${held.held === 1 ? 'one file is' : `${held.held} files (${kbmb(held.size)}) are`} kept on this device and sent, one at a time, when it answers${lock || front ? `; then ${[front && 'its front page is made', lock && 'it is locked'].filter(Boolean).join(' and ')}` : ''}. Until then ${held.held === 1 ? 'it opens' : 'they open'} from here, marked ↑.` + (held.skipped ? ` ${held.skipped} waiting already under the same name ${held.skipped === 1 ? 'was' : 'were'} left as ${held.skipped === 1 ? 'it was' : 'they were'}.` : '');
   if (failed) box.append(el('p', 'say', `${failed} not saved: ` + [...whyNot].map(([w, n]) => `${n} × ${w}`).join('; ') + (notSaved.length ? '. Refused: ' + notSaved.join('; ') : '') + '. Nothing was lost on your computer; upload the folder again to retry (files already here are skipped).'));
   const done = el('button', 'main', 'OK');
   done.onclick = closeGate;
   box.append(done);
   if (merged.length && !workspace) queueAsks([{ kind: 'merged', pairs: merged.map((x) => ({ from: x.rel, to: x.same })) }]);   // asked once this dialog is closed
-  // The folder's front page: a copy of the chosen file, or a new one with the
-  // folder's name as its title. Never replaces one that is already there.
-  const frontText = async (front, folder) => (front.from ? await front.from.text() : `# ${folder}\n\nWhat this folder is for. Press the pencil to change this.\n`);
+  if (held?.held) {
+    // Its tags now, so the folder waiting is under them here as it will be on the hub; the rest follows it (finishUpload).
+    for (const one of [{ folder }, ...more]) if (picked.has(one.folder)) { await folderHandles.set(one.folder, picked.get(one.folder)); picked.delete(one.folder); }
+    const put = tagFolders(tagging.plans || [], merged);
+    if (put) done.before(el('p', 'sub', put));
+    done.focus();
+    return;
+  }
   if (workspace && root) {
     await openWorkspace(root);
     if (front && !(await api('/api/config')).front) await api('/api/front', 'PUT', { markdown: await frontText(front, folder) });
@@ -2234,8 +2292,10 @@ async function sendUpload(files, workspace, folder, front, lock, more, tagging =
     for (const one of [{ folder, front }, ...more]) {
       if (!allDocs.some((d) => d.path.startsWith(one.folder + '/'))) continue;   // nothing of it arrived
       if (picked.has(one.folder)) { await folderHandles.set(one.folder, picked.get(one.folder)); picked.delete(one.folder); }   // which folder it is a copy of, for "update…"
-      if (one.front && !docOf(one.folder + '/FRONTPAGE.md')) { await api('/api/front', 'PUT', { markdown: await frontText(one.front, one.folder), folder: one.folder }); await loadDocs(); }
-      if (lock && saved + skipped && !locks()[one.folder]) { await saveLocks({ ...locks(), [one.folder]: {} }); applyLocks(); renderTree(); }
+      try {
+        if (one.front && !docOf(one.folder + '/FRONTPAGE.md')) { await api('/api/front', 'PUT', { markdown: await frontText(one.front, one.folder), folder: one.folder }); await loadDocs(); }
+        if (lock && saved + skipped && !locks()[one.folder]) { await saveLocks({ ...locks(), [one.folder]: {} }); applyLocks(); renderTree(); }
+      } catch (e) { if (!e?.offline) throw e; box.append(el('p', 'say', `The hub went out of reach before “${one.folder}” had its front page${lock ? ' and its lock' : ''}: upload it again once it is back.`)); }
     }
     const put = tagFolders(tagging.plans || [], merged);
     if (put) done.before(el('p', 'sub', put));
@@ -2602,17 +2662,32 @@ document.addEventListener('auxclick', (e) => { if (e.button === 1) outsideLinks(
 // of the screen, where a thumb is (12 November 2026; index.html, "sheets"). A sheet is swiped down to close it: the
 // finger takes it along, and let go 80 px down or more it closes; less, and it goes back. Not from a box of text, nor
 // while something inside it is scrolled down (the swipe scrolls that back first). `when`: whether it is a sheet now.
+// A sideways swipe is never the sheet's (28 November 2026, asked: the apps' cards "barely swipe", the sheet taking the
+// few pixels down a sideways swipe drifts): the way is decided on the first 8 px moved, and one more sideways than down,
+// or begun in a strip that scrolls sideways (`.appCards`), is let go of, the sheet left where it is.
 function swipeDown(box, close, when = () => phone.matches) {
-  let y0 = null, dy = 0;
+  let y0 = null, x0 = 0, dy = 0, down = false;
   box.addEventListener('touchstart', (e) => {
     y0 = null;
-    if (!when() || e.touches.length !== 1 || e.target.closest('input, textarea, select')) return;
+    if (!when() || e.touches.length !== 1 || e.target.closest('input, textarea, select, .appCards')) return;
     for (let n = e.target; n && n.nodeType === 1; n = n.parentNode) { if (n.scrollTop > 0) return; if (n === box) break; }
     y0 = e.touches[0].clientY;
+    x0 = e.touches[0].clientX;
     dy = 0;
+    down = false;
   }, { passive: true });
-  box.addEventListener('touchmove', (e) => { if (y0 == null) return; dy = e.touches[0].clientY - y0; box.style.transform = dy > 0 ? `translateY(${dy}px)` : ''; }, { passive: true });
-  const end = () => { if (y0 == null) return; y0 = null; box.style.transform = ''; if (dy > 80) close(); };
+  box.addEventListener('touchmove', (e) => {
+    if (y0 == null) return;
+    const t = e.touches[0], ddy = t.clientY - y0, ddx = t.clientX - x0;
+    if (!down) {
+      if (Math.abs(ddx) < 8 && Math.abs(ddy) < 8) return;
+      if (Math.abs(ddx) >= Math.abs(ddy) || ddy < 0) { y0 = null; return; }   // sideways or up: not a swipe to close
+      down = true;
+    }
+    dy = ddy;
+    box.style.transform = dy > 0 ? `translateY(${dy}px)` : '';
+  }, { passive: true });
+  const end = () => { if (y0 == null) return; y0 = null; box.style.transform = ''; if (down && dy > 80) close(); };
   box.addEventListener('touchend', end);
   box.addEventListener('touchcancel', end);
 }
@@ -3130,6 +3205,8 @@ async function askDurable() {
   try { durable = (await navigator.storage.persisted()) || (await navigator.storage.persist()); } catch { return; }
   renderPrivacy();
 }
+// A size as said in a sentence, small ones in KB (holdUpload's dialogs).
+const kbmb = (n) => (n < 1 << 20 ? Math.max(1, Math.round(n / 1024)) + ' KB' : mb(n));
 const mb = (n) => (n >= 1 << 30 ? (n / (1 << 30)).toFixed(2) + ' GB' : (n === 0 ? 0 : Math.max(1, Math.round(n / (1 << 20)))) + ' MB');
 let storage = null, storageAt = 0, storageFor = '', storagePending = false, storageDirty = false, storageTimer = 0;
 const storageIdentity = () => hub.url + '\n' + config.workspace;
@@ -4580,7 +4657,7 @@ async function noteOp(op) {
 // keeps it waiting, and everything behind it, to be tried again.
 const FINAL = new Set([400, 404, 409, 410, 413, 415, 422]);
 let refused = [], stuck = '';
-const opLabel = (op) => (op.kind === 'file' ? `the file “${op.path.split('/').pop()}”` : op.kind === 'add' ? (op.note.text ? 'a note' : 'a highlight') : op.kind === 'del' ? 'a deletion' : 'an edit to a note');
+const opLabel = (op) => (op.kind === 'upload' ? `what follows the upload of “${op.title}” (its front page, lock and tags)` : op.kind === 'file' ? `the file “${op.path.split('/').pop()}”` : op.kind === 'add' ? (op.note.text ? 'a note' : 'a highlight') : op.kind === 'del' ? 'a deletion' : 'an edit to a note');
 const mergedNow = [];   // files sent from here that the hub had already, asked about once the outbox is through (the sync dialog)
 async function flush() {
   if (flushing) return;
@@ -4606,7 +4683,7 @@ async function flush() {
         if (body && WEBKIT) { try { body = new Blob([await body.arrayBuffer()], { type: body.type }); } catch (e) { stuck = `“${op.path.split('/').pop()}”, added on this device, cannot be read from its storage (${e?.name || 'Error'}: ${e?.message || e}). It is kept waiting; discard it (its ↑ mark) and add it again.`; break; } }
         if (f) r = op.replace ? await sendReplace(op, body) : await sendFile(op, body);
         else { refused.push({ what: opLabel(op), why: 'its contents were not kept on this device, so it could not be sent', ts: Date.now() }); store.set('refused:' + config.root, refused); }
-      }
+      } else if (op.kind === 'upload') await finishUpload(op);   // an upload held here: what follows once its files are there (holdUpload)
       if (r && !r.ok) {
         const why = (await r.json().catch(() => null))?.error || 'error ' + r.status;
         // Deleting or editing something that is already gone has nothing left to do.
@@ -4620,9 +4697,16 @@ async function flush() {
         // Changed on this device while it was on its way (a clip edited, a tag taken off it: replaceScan): what the hub
         // has now is the version sent, not the one waiting here, which goes in its place next and is not let go of.
         if (r && f?.blob && at === op.path && (op.again || 0) !== gen) { op.replace = true; op.base = await sha256Of(f.blob); saveLocal(); continue; }
+        // A file of an upload held here: where it landed, for its `upload` entry (versions; its tags, when the hub had it elsewhere).
+        const fin = r && op.job ? outbox.find((o) => o.kind === 'upload' && o.id === op.job) : null;
+        if (fin) {
+          if (!said?.same) (fin.landed ||= {})[op.orig || op.path] = at;   // written there: a file the hub had elsewhere is no new version of anything
+          if (said?.same && said.same !== op.path) (fin.merged ||= []).push({ rel: op.orig || op.path, same: said.same });
+        }
         if (said?.same && said.same !== op.path) { mergedInto(op.path, said.same); mergedNow.push({ from: op.path, to: said.same }); }
-        // On the hub now. It stays on this device as a kept copy, so what was added here still opens without the server.
-        if (r && f?.blob) await keepSent(at, f.blob, op.replace);
+        // On the hub now. It stays on this device as a kept copy, so what was added here still opens without the server;
+        // not a file of an upload held here (`drop`), which is a copy of one on this computer's disk.
+        if (r && f?.blob && !op.drop) await keepSent(at, f.blob, op.replace);
         pendingFiles = pendingFiles.filter((x) => x.path !== op.path);   // first: while it is still said to wait, it is read from the copy let go of next (docText: a clip opened to edit in that moment was "out of reach")
         await idb.del('files', keyOf(op.path));
         sentFile = true;
@@ -4654,9 +4738,10 @@ async function flush() {
 // again, and the answer names that file (`same`), which flush then treats as where this one went (mergedInto).
 async function sendFile(op, blob) {
   for (let tries = 0; tries < 50; tries++) {
-    const r = await call('/api/upload?path=' + encodeURIComponent(op.path) + '&merge=1', { method: 'POST', body: blob });
+    const r = await call('/api/upload?path=' + encodeURIComponent(op.path) + '&merge=1' + (op.from ? '&from=' + encodeURIComponent(op.from) : ''), { method: 'POST', body: blob });   // `from`: an upload's "came from" (holdUpload)
     if (!r.ok) return r;
     if (!(await r.clone().json().catch(() => null))?.skipped) return r;
+    if (op.leave) return r;   // a folder's upload held here: a file of that name on the hub is left alone, as the upload with the hub there leaves it
     const folder = op.path.split('/').slice(0, -1).join('/');
     const there = await call('/api/files?path=' + encodeURIComponent(folder)).then((x) => (x.ok ? x.json() : [])).catch((e) => { if (e?.offline) throw e; return []; });
     const theirs = Array.isArray(there) ? there.find((x) => x.path === op.path) : null;
@@ -4925,19 +5010,162 @@ async function discardPending(path) {
   renderTree();
   renderNet();
 }
+// ---- uploads held on this device until the hub answers ------------------------------------------------------------
+// 28 November 2026, asked: "Upload from desktop and hold until connected to the server … really need full functionality
+// offline, just hold until ready to sync". A folder uploaded ("Upload a folder…", one or several), a folder's
+// "update…" and a file's "Update from this device…" used to need the hub there and then; with it out of reach (or
+// gone in the middle of sending) what is left to send is held here instead, as a file added from this device is: each
+// file in this device's storage (`files`, read back whole before it counts), a `file` entry in the outbox for it, and
+// the file in the list, openable from here, with its ↑ mark, until it is sent. After its files, one `upload` entry
+// (`finishUpload`) does what the dialog did once they were there: the folder's front page, its lock, "a codebase",
+// its tags again for what the hub had elsewhere, and which files are versions of which. Each of those is safe to do
+// twice, so an entry cut short by the hub going away again is simply done again. Held all or none: when the browser
+// has no room for all of it, nothing is held and the browser's own numbers are said (roomSays). Not kept as copies once
+// sent (`drop`): they are copies of files on this computer's disk, and keeping them too would hold them twice.
+// `list`: [{ path, file }]; `job`: the `upload` entry's fields (no File in it: it is kept with the outbox as JSON).
+// → { held, size, skipped } or { held: 0, why }.
+async function holdUpload(list, job, step = () => {}) {
+  const fresh = list.filter(({ path }) => !isPending(path)), size = fresh.reduce((n, x) => n + x.file.size, 0);
+  const said = (why) => ({ held: 0, size: 0, skipped: list.length - fresh.length, why });
+  if (!fresh.length) return said(list.length === 1 ? 'it is waiting to be sent already' : 'every one of them is waiting to be sent already');
+  if (local.mode === 'locked') return said('this device’s storage is locked: unlock the reader first');
+  const room = await roomLeft();
+  if (room != null && size > room) {
+    noteRefusal(new DOMException('no room', 'QuotaExceededError'), fresh[0]?.path);
+    return said(`there is no room on this device for ${mb(size)}: ${await roomSays()}`);
+  }
+  const done = [];
+  const undo = async () => { for (const p of done) await idb.del('files', keyOf(p)); };
+  for (const [i, { path, file }] of fresh.entries()) {
+    step(i, fresh.length);
+    const name = path.split('/').pop();
+    if (!(await idb.put('files', { key: keyOf(path), root: config.root, path, blob: file }))) {
+      const err = idb.refused;
+      await undo();
+      return said(noteRefusal(err, path) ? `there was no room on this device for “${name}” (${await roomSays()}), so none of it was held` : `“${name}” could not be kept on this device${err?.message ? ': ' + err.message : ''}, so none of it was held`);
+    }
+    done.push(path);
+    if (!(await idb.readable('files', keyOf(path), { size: file.size }))) { await undo(); return said(`“${name}” did not read back whole from this device’s storage, so none of it was held`); }
+  }
+  askDurable();
+  const at = Math.floor(Date.now() / 1000);
+  for (const { path } of fresh) {
+    pendingFiles.push({ path, at });
+    wentTo.delete(path);
+    outbox.push({ kind: 'file', path, orig: path, job: job.id, drop: true, ...(job.leave ? { leave: true } : {}), ...(job.from ? { from: job.from } : {}) });
+    allDocs.push({ path, group: path.split('/').slice(0, -1).join('/'), title: path.split('/').pop(), side: false, front: false, pendingAt: at });
+  }
+  outbox.push({ merged: [], landed: {}, ...job, kind: 'upload' });
+  saveLocal();
+  // Counted as held only once the outbox and the list of waiting files are written too: without them the files would
+  // lie in storage with nothing to send them. Refused, all of it is taken back.
+  const root = config.root;
+  if (!(await local.saved('outbox:' + root)) || !(await local.saved('pending:' + root))) {
+    const why = local.unsavedOf('outbox:' + root) || local.unsavedOf('pending:' + root);
+    const mine = new Set(fresh.map((x) => x.path));
+    outbox = outbox.filter((o) => !(o.job === job.id || (o.kind === 'upload' && o.id === job.id)));
+    pendingFiles = pendingFiles.filter((f) => !mine.has(f.path));
+    allDocs = allDocs.filter((d) => !mine.has(d.path) || serverDocs.includes(d));
+    await undo();
+    saveLocal();
+    applyLocks();
+    renderTree();
+    renderNet();
+    return said(`what waits to be sent could not be written on this device (${why?.message || why?.name || 'refused'}${why?.name === 'QuotaExceededError' ? '; ' + (await roomSays()) : ''}), so none of it was held`);
+  }
+  applyLocks();
+  renderTree();
+  renderNet();
+  if (net.online) flush();   // the hub came back while they were being written: they go now (cameBack has been and gone)
+  return { held: fresh.length, size, skipped: list.length - fresh.length };
+}
+// What the browser reports of its room for the reader, in words: "it reports 1.2 GB used of the 2 GB it allows the
+// reader here", and whether it has agreed to keep what is stored.
+async function roomSays() {
+  let e = null;
+  try { e = await navigator.storage?.estimate?.(); } catch { /* says nothing */ }
+  if (!e?.quota) return 'the browser does not say how much room it gives the reader here';
+  return `the browser reports ${mb(e.usage || 0)} used of the ${mb(e.quota)} it allows the reader here` + (durable === true ? '' : ', and has not agreed to keep what is stored, so it may also clear it');
+}
+// The `upload` entry, once the files before it in the outbox are sent (or refused, each said): what the upload's
+// dialog would have done with the hub there. Throws while the hub is out of reach, so the entry waits and is done
+// again; anything the hub refuses is listed with the other refusals, never dropped unseen.
+async function finishUpload(op) {
+  // Only on the hub's own list as it is now: the one kept from before would not have these files, and the folder would
+  // be taken out of its tags and left without its lock. The hub answering with something else keeps the entry waiting.
+  if (!(await loadDocs())) {
+    if (!net.online) throw unreachable({ method: 'PUT' });
+    stuck = `The hub did not send its list of files, so what follows the upload of “${op.title}” (its front page, lock and tags) waits. It is tried again.`;
+    throw new Error(stuck);
+  }
+  const must = async (what, fn) => {
+    try { await fn(); } catch (e) {
+      if (e?.offline) throw e;
+      refused.push({ what: `${what} (${op.title})`, why: e?.message || explain(e), ts: Date.now() });
+      store.set('refused:' + config.root, refused);
+    }
+  };
+  const here = (folder) => allDocs.some((d) => d.path.startsWith(folder + '/') && !isPending(d.path));
+  for (const one of op.folders || []) {
+    if (!here(one.folder)) continue;
+    if (typeof one.front === 'string' && !docOf(one.folder + '/FRONTPAGE.md')) await must('its front page', async () => { await api('/api/front', 'PUT', { markdown: one.front, folder: one.folder }); await loadDocs(); });
+    if (op.lock && !locks()[one.folder]) await must('its lock', async () => { await saveLocks({ ...locks(), [one.folder]: {} }); applyLocks(); renderTree(); });
+  }
+  const code = (op.code || []).filter((f) => here(f) && !(config.code || []).includes(f));
+  if (code.length) await must('listing it under Code', async () => { config = ours(await api('/api/config', 'PUT', { code: [...new Set([...(config.code || []), ...code])] })); store.set(configSlot(), config); });
+  if (op.plans?.length) {
+    tagFolders(op.plans, op.merged || []);   // the folders were put under their tags as they were held; this adds what the hub had elsewhere
+    // A folder none of whose files arrived (all of it the hub had elsewhere, or every one taken back here): its tags
+    // held the folder as it waited, and now hold nothing there. Taken out, and said.
+    const gone = new Set(op.plans.filter((p) => !here(p.folder)).flatMap((p) => folderTargets(p.folder, p.tags || [], p.inner || []).map((t) => t.target)));
+    if (gone.size) {
+      let cut = false;
+      for (const g of groups) { const n = g.items.length; g.items = g.items.filter((it) => !gone.has(it.target)); if (g.items.length !== n) { cut = true; g.ts = Date.now(); } }
+      if (cut) { saveGroups(); renderTree(); net.said = `Nothing of “${op.title}” is in its folder on the hub (the hub had it all elsewhere, or it was taken back): its tags hold those files where they are instead of the folder.`; setTimeout(() => { net.said = ''; renderNet(); }, 15000); }
+    }
+  }
+  // Versions: the old file and where the new one landed (its name may have changed on the way, or the hub had its bytes).
+  const pairs = (op.alike || []).map(([was, to]) => [was, op.landed?.[to]]).filter(([was, now]) => now && now !== was && docOf(was) && docOf(now));   // only what was written, where it was
+  const have = config.alike?.same || [];
+  const fresh = pairs.filter(([a, b]) => !have.some((p) => p[0] === a && p[1] === b));
+  if (fresh.length) await must('saying which are versions of which', () => saveAlike({ same: [...have, ...fresh], apart: config.alike?.apart || [] }, true));
+}
 // The file chooser, for "add files" and for a tag's "add files from this device…" (`tags`: written in the dialog's
 // "Tags" to begin with). What it gives goes to the dialog (offerFiles), with what the dialog held already when it was
 // "Add more files…" that asked.
 let fileAsk = { tags: [], had: [] };
-function pickFiles(tags = [], had = []) { fileAsk = { tags, had }; $('fileInput').click(); }
-$('addBtn').onclick = () => pickFiles();
-$('fileInput').onchange = (e) => {
-  const files = [...e.target.files], { tags, had } = fileAsk;
-  e.target.value = '';
+// The chooser is a new input each time, in the page and not `display: none`, as the scan's photo picker is (29
+// November 2026, asked: on the iPhone, videos and screenshots chosen from the photo library with the one hidden
+// #fileInput, kept since the page loaded, came to nothing, with nothing said; the scan's picker, made fresh each time,
+// had always worked there). Both `change` and `input` are listened to, and what is chosen is taken once. #fileInput
+// stays for the checks, which set files on it, and goes through the same `chosen`.
+let fileChooser = null;
+function pickFiles(tags = [], had = []) {
+  fileAsk = { tags, had };
+  fileChooser?.remove();
+  const i = fileChooser = el('input');
+  i.type = 'file'; i.multiple = true;
+  i.setAttribute('aria-hidden', 'true'); i.tabIndex = -1;
+  Object.assign(i.style, { position: 'fixed', left: '-1000px', top: '0', width: '1px', height: '1px', opacity: '0' });
+  let taken = false;
+  const take = () => { if (taken || !i.files?.length) return; taken = true; const files = [...i.files]; i.remove(); if (fileChooser === i) fileChooser = null; chosen(files); };
+  i.addEventListener('change', take);
+  i.addEventListener('input', take);
+  i.addEventListener('cancel', () => { fileAsk = { tags: [], had: [] }; i.remove(); });
+  document.body.append(i);
+  i.click();
+}
+// What the chooser gave: to the dialog (addOrScan), with what it held already. Anything that goes wrong is said.
+function chosen(files) {
+  const { tags, had } = fileAsk;
   fileAsk = { tags: [], had: [] };
-  const same = (a, b) => a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
-  addOrScan([...had, ...files.filter((f) => !had.some((h) => same(h, f)))], tags);
-};
+  try {
+    const same = (a, b) => a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
+    addOrScan([...had, ...files.filter((f) => !had.some((h) => same(h, f)))], tags);
+  } catch (e) { showProblem(e); }
+}
+$('addBtn').onclick = () => pickFiles();
+$('fileInput').onchange = (e) => { const files = [...e.target.files]; e.target.value = ''; chosen(files); };
 $('fileInput').addEventListener('cancel', () => { fileAsk = { tags: [], had: [] }; });
 // ---- scanning: photos of pages into one PDF ------------------------------------------------------------------------
 // Photos of printed or handwritten pages made into a PDF on this device (js/scan.js), with the words recognised on
@@ -4978,22 +5206,28 @@ async function keepOcr() {
 // with its size and "leave out"; says where they go; takes the tags to put them under (tagField); and adds them. When
 // every one is a photo it also offers one PDF of them, as a scanner would make (openScan, which takes the tags along).
 // A file over what the server takes is listed and said, and not added. `tags`: written in "Tags" to begin with.
+// Kinds of photo and video a phone makes that the hub keeps when sent but does not list (`listed` in hub.cpp lists only
+// what the reader can show everywhere: `is_media`): said in the dialog rather than left to vanish after adding.
+const unlisted = (name) => /\.(heic|heif|avif|tiff?|bmp|dng|3gp|avi|mkv|hevc)$/i.test(name || '');
 function addOrScan(files, tags = []) {
   let list = files.filter((f) => f.name.replace(/[\\/]/g, ' ').replace(/^\.+/, '').trim());
-  if (!list.length) return;
+  // Nothing usable chosen is said too (29 November 2026: a chooser that came back with nothing showed nothing).
+  if (!list.length) { if (files.length) showGate('Add files', (c) => c.append(el('p', '', `${files.length === 1 ? 'The file chosen has' : `The ${files.length} files chosen have`} no name this browser gives, so ${files.length === 1 ? 'it' : 'they'} cannot be added.`), Object.assign(el('button', 'main', 'Close'), { onclick: closeGate })), true); return; }
   const limit = Math.min(uploadLimit, 200 * 1024 * 1024), size = (n) => (n < 1 << 20 ? Math.max(1, Math.round(n / 1024)) + ' KB' : mb(n));
   const said = el('p'), rows = el('div', 'fly upFiles'), photoSays = el('p', 'sub'), tagged = tagField(tags, { says: true });
   const add = el('button', 'main', ''), scan = el('button', '', ''), more = el('button', '', 'Add more files…'), cancel = el('button', 'link', 'Cancel');
   const ok = () => list.filter((f) => f.size <= limit);
   const paint = () => {
-    const fits = ok(), big = list.length - fits.length, one = list.length === 1;
+    const fits = ok(), big = list.length - fits.length, one = list.length === 1
+    const hidden = list.filter((f) => unlisted(f.name)).length;
     said.textContent = `${one ? 'One file' : `${list.length} files`}, ${size(list.reduce((n, f) => n + f.size, 0))}. ${one ? 'It goes' : 'They go'} in the inbox${net.online ? '' : ': kept on this device now, and sent when the hub is in reach'}.`
-      + (big ? ` ${big === 1 ? 'One is' : `${big} are`} over ${mb(limit)} and will not be added: put ${big === 1 ? 'it' : 'them'} in a folder and use “Upload a folder”, which sends large files straight from the disk.` : '');
+      + (big ? ` ${big === 1 ? 'One is' : `${big} are`} over ${mb(limit)} and will not be added: put ${big === 1 ? 'it' : 'them'} in a folder and use “Upload a folder”, which sends large files straight from the disk.` : '')
+      + (hidden ? ` ${hidden === 1 ? 'One is' : `${hidden} are`} of a kind the hub keeps but does not list (${[...new Set(list.filter((f) => unlisted(f.name)).map((f) => f.name.split('.').pop().toUpperCase()))].join(', ')}), so ${hidden === 1 ? 'it' : 'they'} will not show after adding. On an iPhone, photos chosen from the photo library come as JPEG; from Files a photo stays HEIC, and can be made a PDF instead when everything chosen is a photo.` : '');
     rows.replaceChildren(...list.map((f) => {
       const row = el('div', 'upFile' + (f.size > limit ? ' big' : '')), out = el('button', 'link', 'leave out');
       out.type = 'button';
       out.onclick = () => { list = list.filter((x) => x !== f); if (list.length) paint(); else closeGate(); };
-      row.append(el('span', 'nm', f.name), el('small', '', size(f.size) + (f.size > limit ? ', too large' : '')), ...(one ? [] : [out]));
+      row.append(el('span', 'nm', f.name), el('small', '', size(f.size) + (f.size > limit ? ', too large' : '') + (unlisted(f.name) ? ', kept but not listed' : '')), ...(one ? [] : [out]));
       return row;
     }));
     add.textContent = fits.length === 1 ? (one ? 'Add it' : 'Add the one that fits') : `Add ${fits.length} files`;
@@ -6448,7 +6682,7 @@ async function showIndex(again = false, setsToo = true) {
 }
 // What is behind a lock, kept on this device for when the hub is away (29 November 2026, asked: "Can passwords work
 // while offline/away from the server? They should"; "if the password's right and the user just hasn't downloaded them,
-// the metadata … should show, and just say it's not on this device"; REVIEW.md 227). The hub sends what is under a lock
+// the metadata … should show, and just say it's not on this device"; REVIEW.md 230). The hub sends what is under a lock
 // only to a device that has given it the password (server-cpp/API.md, "Locks the server keeps"), and the list was
 // replaced by each one it sent: a start with the hub up, the device not unlocked, left nothing behind the lock, so with
 // the hub away the right password opened onto nothing ("Nothing open"), and the folder was gone from the search. Now
@@ -6525,7 +6759,8 @@ async function loadDocs(asked = null) {   // `asked`: the list, already on its w
   // hub does not list one, and a list kept from before the rule, or an older hub's, is cut here, the one place.
   if (Array.isArray(serverDocs) && serverDocs.some((d) => keptBy(d?.path))) serverDocs = serverDocs.filter((d) => !keptBy(d?.path));
   // Files added on this device and not yet sent appear in the list too.
-  const waiting = pendingFiles.filter((f) => !serverDocs.some((d) => d.path === f.path))
+  const listed = new Set(serverDocs.map((d) => d.path));   // a held folder of thousands: one look each, not a pass over the list
+  const waiting = pendingFiles.filter((f) => !listed.has(f.path))
     .map((f) => ({ path: f.path, group: f.path.split('/').slice(0, -1).join('/'), title: f.title || f.path.split('/').pop(), side: false, front: false, ...(f.at ? { pendingAt: f.at } : {}), ...(f.tags ? { tags: f.tags } : {}) }));   // a clip waiting keeps its title and its own tags (addClip)
   allDocs = serverDocs.concat(heldBehindLocks(serverDocs, fromHub), waiting);
   learnGivenNames();
@@ -6538,6 +6773,7 @@ async function loadDocs(asked = null) {   // `asked`: the list, already on its w
   syncMeta();   // the details changed on the hub since, and those written here meanwhile (ORGANIZATION.md, step 6)
   loadSame();   // the sets of the same bytes, from the hub's index (step 8)
   if (fromHub) letGoRemoved();   // deleted on another device, or by replacing: this device's copies go too
+  return fromHub;   // whether the list is the hub's now, not the one kept from before (finishUpload asks)
 }
 
 // ---- only what is on this device ---------------------------------------------------------
@@ -16321,7 +16557,7 @@ function itemActions(it) {
     if ((it.kind === 'file' || (it.kind === 'book' && !it.page)) && !isPending(it.path) && !gateOf(it.path)) put('Details…', () => askDetails([it.path]));
     if ((it.kind === 'file' || (it.kind === 'book' && !it.page)) && editable(it.path)) put('Edit in Organize…', () => editInOrganize(it.path));   // its name, tags and details at its own line there, as a draft   // its title, artist, album…: yours win over the file's (ORGANIZATION.md, step 6)
     if (it.kind === 'file' && !isPending(it.path)) put('Download', () => openOut(rawUrl(it.path), givenName(it.path)));
-    if (it.kind === 'file' && fileUpdatable(it.path) && net.online) put('Update from this device…', () => updateFile(it.path));   // a newer version of it, beside it (updateFile)
+    if (it.kind === 'file' && fileUpdatable(it.path)) put('Update from this device…', () => updateFile(it.path));   // a newer version of it, beside it (updateFile); with the hub away, held here until it answers (holdUpload)
     put(thumbOff(it.path) ? 'Show its thumbnail again' : 'Hide its thumbnail (on every device)', () => setThumbOff(it.path, !thumbOff(it.path)));
     out.push(showHereAct(it));
     if (putAway(it.path)) put('Bring back (it was put away)', () => bringBack(asideFiles.has(it.path) ? it.path : [...asideDirs].find((d) => it.path.startsWith(d))));
@@ -16708,8 +16944,9 @@ const noteCountOf = (d) => (d.book ? notes.filter((n) => inBook(d.book, n.doc)).
 // Of a set's members, the one that stands for it: the most notes, else the newest.
 const alikeLead = (members) => [...members].sort((a, b) => noteCountOf(b) - noteCountOf(a) || sortChanged(b) - sortChanged(a))[0];
 // What the user said of a set, kept on the hub with the settings.
-async function saveAlike(next) {
-  try { config = ours(await api('/api/config', 'PUT', { alike: next })); store.set(configSlot(), config); } catch { config.alike = next; }
+// `strict` (an upload held until the hub answered: finishUpload): a failure is thrown, so it is done again, not only kept here.
+async function saveAlike(next, strict = false) {
+  try { config = ours(await api('/api/config', 'PUT', { alike: next })); store.set(configSlot(), config); } catch (e) { if (strict) throw e; config.alike = next; }
   alikeIdx = null;
   for (let i = 0; i < views.length; i++) { const p = state.panes[i]?.active; if (isFront(p || '') || docOf(p)?.gallery) showDoc(i, null, true); }
 }

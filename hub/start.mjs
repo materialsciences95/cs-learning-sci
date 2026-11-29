@@ -2,7 +2,7 @@
 // Written in Node so the same commands work on macOS, Linux and Windows.
 //
 //   node start.mjs [folder] [--network] [--insecure] [--https-local] [--pair-local] [--scratch] [--no-capture] [hubd options]
-//   node start.mjs cert | new-authority | build | test | test-own
+//   node start.mjs cert | new-authority | build | setup | test | test-own
 //   node start.mjs add-folder <path> [--name <name>] | remove-folder <name> | folders
 //     a folder of this computer shown in the workspace where it is, not copied in (read-only; see server-cpp/API.md)
 //
@@ -74,6 +74,20 @@ const what = args[0];
 const SERVE = { 'add-folder': '--add-folder', 'remove-folder': '--remove-folder', folders: '--folders' }, serve = SERVE[what];
 if (serve) args.shift();
 if (what === 'build') { build(); process.exit(0); }
+// Everything a fresh checkout needs before the checks can run, in one go (28 November 2026: each thread in a new
+// container worked this out again): the page's libraries, mbedTLS 3 built into server-cpp/build/mbedtls where the system
+// has none (`make mbedtls`: Linux and macOS; it fetches mbedTLS's source from GitHub, so it is only done here, when
+// asked, never by `build`), then the server. Safe to run again: each step is skipped when it is done.
+if (what === 'setup') {
+  install();
+  if (run('make', ['-s', '-C', server, 'hubd']) !== 0) {
+    if (win || existsSync(join(server, 'build', 'mbedtls'))) { console.error('\nThe server could not be built (see above). Windows: WINDOWS.md.'); process.exit(1); }
+    console.log('\nNo mbedTLS 3 here: building 3.6.2 from its source into server-cpp/build/mbedtls (once).');
+    if (run('make', ['-s', '-C', server, 'mbedtls']) !== 0 || run('make', ['-s', '-C', server, 'hubd']) !== 0) { console.error('\nThe server could not be built. It needs a C++ compiler, make, cmake, git and the network (for mbedTLS).'); process.exit(1); }
+  }
+  console.log('\nReady: the page\'s libraries are installed and server-cpp/hubd is built. `npm run test:changed` runs what your change reaches.');
+  process.exit(0);
+}
 if (what === 'test') { build(); process.exit(run('bash', ['test/contract.sh'], { cwd: server })); }
 // The same tests on a copy of the server built apart (server-cpp/build/hubd-own), so the hub can stay running meanwhile.
 if (what === 'test-own') { install(); process.exit(run('make', ['-s', '-C', server, 'test-own'])); }
