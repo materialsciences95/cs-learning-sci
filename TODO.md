@@ -1,5 +1,7 @@
 ## Songs in two formats; the artist off the front of a name (29 November 2026, asked; `REVIEW.md` 230)
 
+
+- [x] Two tiers and ALAC (29 November 2026, asked: "m4a is one too, comparable to mp3, smaller size. wav is larger tier"; "and ALAC, large lossless"): FLAC, AIFF, WAV and ALAC the larger, MP3, M4A and the rest the smaller; the tier first, then the size (`keepOf`, `tierOf`); ALAC by an `.m4a`'s codec (`mp4Codec`, the detail `codec`), never its ending. `REVIEW.md` 230.
 Asked: the same songs as AIFF or FLAC and as MP3 "show up together where they are, and in the dialog to manage whats kept on the device, that option is there to choose the higher or lower storage file type"; and the artist taken off the front of a file's name automatically ("Childish_Gambino_Black_Faces_ROYALTY" → "Black_Faces_ROYALTY"). The plan, agreed in the thread: the project's Claude Doc "Songs in two formats: plan".
 
 - [x] `hub/js/formats.js`: which files are one song (said, tags, names; lengths to 2 s), which a device keeps (`keepOf`); `npm run test:formats`.

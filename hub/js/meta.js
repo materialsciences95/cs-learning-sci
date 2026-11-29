@@ -21,6 +21,10 @@ export const NAME_FIELD = 'name';
 // A track's length in whole seconds (29 November 2026): read from the file's header (audioLength), never edited, never
 // among a details dialog's fields; kept on the hub as a number like the track's.
 export const LENGTH_FIELD = 'seconds';
+// What an MP4's sound is coded as (29 November 2026, asked: "and ALAC, large lossless"): "alac" (Apple Lossless) or
+// "aac", from the first sample entry of its stsd box; set for MP4 files alone, since an .m4a may be either. Read from
+// the file, never edited; text on the hub like the title.
+export const CODEC_FIELD = 'codec';
 export const EDITABLE = [...FIELDS, NAME_FIELD];
 export const EDITS_AT_ONCE = 500;  // the most items in one PUT /api/meta
 
@@ -203,10 +207,19 @@ export function id3v1Meta(b) {
 
 // ---- MP4 ----------------------------------------------------------------------------------------------------------
 const MP4_FIELDS = { '©nam': 'title', '©ART': 'artist', aART: 'albumArtist', '©alb': 'album', trkn: 'track', disk: 'disc', '©day': 'year', '©gen': 'genre' };
+// The codec of an MP4's first track with a sample entry: its four letters, after stsd's version, flags, count and the
+// entry's size. "mp4a" is AAC (the only lossy sound in an .m4a the browsers play).
+export function mp4Codec(moov) {
+  const stsd = mp4Find(moov, 0, moov.length, ['moov', 'trak', 'mdia', 'minf', 'stbl', 'stsd']);
+  if (!stsd || stsd.length < 16) return '';
+  const t = ascii(stsd, 12, 4);
+  return t === 'alac' ? 'alac' : t === 'mp4a' ? 'aac' : '';
+}
 export function mp4Meta(moov) {
+  const codec = mp4Codec(moov), with_ = (got) => (codec ? { ...got, [CODEC_FIELD]: codec } : got);
   let ilst = null;
   for (const path of [['moov', 'udta', 'meta', 'ilst'], ['moov', 'meta', 'ilst']]) if ((ilst = mp4Find(moov, 0, moov.length, path))) break;
-  if (!ilst) return {};
+  if (!ilst) return with_({});
   const got = {};
   for (const { type, body } of mp4Boxes(ilst)) {
     const field = MP4_FIELDS[type];
@@ -217,7 +230,7 @@ export function mp4Meta(moov) {
     if (type === 'trkn' || type === 'disk') { if (v.length >= 4) got[field] = (v[2] << 8) | v[3]; }
     else got[field] = utf8.decode(v);
   }
-  return tidy(got);
+  return with_(tidy(got));
 }
 
 // ---- Vorbis comments (Ogg Vorbis, Opus, FLAC) ---------------------------------------------------------------------
@@ -443,7 +456,7 @@ export function valueOf(entry, field) {
   if (entry.mine && Object.prototype.hasOwnProperty.call(entry.mine, field)) return entry.mine[field];
   return entry.read?.[field] ?? '';
 }
-export const detailsOf = (entry) => Object.fromEntries([...FIELDS, LENGTH_FIELD].map((f) => [f, valueOf(entry, f)]).filter(([, v]) => v !== ''));
+export const detailsOf = (entry) => Object.fromEntries([...FIELDS, LENGTH_FIELD, CODEC_FIELD].map((f) => [f, valueOf(entry, f)]).filter(([, v]) => v !== ''));
 // An edit applied to an entry (a new one if none): each field changed only if `at` is later than the stamp it has.
 // Returns the new entry; the one given is left as it is.
 // An entry made by an edit alone has no `read`: nothing was read from its file yet (an empty `read` means it was read

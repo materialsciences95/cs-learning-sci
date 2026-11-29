@@ -1,7 +1,7 @@
 // Songs in two formats (hub/js/formats.js) in Node: which sound files are one song (what the user said, the tags, the
 // names), what is never paired, and which of a song's files a device keeps.
 //   node test/formats.mjs
-import { formatOf, nameWords, nameKey, tagKey, songSets, keepOf, songKey, formatsSaid, swapFrees, SONG_MOST } from '../js/formats.js';
+import { tierOf, formatOf, nameWords, nameKey, tagKey, songSets, keepOf, songKey, formatsSaid, swapFrees, SONG_MOST } from '../js/formats.js';
 let n = 0, bad = 0;
 const check = (ok, what) => { n++; if (!ok) { bad++; console.log('FAIL  ' + what); } };
 const paths = (sets) => sets.map((s) => s.items.map((it) => it.path));
@@ -13,7 +13,7 @@ check(nameKey('Music/Album (FLAC)/05 Blue.flac') === nameKey('Music/MP3/Album/05
 check(nameKey('x/Childish_Gambino_Black_Faces_ROYALTY.flac', ['Childish Gambino']) === nameKey('x/Black Faces ROYALTY.mp3', ['Childish Gambino']), 'the artist at the front of a name is no part of it');
 check(tagKey({ title: 'Blue', artist: 'Joni Mitchell' }) === tagKey({ title: 'blue', albumArtist: 'JONI MITCHELL' }) && tagKey({ title: 'Blue' }) === '', 'tags: the title and the artist, folded; nothing without both');
 
-const T = (path, size, d = {}) => ({ path, size, d });
+const T = (path, size, d = {}) => ({ path, size, d, ...(d.codec ? { codec: d.codec } : {}) });   // the codec on the item, as app.js's songIndex puts it
 const run = (list, said) => songSets(list, { detailsFor: (it) => it.d, said });
 // By the tags, wherever the files are.
 let s = run([T('FLAC/a.flac', 30e6, { title: 'Blue', artist: 'Joni Mitchell', album: 'Blue', track: 5, seconds: 182 }), T('phone/blue (320).mp3', 7e6, { title: 'Blue', artist: 'Joni Mitchell', track: 5, seconds: 181 })]);
@@ -43,5 +43,29 @@ check(keepOf(set, 'larger') === 'b.flac' && keepOf(set, 'smaller') === 'a.mp3' &
 check(keepOf({ items: [{ path: 'a.mp3' }, { path: 'b.flac' }] }, 'smaller') === 'a.mp3' && keepOf({ items: [{ path: 'a.mp3' }, { path: 'b.flac' }] }, 'larger') === 'b.flac', 'sizes not known: a lossless file counts as the larger');
 check(songKey(set) === 'a.mp3' && formatsSaid(set) === 'FLAC · MP3' && swapFrees(set, 'b.flac', 'a.mp3') === 23 && swapFrees(set, 'a.mp3', 'b.flac') === -23, 'its key, its formats in words, the room a swap frees');
 
+// The two tiers, every pairing (29 November 2026, asked: AIFF too; M4A with MP3, smaller; WAV with FLAC and AIFF, larger).
+check(['flac', 'aiff', 'aif', 'wav'].every((e) => tierOf('x.' + e) === 'larger') && ['mp3', 'm4a', 'aac', 'ogg', 'opus', 'weba'].every((e) => tierOf('x.' + e) === 'smaller'), 'FLAC, AIFF and WAV the larger tier; MP3, M4A and the rest the smaller');
+const big = ['flac', 'aiff', 'wav'], lil = ['mp3', 'm4a', 'aac', 'ogg', 'opus'];
+let pairs = true, picks = true;
+for (const a of big) for (const b of lil) {
+  const two = run([T(`x/Blue.${a}`, 40, { seconds: 100 }), T(`x/Blue.${b}`, 5, { seconds: 100 })]);
+  if (two.length !== 1) pairs = false;
+  const st = { items: [{ path: `x/Blue.${a}`, size: 40 }, { path: `x/Blue.${b}`, size: 5 }] };
+  const unk = { items: [{ path: `x/Blue.${a}`, size: 40 }, { path: `x/Blue.${b}` }] };
+  const unk2 = { items: [{ path: `x/Blue.${a}` }, { path: `x/Blue.${b}`, size: 5 }] };
+  if (keepOf(st, 'smaller') !== `x/Blue.${b}` || keepOf(st, 'larger') !== `x/Blue.${a}` || keepOf(unk, 'smaller') !== `x/Blue.${b}` || keepOf(unk2, 'larger') !== `x/Blue.${a}`) picks = false;
+}
+for (const [a, b] of [['flac', 'aiff'], ['flac', 'wav'], ['aiff', 'wav'], ['mp3', 'm4a'], ['m4a', 'ogg']]) if (run([T(`x/Blue.${a}`, 40), T(`x/Blue.${b}`, 30)]).length !== 1) pairs = false;
+check(pairs, 'one song for every pair of formats: either tier with the other, and two of one tier');
+check(picks, 'the tier asked for wins, a size known or not (a WAV measured never beats an M4A not yet for "smaller")');
+const four = { items: [{ path: 'a.wav', size: 50 }, { path: 'a.flac', size: 30 }, { path: 'a.mp3', size: 8 }, { path: 'a.m4a', size: 6 }] };
+check(keepOf(four, 'smaller') === 'a.m4a' && keepOf(four, 'larger') === 'a.wav' && keepOf({ items: [{ path: 'a.wav', size: 50 }, { path: 'a.flac', size: 30 }] }, 'smaller') === 'a.flac' && keepOf({ items: [{ path: 'a.mp3', size: 8 }, { path: 'a.m4a', size: 6 }] }, 'larger') === 'a.mp3', 'within a tier the size decides; a song all of one tier takes its nearest');
+
+// ALAC: an .m4a by its codec, the larger tier (29 November 2026, asked: "and ALAC, large lossless").
+check(formatOf('a.m4a', 'alac')?.label === 'ALAC' && formatOf('a.m4a', 'alac').lossless && formatOf('a.m4a', 'aac')?.label === 'M4A' && formatOf('a.m4a')?.label === 'M4A' && formatOf('a.alac') === null && tierOf('a.m4a', 'alac') === 'larger' && tierOf('a.m4a') === 'smaller', 'ALAC by the codec alone, never by an ending');
+s = run([T('Blue (ALAC)/Blue.m4a', 30, { codec: 'alac', seconds: 100 }), T('Blue/Blue.m4a', 5, { codec: 'aac', seconds: 100 })]);
+check(s.length === 1 && formatsSaid(s[0]) === 'ALAC · M4A', `an ALAC .m4a and an AAC .m4a of one song are two formats (${JSON.stringify(paths(s))})`);
+const al = { items: [{ path: 'L/Blue.m4a', codec: 'alac' }, { path: 'P/Blue.m4a', codec: 'aac', size: 5 }, { path: 'X/Blue.flac', size: 30 }] };
+check(keepOf(al, 'smaller') === 'P/Blue.m4a' && ['L/Blue.m4a', 'X/Blue.flac'].includes(keepOf(al, 'larger')) && run([T('x (ALAC)/Blue.m4a', 30, { codec: 'alac' }), T('x (FLAC)/Blue.flac', 30)]).length === 1, 'ALAC beside AAC and FLAC: the tiers hold');
 console.log(`${n - bad} of ${n} checks passed`);
 process.exit(bad ? 1 : 0);

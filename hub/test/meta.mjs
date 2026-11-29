@@ -6,7 +6,7 @@
 // bytes); values cut and cleaned; an edit's fields won by the later stamp, an empty one outvoting an older value; two
 // copies brought together; what a selection shares; albums and their order; the Studio's panels.
 //   node test/meta.mjs
-import { audioMeta, id3Meta, id3v1Meta, vorbisMeta, id3Frames, ID3_FRAMES_MOST, cleanText, cleanField, FIELD_MOST, valueOf, detailsOf, applyEdit, mergeEntry, shared, SEVERAL, albumsOf, trackOrder, leadingNumber, studioPanels, audioLength, LENGTH_FIELD, FIELDS } from '../js/meta.js';
+import { audioMeta, id3Meta, id3v1Meta, vorbisMeta, id3Frames, ID3_FRAMES_MOST, cleanText, cleanField, FIELD_MOST, valueOf, detailsOf, applyEdit, mergeEntry, shared, SEVERAL, albumsOf, trackOrder, leadingNumber, studioPanels, audioLength, LENGTH_FIELD, FIELDS, mp4Codec, CODEC_FIELD } from '../js/meta.js';
 let n = 0, bad = 0;
 const check = (ok, what) => { n++; if (!ok) { bad++; console.log('FAIL  ' + what); } };
 const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -94,6 +94,13 @@ const m4a = cat(box('ftyp', enc('M4A '), new Uint8Array(4)), box('mdat', audio),
 r = reader(m4a); got = await audioMeta(r.read, m4a.length);
 check(eq(got, { title: 'M4A song', artist: 'M4A band', albumArtist: 'M4A album band', album: 'M4A album', track: 4, disc: 2, year: 2010 }), `MP4: the iTunes list after the sound (${JSON.stringify(got)})`);
 check(r.asked < 70000 + moov.length, `the sound passed by its length (${r.asked} bytes)`);
+// The codec of an .m4a (29 November 2026, asked: "and ALAC, large lossless"): ALAC or AAC by its first sample entry.
+{ const stsd = (t) => box('trak', box('mdia', box('minf', box('stbl', box('stsd', new Uint8Array(4), be(1), box(t, new Uint8Array(28)))))));
+  const withCodec = (t) => cat(box('ftyp', enc('M4A '), new Uint8Array(4)), box('moov', box('mvhd', new Uint8Array(100)), stsd(t), box('udta', box('meta', new Uint8Array(4), box('hdlr', new Uint8Array(25)), ilst))));
+  const alac = withCodec('alac'), aac = withCodec('mp4a'), bare = cat(box('ftyp', enc('M4A '), new Uint8Array(4)), box('moov', box('mvhd', new Uint8Array(100)), stsd('alac')));
+  const a1 = await audioMeta(reader(alac).read, alac.length), a2 = await audioMeta(reader(aac).read, aac.length), a3 = await audioMeta(reader(bare).read, bare.length);
+  check(a1[CODEC_FIELD] === 'alac' && a1.title === 'M4A song' && a2[CODEC_FIELD] === 'aac' && a3[CODEC_FIELD] === 'alac' && got[CODEC_FIELD] == null && mp4Codec(box('moov', box('mvhd', new Uint8Array(100)))) === '', `MP4: its codec, ALAC or AAC, with tags or none (${JSON.stringify([a1[CODEC_FIELD], a2[CODEC_FIELD], a3[CODEC_FIELD]])})`);
+  check(detailsOf({ read: { codec: 'alac' } }).codec === 'alac' && !FIELDS.includes(CODEC_FIELD), 'the codec is a detail, never one to edit'); }
 
 // Vorbis comments: Ogg Vorbis (on one page), Opus, FLAC with a picture block first.
 const comments = (pairs) => cat(le(6), enc('vendor'), le(pairs.length), ...pairs.map((p) => cat(le(enc(p).length), enc(p))));

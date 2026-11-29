@@ -23,15 +23,19 @@ export const FORMATS = {
   flac: { label: 'FLAC', lossless: true }, aiff: { label: 'AIFF', lossless: true }, aif: { label: 'AIFF', lossless: true },
   wav: { label: 'WAV', lossless: true }, mp3: { label: 'MP3' }, m4a: { label: 'M4A' }, aac: { label: 'AAC' },
   ogg: { label: 'Ogg' }, oga: { label: 'Ogg' }, opus: { label: 'Opus' }, weba: { label: 'WebM' },
+  alac: { label: 'ALAC', lossless: true },   // never an ending: an .m4a whose details say codec "alac" (meta.js mp4Codec)
 };
 export const LENGTH_SLACK = 2;   // seconds
 export const SONG_MOST = 8;      // files of one song at most (the rest are left on their own)
 
 // A sound file's format, by its ending: { id, label, lossless }, or null for anything else. AIFF and AIF are one
-// format: the same song as .aif and .aiff is a copy, not a second format.
-export function formatOf(path) {
-  const e = splitName(String(path ?? '').split('/').pop())[1].toLowerCase();
-  const f = FORMATS[e];
+// format: the same song as .aif and .aiff is a copy, not a second format. An .m4a is AAC or ALAC (Apple Lossless) by
+// what it holds, not its ending: `codec` is its detail (29 November 2026, asked: "and ALAC, large lossless"); one not
+// read yet is taken as AAC, the usual.
+export function formatOf(path, codec = '') {
+  let e = splitName(String(path ?? '').split('/').pop())[1].toLowerCase();
+  if (e === 'm4a' && codec === 'alac') e = 'alac';
+  const f = e === 'alac' && codec !== 'alac' ? null : FORMATS[e];
   return f ? { id: e === 'aif' ? 'aiff' : e === 'oga' ? 'ogg' : e, label: f.label, lossless: !!f.lossless } : null;
 }
 
@@ -81,7 +85,7 @@ function tagsAgree(a, b) {
 }
 const lengthsAgree = (a, b) => { const x = num(a.seconds), y = num(b.seconds); return x == null || y == null || Math.abs(x - y) <= LENGTH_SLACK; };
 
-// The songs. `items`: [{ path, size }] (sound files, already left out what is locked or another program's); `detailsFor
+// The songs. `items`: [{ path, size, codec }] (`codec` an .m4a's detail, else from `detailsFor`; sound files, already left out what is locked or another program's); `detailsFor
 // (item)`: its details ({ title, artist, albumArtist, album, track, disc, seconds }); `said`: { same: [[path]], apart:
 // [[a, b]] } (the user's, from hub.json's "alike": only lists of sound files count here).
 // → [{ items (the larger first), by: 'said' | 'tags' | 'name' }], each two or more files of one song, in the order of
@@ -91,7 +95,8 @@ export function songSets(items, { detailsFor = () => ({}), said = {} } = {}) {
   for (const it of items || []) {
     if (!it?.path || at.has(it.path) || !formatOf(it.path)) continue;
     at.set(it.path, list.length);
-    list.push({ it, d: detailsFor(it) || {}, f: formatOf(it.path).id });
+    const d = detailsFor(it) || {};
+    list.push({ it, d, f: formatOf(it.path, it.codec || d.codec).id });
   }
   const parent = list.map((_, i) => i), by = list.map(() => '');
   const find = (i) => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
@@ -140,16 +145,23 @@ export function songSets(items, { detailsFor = () => ({}), said = {} } = {}) {
 // A song's key on a device: its files' paths, sorted, the first of them (stable while that file is there).
 export const songKey = (set) => [...set.items.map((it) => it.path)].sort()[0];
 // Which file of a song a device keeps: `want` 'larger' or 'smaller' (the device's choice), `pick` the path chosen for
-// this song by hand, if it is still one of its files. A size not known yet is told by the format: a lossless file
-// (FLAC, AIFF, WAV) as larger than any, another as larger than any known.
+// this song by hand, if it is still one of its files. The formats are two tiers (29 November 2026, asked: "m4a is one
+// too, comparable to mp3, smaller size. wav is larger tier"): the larger, lossless (FLAC, AIFF, WAV), and the smaller,
+// the rest (MP3, M4A, AAC, Ogg, Opus, WebM); ALAC, an .m4a by its codec (an item's `codec`), is the larger. The tier asked for comes first, whatever sizes are known or not, so a WAV
+// whose size is known never beats an M4A not measured yet for "smaller"; within the tier the size decides, a size not
+// known after every known one; a song with nothing in that tier takes the other's nearest (its smallest lossless for
+// "smaller").
+export const tierOf = (path, codec = '') => (formatOf(path, codec)?.lossless ? 'larger' : 'smaller');
 export function keepOf(set, want = 'larger', pick = '') {
   const its = set.items;
   if (pick && its.some((it) => it.path === pick)) return pick;
-  const size = (it) => (it.size != null && Number.isFinite(Number(it.size)) ? Number(it.size) : formatOf(it.path)?.lossless ? 2e15 : 1e15);
-  const sorted = [...its].sort((a, b) => size(b) - size(a));
-  return (want === 'smaller' ? sorted[sorted.length - 1] : sorted[0]).path;
+  const small = want === 'smaller';
+  const known = (it) => it.size != null && it.size !== '' && Number.isFinite(Number(it.size));
+  const rank = (it) => [tierOf(it.path, it.codec) === (small ? 'smaller' : 'larger') ? 0 : 1, known(it) ? 0 : 1, known(it) ? (small ? 1 : -1) * Number(it.size) : 0];
+  const sorted = [...its].sort((a, b) => { const x = rank(a), y = rank(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2] || (a.path < b.path ? -1 : 1); });
+  return sorted[0].path;
 }
 // The formats of a song as words: "FLAC · MP3", the larger first.
-export const formatsSaid = (set) => [...new Set(set.items.map((it) => formatOf(it.path)?.label).filter(Boolean))].join(' · ');
+export const formatsSaid = (set) => [...new Set(set.items.map((it) => formatOf(it.path, it.codec)?.label).filter(Boolean))].join(' · ');
 // What a swap to `to` does to the room on the device: the bytes freed (less than 0 when it takes more).
 export const swapFrees = (set, from, to) => (Number(set.items.find((it) => it.path === from)?.size) || 0) - (Number(set.items.find((it) => it.path === to)?.size) || 0);

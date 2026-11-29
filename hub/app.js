@@ -21,7 +21,7 @@ import { validCollections, newId as newCollectionId, merge as mergeCollections, 
 import { asTag, innerFolders, mostlySound, innerTag, freeFolder, existingTag, folderTargets, mergedTargets, worthAsking } from './js/uploads.js';
 import { moveReport, reviewed, moveWrites, withTags, locksDue, lockedAway, STARTER_TAG, INNER_TICKED_MOST, SKIP_TOPS } from './js/moveover.js';
 import { validDraft, keepable as orgKeepable, draftCount as orgCount, addTags, dropTags, setFields, renameInDraft, through as orgThrough, newCollection, addToNew, sayAlike, markRemove, keepOne, matchSet, pickLines, keepHash, hashFresh, rowOf, rowSets, filterRows, sortRows, sameSize, setNames, keepPattern, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, editCollection, collectionsEdited, changeLines, dropChange, forgetPath, afterApply, topOf, overLimits, SELECTED_MOST, PATHS_MOST, COLLS_MOST } from './js/organize.js';
-import { audioMeta, detailsOf, applyEdit, cleanField, shared as sharedDetails, SEVERAL, FIELDS, NUMBER_FIELDS, FIELD_MOST, EDITS_AT_ONCE, albumsOf, trackOrder, STUDIO, studioPanels, valueOf, NAME_FIELD, LENGTH_FIELD } from './js/meta.js';
+import { CODEC_FIELD, audioMeta, detailsOf, applyEdit, cleanField, shared as sharedDetails, SEVERAL, FIELDS, NUMBER_FIELDS, FIELD_MOST, EDITS_AT_ONCE, albumsOf, trackOrder, STUDIO, studioPanels, valueOf, NAME_FIELD, LENGTH_FIELD } from './js/meta.js';
 import { parse as parseFind, found as foundFind, where as whereFind, markupAway, said as saidFind, fold as foldFind, QUERY_MOST } from './js/find.js';
 const FIND_HEAD = 2 << 20;   // how much of a kept copy is searched with the hub out of reach: the hub's own 2 MB
 import { compile as compileName, partsOf as nameParts, plan as namePlan, format as formatName, templateNames, detailsFrom, cleanName as cleanFileName, placeOf as namePlace, tailOf as nameTail, artistOff } from './js/rename.js';
@@ -3168,7 +3168,7 @@ async function showKept(order = 'folder') {
     p.append('when one is kept. It is this device\'s choice; a song swapped below keeps its own.');
     card.append(p);
     if (!songRows?.length) return;
-    const fmt = (path) => formatOf(path)?.label || '';
+    const fmt = (path) => formatOf(path, detailsFor(path)[CODEC_FIELD])?.label || '';
     const down = songRows.filter((x) => x.small && x.small !== x.here && Number.isFinite(x.frees) && x.frees > 0);
     const h = el('h5', '', `${countOf(songRows.length, 'song')} kept here in one of two formats `);
     if (down.length) {
@@ -3217,7 +3217,7 @@ async function showKept(order = 'folder') {
       seen.add(set);
       const sizes = await songSizes(set), here = set.items.find((m) => kept.has(m.path))?.path;
       if (!here) continue;
-      const small = keepOf({ items: set.items.map((m) => ({ path: m.path, size: sizes.get(m.path) })) }, 'smaller');
+      const small = keepOf({ items: set.items.map((m) => ({ path: m.path, codec: m.codec, size: sizes.get(m.path) })) }, 'smaller');
       rows.push({ set, sizes, here, small, frees: (sizes.get(here) || 0) - (sizes.get(small) ?? NaN), name: hubNameOf(here).replace(/\.[a-z0-9]{1,6}$/i, '') || here.split('/').pop() });
     }
     songRows = rows;
@@ -13965,7 +13965,8 @@ const unread = (list) => list.filter((it) => isAudio(it.path) && !isPending(it.p
 // A track read before its length was read with its tags (29 November 2026: songs in two formats pair by it): read once
 // more on this visit, as its details are; a file whose length cannot be told is not asked again until the next.
 const lengthTried = new Set();
-const lengthDue = (path, e) => wasRead(e) && e.read[LENGTH_FIELD] == null && !lengthTried.has(path);
+// Read before lengths (or, for an .m4a, its codec: AAC or ALAC) were kept: read again, once a visit.
+const lengthDue = (path, e) => wasRead(e) && (e.read[LENGTH_FIELD] == null || (/\.m4a$/i.test(path) && !e.read[CODEC_FIELD])) && !lengthTried.has(path);
 // The artist taken off the front of a track's name (29 November 2026, asked: "The artist metadata may be Childish Gambino
 // but the filename is like Childish_Gambino_Black_Faces_ROYALTY, and I just want to change it to Black_Faces_ROYALTY
 // automatically"): as its details are read, its name in the hub (the `name` detail; the file on the disk keeps its own)
@@ -14587,7 +14588,7 @@ function songIndex() {
   if (songMemo && songMemo.docs === docs && songMemo.meta === metaVer && songMemo.said === said && songMemo.root === config.root) return songMemo;
   const sizes = new Map();
   for (const c of folderSizes.values()) c.known?.forEach((v, k) => sizes.set(k, v));
-  const items = docs.filter((d) => isAudio(d.path) && inView(d) && !gateOf(d.path) && !isPending(d.path) && !keptBy(d.path)).map((d) => ({ path: d.path, size: sizes.get(d.path)?.size ?? recSize(d.path) }));
+  const items = docs.filter((d) => isAudio(d.path) && inView(d) && !gateOf(d.path) && !isPending(d.path) && !keptBy(d.path)).map((d) => ({ path: d.path, size: sizes.get(d.path)?.size ?? recSize(d.path), codec: detailsFor(d.path)[CODEC_FIELD] || '' }));   // an .m4a's codec: AAC or ALAC
   const sets = songSets(items, { detailsFor: (it) => detailsFor(it.path), said: said || {} });
   const of = new Map();
   for (const s of sets) for (const it of s.items) of.set(it.path, s);
@@ -14667,7 +14668,7 @@ async function showSongFormats(set) {
     card.append(el('p', 'sub', `${countOf(set.items.length, 'file')} of one song (${{ said: 'you said so', tags: 'their tags agree', name: 'their names agree' }[set.by] || 'alike'}). This device keeps ${songWant() === 'smaller' ? 'the smaller' : 'the larger'} unless you choose one here.`));
     const kept1 = set.items.find((it) => kept.has(it.path))?.path;
     for (const it of set.items) {
-      const r = el('div', 'dev space'), f = formatOf(it.path);
+      const r = el('div', 'dev space'), f = formatOf(it.path, it.codec);
       r.append(el('span', '', `${f?.label || ''} · ${it.path.split('/').pop()}`), el('small', '', folderOf(it.path) || 'at the top'), el('small', 'size', sizes.has(it.path) ? mb(sizes.get(it.path)) : '—'));
       const play = el('button', 'quiet', 'play');
       play.onclick = () => { closeGate(); askPlay(it.path); };
