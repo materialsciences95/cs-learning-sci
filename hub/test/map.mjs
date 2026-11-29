@@ -10,7 +10,7 @@
 // code. A map that is behind is safe: a function or a check it does not know is matched by names as before, and
 // test:changed says how many of the changed functions the map knew.
 import { spawnSync } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -56,6 +56,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const old = readMap(), per = new Map();
   if (old) for (const c of Object.keys(old.checks)) per.set(c, old.units.filter((u) => old.ran(c, u)));
   let fresh = 0;
+  // A suite not run now whose output is newer than the map (a run cut off before the map was written) is taken too.
+  const mapAt = existsSync(mapFile) ? statSync(mapFile).mtimeMs : 0;
+  for (const s of SUITES) if (!run.includes(s) && existsSync(join(dir, s + '.json')) && statSync(join(dir, s + '.json')).mtimeMs > mapAt) {
+    for (const [name, list] of Object.entries(JSON.parse(readFileSync(join(dir, s + '.json'), 'utf8')))) { per.set(`${s}/${name}`, list); fresh++; }
+    console.log(`test:map: ${s} not run now; its output from ${new Date(statSync(join(dir, s + '.json')).mtimeMs).toISOString().slice(0, 16)} is newer than the map and taken`);
+  }
   for (const s of run) {
     const f = join(dir, s + '.json');
     if (!existsSync(f)) { console.log(`test:map: ${s} left nothing (not Chromium, or it did not start): what the map had of it is kept`); continue; }

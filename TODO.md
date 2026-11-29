@@ -19,6 +19,8 @@ Asked: "Need a thread dedicated to sorting out the testing suites, to reduce the
 - [x] Output: one line a suite and the FAIL lines; the whole of it in `server-cpp/build/test-logs/`. `--failed` runs only what failed. The same tree after a pass says so and runs nothing (`last.json`; `--again`). `hub/test/known-failures.json` lists what fails on the base: shown as `known`, not counted.
 - [x] `test/service-worker.mjs` fixed (counts from `SHELL` and `AT_START`), `npm run test:service-worker`.
 - [x] `CLAUDE.md`: "Checks: only what a change needs" (when to run what; `--all` once per joint pull request; reviewers read and do not run; pictures once) and "Large files: search, do not read whole".
+- [x] `test:offline` waited for ever after its `lockkin` part (both runs here, 28 November 2026): the part stops the hub, then stops it again "to be sure", and `stopHub` waited for an `exit` that had already been. `stopHub` now returns when the server has exited. `HUB_TEST_ONLY=lockkin` passes in 8 s.
+- [x] `test:map` takes a suite's output left by a run cut off before the map was written (newer than the map), so one suite need not run twice.
 - [ ] Measured: MEASURED
 
 **Left.**

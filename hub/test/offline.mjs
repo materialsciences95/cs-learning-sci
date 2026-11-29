@@ -206,6 +206,9 @@ async function startHub() {
   throw new Error('the hub did not start');
 }
 async function stopHub() {
+  // Stopped already (a part that stops it, then stops it again to be sure): its 'exit' has been and would never come again,
+  // and the suite waited on it for ever (the lockkin part, 28 November 2026).
+  if (!server || server.exitCode !== null || server.signalCode !== null) return;
   const gone = new Promise((ok) => server.once('exit', ok));
   server.kill();
   await gone;
