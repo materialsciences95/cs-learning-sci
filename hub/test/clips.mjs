@@ -20,6 +20,7 @@ import { spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { covered } from './cover.mjs';   // HUB_TEST_COVER=<folder>: which code this suite runs (test:map)
 
 const here = dirname(fileURLToPath(import.meta.url)), hubDir = resolve(here, '..'), repo = resolve(hubDir, '..');
 const work = join(repo, 'server-cpp', 'build', 'clips-test'), ws = join(work, 'ws');
@@ -44,6 +45,7 @@ for (const t of [process.env.HUB_TEST_BROWSER && { executablePath: process.env.H
   try { browser = await chromium.launch({ headless: true, args, ...t }); break; } catch { /* the next */ }
 }
 if (!browser) throw new Error('no browser found');
+covered(browser, 'clips');
 let fails = 0;
 async function run(name, phone) {
   const check = (ok, what) => { if (!ok) fails++; log((ok ? 'ok    ' : 'FAIL  ') + name + ': ' + what); };
