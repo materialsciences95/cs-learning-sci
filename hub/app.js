@@ -5134,15 +5134,38 @@ async function finishUpload(op) {
 // "Tags" to begin with). What it gives goes to the dialog (offerFiles), with what the dialog held already when it was
 // "Add more files…" that asked.
 let fileAsk = { tags: [], had: [] };
-function pickFiles(tags = [], had = []) { fileAsk = { tags, had }; $('fileInput').click(); }
-$('addBtn').onclick = () => pickFiles();
-$('fileInput').onchange = (e) => {
-  const files = [...e.target.files], { tags, had } = fileAsk;
-  e.target.value = '';
+// The chooser is a new input each time, in the page and not `display: none`, as the scan's photo picker is (29
+// November 2026, asked: on the iPhone, videos and screenshots chosen from the photo library with the one hidden
+// #fileInput, kept since the page loaded, came to nothing, with nothing said; the scan's picker, made fresh each time,
+// had always worked there). Both `change` and `input` are listened to, and what is chosen is taken once. #fileInput
+// stays for the checks, which set files on it, and goes through the same `chosen`.
+let fileChooser = null;
+function pickFiles(tags = [], had = []) {
+  fileAsk = { tags, had };
+  fileChooser?.remove();
+  const i = fileChooser = el('input');
+  i.type = 'file'; i.multiple = true;
+  i.setAttribute('aria-hidden', 'true'); i.tabIndex = -1;
+  Object.assign(i.style, { position: 'fixed', left: '-1000px', top: '0', width: '1px', height: '1px', opacity: '0' });
+  let taken = false;
+  const take = () => { if (taken || !i.files?.length) return; taken = true; const files = [...i.files]; i.remove(); if (fileChooser === i) fileChooser = null; chosen(files); };
+  i.addEventListener('change', take);
+  i.addEventListener('input', take);
+  i.addEventListener('cancel', () => { fileAsk = { tags: [], had: [] }; i.remove(); });
+  document.body.append(i);
+  i.click();
+}
+// What the chooser gave: to the dialog (addOrScan), with what it held already. Anything that goes wrong is said.
+function chosen(files) {
+  const { tags, had } = fileAsk;
   fileAsk = { tags: [], had: [] };
-  const same = (a, b) => a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
-  addOrScan([...had, ...files.filter((f) => !had.some((h) => same(h, f)))], tags);
-};
+  try {
+    const same = (a, b) => a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
+    addOrScan([...had, ...files.filter((f) => !had.some((h) => same(h, f)))], tags);
+  } catch (e) { showProblem(e); }
+}
+$('addBtn').onclick = () => pickFiles();
+$('fileInput').onchange = (e) => { const files = [...e.target.files]; e.target.value = ''; chosen(files); };
 $('fileInput').addEventListener('cancel', () => { fileAsk = { tags: [], had: [] }; });
 // ---- scanning: photos of pages into one PDF ------------------------------------------------------------------------
 // Photos of printed or handwritten pages made into a PDF on this device (js/scan.js), with the words recognised on
@@ -5183,22 +5206,28 @@ async function keepOcr() {
 // with its size and "leave out"; says where they go; takes the tags to put them under (tagField); and adds them. When
 // every one is a photo it also offers one PDF of them, as a scanner would make (openScan, which takes the tags along).
 // A file over what the server takes is listed and said, and not added. `tags`: written in "Tags" to begin with.
+// Kinds of photo and video a phone makes that the hub keeps when sent but does not list (`listed` in hub.cpp lists only
+// what the reader can show everywhere: `is_media`): said in the dialog rather than left to vanish after adding.
+const unlisted = (name) => /\.(heic|heif|avif|tiff?|bmp|dng|3gp|avi|mkv|hevc)$/i.test(name || '');
 function addOrScan(files, tags = []) {
   let list = files.filter((f) => f.name.replace(/[\\/]/g, ' ').replace(/^\.+/, '').trim());
-  if (!list.length) return;
+  // Nothing usable chosen is said too (29 November 2026: a chooser that came back with nothing showed nothing).
+  if (!list.length) { if (files.length) showGate('Add files', (c) => c.append(el('p', '', `${files.length === 1 ? 'The file chosen has' : `The ${files.length} files chosen have`} no name this browser gives, so ${files.length === 1 ? 'it' : 'they'} cannot be added.`), Object.assign(el('button', 'main', 'Close'), { onclick: closeGate })), true); return; }
   const limit = Math.min(uploadLimit, 200 * 1024 * 1024), size = (n) => (n < 1 << 20 ? Math.max(1, Math.round(n / 1024)) + ' KB' : mb(n));
   const said = el('p'), rows = el('div', 'fly upFiles'), photoSays = el('p', 'sub'), tagged = tagField(tags, { says: true });
   const add = el('button', 'main', ''), scan = el('button', '', ''), more = el('button', '', 'Add more files…'), cancel = el('button', 'link', 'Cancel');
   const ok = () => list.filter((f) => f.size <= limit);
   const paint = () => {
-    const fits = ok(), big = list.length - fits.length, one = list.length === 1;
+    const fits = ok(), big = list.length - fits.length, one = list.length === 1
+    const hidden = list.filter((f) => unlisted(f.name)).length;
     said.textContent = `${one ? 'One file' : `${list.length} files`}, ${size(list.reduce((n, f) => n + f.size, 0))}. ${one ? 'It goes' : 'They go'} in the inbox${net.online ? '' : ': kept on this device now, and sent when the hub is in reach'}.`
-      + (big ? ` ${big === 1 ? 'One is' : `${big} are`} over ${mb(limit)} and will not be added: put ${big === 1 ? 'it' : 'them'} in a folder and use “Upload a folder”, which sends large files straight from the disk.` : '');
+      + (big ? ` ${big === 1 ? 'One is' : `${big} are`} over ${mb(limit)} and will not be added: put ${big === 1 ? 'it' : 'them'} in a folder and use “Upload a folder”, which sends large files straight from the disk.` : '')
+      + (hidden ? ` ${hidden === 1 ? 'One is' : `${hidden} are`} of a kind the hub keeps but does not list (${[...new Set(list.filter((f) => unlisted(f.name)).map((f) => f.name.split('.').pop().toUpperCase()))].join(', ')}), so ${hidden === 1 ? 'it' : 'they'} will not show after adding. On an iPhone, photos chosen from the photo library come as JPEG; from Files a photo stays HEIC, and can be made a PDF instead when everything chosen is a photo.` : '');
     rows.replaceChildren(...list.map((f) => {
       const row = el('div', 'upFile' + (f.size > limit ? ' big' : '')), out = el('button', 'link', 'leave out');
       out.type = 'button';
       out.onclick = () => { list = list.filter((x) => x !== f); if (list.length) paint(); else closeGate(); };
-      row.append(el('span', 'nm', f.name), el('small', '', size(f.size) + (f.size > limit ? ', too large' : '')), ...(one ? [] : [out]));
+      row.append(el('span', 'nm', f.name), el('small', '', size(f.size) + (f.size > limit ? ', too large' : '') + (unlisted(f.name) ? ', kept but not listed' : '')), ...(one ? [] : [out]));
       return row;
     }));
     add.textContent = fits.length === 1 ? (one ? 'Add it' : 'Add the one that fits') : `Add ${fits.length} files`;

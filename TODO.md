@@ -1,3 +1,14 @@
+## Files from an iPhone's photo library through "Add files…" (29 November 2026, asked; `REVIEW.md` 229)
+
+Asked: "Does the phone pwa / hub in general take videos and heic / photo library items from ios? Tried twice and it just didnt respond at all", then "picked downloaded tiktok vids and screenshots".
+
+- [x] The chooser is a new input each time, in the page, not `display: none` (`pickFiles`, `chosen` in `app.js`), as the scan's photo picker that works on the iPhone; `#fileInput` stays for the checks and goes through `chosen`.
+- [x] A chooser that gives files with no names says so (`addOrScan`), never nothing.
+- [x] Kinds the hub keeps but does not list (HEIC, HEIF, AVIF, TIFF, BMP, DNG, 3GP, AVI, MKV: `unlisted`) are named in the dialog, with what to do on an iPhone.
+- [x] `test:offline` part `chooser` (Chromium and as an iPhone, the hub's process stopped).
+- [ ] Seen on the iPhone: pick a video and a screenshot from Photos through "+" → "Add files…" and see the dialog. If it still does not come up, look at iOS ending the page while it prepares a large video.
+- [ ] HEIC listed and shown where the browser can (Safari): a decision first, since Chromium cannot show it and `isImage` is read everywhere; or made a JPEG on the device when added, as a note's photo is.
+
 ## Only the necessary checks, per thread (28 November 2026, asked)
 
 Asked: "Need a thread dedicated to sorting out the testing suites, to reduce the amount of time running tests per feature, per thread we make here as it expends usage and has to be managed. Theres already a command to start doing this, but evaluate it and see where else this general issue whether its testing or something else is contributing to this. The testing is necessary but I only want to run the necessary tests, even on ultracode multi-agent independent review mode." The rules threads follow are in `CLAUDE.md`, "Checks: only what a change needs" and "Large files: search, do not read whole".
