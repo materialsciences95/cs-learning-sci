@@ -59,23 +59,33 @@ export function flacPicture(b) {
   return picture(b.subarray(at + 4, at + 4 + n));
 }
 const fromBase64 = (s) => { try { const t = atob(s); const b = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) b[i] = t.charCodeAt(i); return b; } catch { return null; } };
-// The artwork in the first `b` bytes of an Ogg file: a picture, null if it has none, or { more: n } when its comment
-// goes on past what was read (read n bytes and ask again).
+// The artwork in the first `b` bytes of an Ogg file: a picture (the front cover, picture type 3, if there is one; else
+// the first), null if it has none, or { more: n } when a comment goes on past what was read before any picture was
+// found (read n bytes and ask again). Until 28 November 2026 the first picture was taken, whatever its type.
 export function oggPicture(b, whole) {
   const p = oggPayload(b), key = 'metadata_block_picture=';
+  let first = null;
   for (let i = 0; i + key.length < p.length; i++) {
     if ((p[i] | 0x20) !== 0x6d) continue;   // "m" or "M"
     if (ascii(p, i, key.length).toLowerCase() !== key) continue;
     const n = u32le(p, i - 4), end = i + n;
-    if (end > p.length) return whole ? null : { more: Math.ceil(b.length + (end - p.length) * 1.05) + 65536 };
+    if (end > p.length) return first || (whole ? null : { more: Math.ceil(b.length + (end - p.length) * 1.05) + 65536 });
     const block = fromBase64(text(p, i + key.length, n - key.length).replace(/\s/g, ''));
-    return block ? flacPicture(block) : null;
+    const pic = block && block.length >= 4 ? flacPicture(block) : null;
+    if (pic && u32(block, 0) === 3) return pic;
+    first ||= pic;
+    i = end - 1;
   }
-  return null;
+  return first;
 }
 // The artwork inside a sound file: { type, bytes } or null. `read(start, end)` gives the bytes from start up to end
-// (fewer at the end of the file); `size` is the file's length, or null where it is not known yet.
-export async function audioArt(read, size) {
+// (fewer at the end of the file); `size` is the file's length, or null where it is not known yet, or a function that
+// says it as it is known (a reader learns it with its first answer: passed as a number, it stayed the null it began as
+// and no walk below was bounded by it, 28 November 2026). The walks over boxes, chunks and blocks are bounded in steps
+// too, as the details' are (meta.js), so a damaged file of many small chunks is not read a piece at a time to its end.
+const ART_STEPS = 256;
+export async function audioArt(read, size0) {
+  const sz = typeof size0 === 'function' ? size0 : () => size0;
   const head = await read(0, 65536);
   if (head.length < 12) return null;
   let first = null;
@@ -86,7 +96,7 @@ export async function audioArt(read, size) {
     return id3Picture(n <= head.length ? head : await read(0, n));
   }
   if (ascii(head, 4, 4) === 'ftyp') {
-    for (let at = 0; size == null || at + 8 <= size;) {
+    for (let at = 0, steps = 0; (sz() == null || at + 8 <= sz()) && steps++ < ART_STEPS;) {
       const h = at + 16 <= head.length ? head.subarray(at, at + 16) : await read(at, at + 16);
       if (h.length < 8) return null;
       let n = u32(h, 0);
@@ -100,14 +110,14 @@ export async function audioArt(read, size) {
   if (sig === 'OggS') {
     let b = head, asked = 65536;
     for (;;) {
-      const got = oggPicture(b, b.length < asked || (size != null && b.length >= size));
+      const got = oggPicture(b, b.length < asked || (sz() != null && b.length >= sz()));
       if (!got || !got.more) return got;
       if (got.more > MAX_TAG || got.more <= b.length) return null;
       b = await read(0, (asked = got.more));
     }
   }
   if (sig === 'RIFF' && ascii(head, 8, 4) === 'WAVE') {   // an ID3 tag in a chunk of its own ("id3 ")
-    for (let at = 12; size == null || at + 8 <= size;) {
+    for (let at = 12, steps = 0; (sz() == null || at + 8 <= sz()) && steps++ < ART_STEPS;) {
       const h = at + 8 <= head.length ? head.subarray(at, at + 8) : await read(at, at + 8);
       if (h.length < 8) return null;
       const id = ascii(h, 0, 4).toLowerCase(), n = u32le(h, 4);
@@ -116,7 +126,7 @@ export async function audioArt(read, size) {
     }
   }
   if (sig === 'FORM' && /^AIF[FC]$/.test(ascii(head, 8, 4))) {   // AIFF: the same, its chunk "ID3 " and its lengths the other way round
-    for (let at = 12; size == null || at + 8 <= size;) {
+    for (let at = 12, steps = 0; (sz() == null || at + 8 <= sz()) && steps++ < ART_STEPS;) {
       const h = at + 8 <= head.length ? head.subarray(at, at + 8) : await read(at, at + 8);
       if (h.length < 8) return null;
       const id = ascii(h, 0, 4).toLowerCase(), n = u32(h, 4);
@@ -125,7 +135,7 @@ export async function audioArt(read, size) {
     }
   }
   if (sig === 'fLaC') {   // FLAC: blocks of metadata before the sound, each a byte of kind (its top bit: the last) and three of length
-    for (let at = 4; size == null || at + 4 <= size;) {
+    for (let at = 4, steps = 0; (sz() == null || at + 4 <= sz()) && steps++ < ART_STEPS;) {
       const h = at + 4 <= head.length ? head.subarray(at, at + 4) : await read(at, at + 4);
       if (h.length < 4) return null;
       const n = (h[1] << 16) | (h[2] << 8) | h[3];
@@ -133,7 +143,7 @@ export async function audioArt(read, size) {
         if (n > MAX_TAG) return null;
         const b = at + 4 + n <= head.length ? head.subarray(at + 4, at + 4 + n) : await read(at + 4, at + 4 + n);
         const pic = b.length >= n ? flacPicture(b) : null;
-        if (pic && (u32(b, 0) === 3 || h[0] & 0x80)) return pic;
+        if (pic && u32(b, 0) === 3) return pic;   // the front cover; any other only if none comes (the last block's was taken over an earlier one before)
         first ||= pic;
       }
       if (h[0] & 0x80) break;

@@ -109,6 +109,19 @@ got = await audioArt(reader(flacBig).read, flacBig.length);
 check(same(got?.bytes, big), 'FLAC: a picture past the first 64 KB read, and one that is not a front cover when it is the only one');
 got = await audioArt(reader(cat(enc('fLaC'), block(0, true, new Uint8Array(34)), audio)).read, 400042);
 check(got === null, 'FLAC with no picture: none');
+// 28 November 2026: of two that are not the front cover, the first, not the last block's; a size learnt as it is read.
+const flacTwo = cat(enc('fLaC'), block(0, false, new Uint8Array(34)), block(6, false, nativePic(4, jpeg('flac-a'))), block(6, true, nativePic(5, jpeg('flac-b'))), audio);
+got = await audioArt(reader(flacTwo).read, flacTwo.length);
+check(same(got?.bytes, jpeg('flac-a')), 'FLAC: of two pictures neither the front cover, the first');
+{ const rr = reader(flac), known = { size: null }; got = await audioArt(async (s0, e) => { const b = await rr.read(s0, e); known.size = flac.length; return b; }, () => known.size); check(same(got?.bytes, jpeg('flac-front')), 'the file\'s length may be given as it becomes known'); }
+// Ogg: two pictures, the front cover second: the front cover.
+{
+  const pic = (kind, tag) => 'METADATA_BLOCK_PICTURE=' + Buffer.from(cat(be(kind), be(10), enc('image/jpeg'), be(0), be(1), be(1), be(24), be(0), be(jpeg(tag).length), jpeg(tag))).toString('base64');
+  const pk = cat(new Uint8Array([3]), enc('vorbis'), comment('hub'), le(2), comment(pic(4, 'ogg-back')), comment(pic(3, 'ogg-front')), new Uint8Array([1]));
+  const two = cat(page(cat(new Uint8Array([1]), enc('vorbis'), new Uint8Array(23)), 9, true), page(pk, 9, true), audio);
+  got = await audioArt(reader(two).read, two.length);
+  check(same(got?.bytes, jpeg('ogg-front')), `Ogg: of two pictures, the front cover, though it comes second`);
+}
 check(await audioArt(reader(audio).read, audio.length) === null, 'no tag at all: none');
 check(pictureType(enc('GIF89a')) === 'image/gif' && pictureType(enc('hello')) === '', 'a picture is known by its bytes');
 

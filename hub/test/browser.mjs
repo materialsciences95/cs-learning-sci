@@ -3124,17 +3124,17 @@ const checks = [
     const saved = () => p.evaluate(() => JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.includes('queue:'))) || 'null'));
     // The queue button is one button with a menu (14 November 2026): "Play next" or "Add last".
     const queueIt = async (path) => { await p.evaluate((x) => document.querySelector(`[data-q="${x}"]`)?.click(), path); await until(p, () => !document.getElementById('trackFly').hidden); await p.locator('#trackFly .item', { hasText: 'Add last' }).click(); };
-    if (!(await p.evaluate(() => document.querySelector('[data-q="media/quiet2.wav"]')))) await p.getByText('show as a flat list').click();
+    await until(p, () => document.querySelector('[data-q="media/quiet2.wav"]'));   // a line of the Music page's "Every track" (28 November 2026)
     await queueIt(b); await queueIt(a);
     let q = await saved();
     check(t, q?.list.join() === [b, a].join() && !q.shuffled, `queued in the order pressed (${JSON.stringify(q?.list)})`);
     await p.click('.player .pl-shuf');
     await until(p, () => !document.getElementById('queueFly').hidden);
-    await p.locator('#queueFly .seg button', { hasText: 'On' }).click();
+    await p.locator('#queueFly .seg button', { hasText: /^On$/ }).click();
     q = await saved();
     check(t, q.shuffled && q.unshuffled.join() === [b, a].join() && await p.getAttribute('.player .pl-shuf', 'aria-pressed') === 'true', 'shuffle on: the button says so, and the order before is kept');
     check(t, await p.locator('#queueFly .item', { hasText: 'Shuffle again' }).isVisible(), '  the flyout stays, with "shuffle again"');
-    await p.locator('#queueFly .seg button', { hasText: 'Off' }).click();
+    await p.locator('#queueFly .seg button', { hasText: /^Off$/ }).click();
     q = await saved();
     check(t, !q.shuffled && q.list.join() === [b, a].join(), `off puts the queue back in its order (${JSON.stringify(q.list)})`);
     await p.keyboard.press('Escape');
@@ -3146,9 +3146,9 @@ const checks = [
     await p.click('#mini .mini-qh .qclear');
     check(t, (await saved()).list.length === 0, 'the sidebar\'s "clear" beside "Up next" too');
     await p.click('#mini .pl-shuf');
-    await p.locator('#queueFly .seg button', { hasText: 'On' }).click();
+    await p.locator('#queueFly .seg button', { hasText: /^On$/ }).click();
     const all = (await saved()).list.length;
-    await p.locator('#queueFly .seg button', { hasText: 'Off' }).click();
+    await p.locator('#queueFly .seg button', { hasText: /^Off$/ }).click();
     check(t, all >= 2 && (await saved()).list.length === 0, `shuffle with nothing queued queues every track (${all}); off goes back to none queued`);
   }],
 
@@ -5996,6 +5996,31 @@ const checks = [
     check(t, (await p.evaluate(() => document.getElementById('gate').hidden)) && !(await p.evaluate(() => document.querySelector('.homeSync'))), '  and nothing is left to ask: no "Sync" line on the front page');
     const left = await api('/api/config');
     await api('/api/config', 'PUT', { base: left.rev, collections: left.collections.filter((x) => !/^sy/.test(x.id) && !/Shelf here/.test(x.name)) });   // as it was before this check
+  }],
+  ['music sticky bar', async (t) => {
+    // 28 November 2026, asked: the small bar that sticks over the Music page once the player is scrolled away has ten
+    // seconds back and forward too, in the player's own order (fillStick).
+    for (const [name, opts] of [['a computer', COMPUTER], ['a phone', PHONE]]) {
+      const p = await page(t, opts);
+      await open(p, 'media/quiet.wav');
+      await until(p, () => document.querySelector('.pane.active .musicStick') && document.querySelector('.pane.active .player.inPage'), null, 15000);
+      await until(p, () => { const sc = document.querySelector('.pane.active .scroller'); if (!sc) return false; sc.scrollTop = sc.scrollHeight; sc.dispatchEvent(new Event('scroll')); return document.querySelector('.pane.active .musicStick.on'); }, null, 10000);
+      const bar = await p.evaluate(() => { const b = document.querySelector('.pane.active .musicStick .mstick'), r = b.getBoundingClientRect(); return { labels: [...b.querySelectorAll('button.ic')].map((x) => x.getAttribute('aria-label') || x.title), seen: [...b.querySelectorAll('button.ic')].every((x) => { const q = x.getBoundingClientRect(); return q.width >= 20 && q.right <= r.right + 1 && q.left >= r.left - 1; }), name: b.querySelector('.mwords').getBoundingClientRect().width }; });
+      const order = bar.labels.map((l) => (/^Back ten/.test(l) ? 'back10' : /^Forward ten/.test(l) ? 'on10' : /^Next/.test(l) ? 'next' : /^Back to the start/.test(l) ? 'prev' : /^Play|^Pause/.test(l) ? 'play' : l));
+      check(t, order.join() === 'prev,back10,play,on10,next' && bar.seen && bar.name > 40, `${name}: the sticky bar has previous, ten seconds back, play, ten seconds on, next, all inside it, the name still readable (${order.join()}; name ${Math.round(bar.name)} px)`);
+      // The place, as the large player says it ("0:03 / 0:20"): the sound element is the player's own, not in the page.
+      const at = () => p.evaluate(() => { const m = /^(\d+):(\d\d)/.exec(document.querySelector('.pane.active .player.inPage .pl-time')?.textContent || ''); return m ? +m[1] * 60 + +m[2] : -1; });
+      const press = (re) => p.evaluate((re) => [...document.querySelectorAll('.pane.active .musicStick .mstick button.ic')].find((x) => new RegExp(re).test(x.getAttribute('aria-label') || x.title)).click(), re);
+      await until(p, () => /\/ 0:2\d/.test(document.querySelector('.pane.active .player.inPage .pl-time')?.textContent || ''), null, 15000);   // its length known
+      const before = await at();
+      await press('^Forward ten');
+      await until(p, (b) => { const m = /^(\d+):(\d\d)/.exec(document.querySelector('.pane.active .player.inPage .pl-time')?.textContent || ''); return m && +m[1] * 60 + +m[2] >= b + 9; }, before, 5000).catch(() => {});
+      const after = await at();
+      await press('^Back ten');
+      await until(p, (b) => { const m = /^(\d+):(\d\d)/.exec(document.querySelector('.pane.active .player.inPage .pl-time')?.textContent || ''); return m && +m[1] * 60 + +m[2] <= b + 1; }, before, 5000).catch(() => {});
+      const back = await at();
+      check(t, after - before >= 9 && after - before <= 11 && back - before <= 1 && back >= 0, `  ten seconds on moves the place by ten, and back brings it back (${before} s → ${after} s → ${back} s)`);
+    }
   }],
   ['details, the Music page, the Studio', async (t) => {
     // ORGANIZATION.md, step 6: what a track says of itself read on the device and kept on the hub; an edit written once

@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=internallinks,scanned,edited,added,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
+// HUB_TEST_ONLY=internallinks,chooser,scanned,edited,added,heldup,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -366,13 +366,13 @@ async function run(name, userAgent, roomToo) {
   // was rewrapped as WAV on the device and read; the copy itself is still the AIFF, byte for byte.
   {
     // The player holds the track before (what was heard last is made ready again): this one is pressed in its list.
-    if (!(await p.evaluate(() => !!document.querySelector('.pane.active .track[data-path="kept/tone.aiff"]')))) await p.evaluate(() => [...document.querySelectorAll('.pane.active .qlink')].find((b) => b.textContent === 'show as a flat list')?.click());
-    await until(() => document.querySelector('.pane.active .track[data-path="kept/tone.aiff"]'), null, 10000).catch(() => {});
-    await p.evaluate(() => document.querySelector('.pane.active .track[data-path="kept/tone.aiff"]')?.click());
+    // A track's page is the Music page (28 November 2026): the track is a line of its "Every track" table.
+    await until(() => document.querySelector('.pane.active tr[data-path="kept/tone.aiff"]'), null, 10000).catch(() => {});
+    await p.evaluate(() => document.querySelector('.pane.active tr[data-path="kept/tone.aiff"]')?.click());
     await until(() => / \/ 0:02/.test(document.querySelector('.pane.active .pl-time')?.textContent || ''), null, 15000).catch(() => {});
     const now = await p.evaluate(() => ({ now: document.querySelector('.pane.active .now')?.textContent, time: document.querySelector('.pane.active .pl-time')?.textContent }));
     check(/tone/.test(now.now || '') && / \/ 0:02/.test(now.time || ''), `a kept AIFF file plays from this device, its length read (rewrapped as WAV here: this browser does not decode AIFF) (${JSON.stringify(now)})`);
-    await p.evaluate(() => document.querySelector('.pane.active .track[data-path="kept/quiet.wav"]')?.click());   // back to the track the checks below go on with
+    await p.evaluate(() => document.querySelector('.pane.active tr[data-path="kept/quiet.wav"]')?.click());   // back to the track the checks below go on with
     await until(() => / \/ 0:03/.test(document.querySelector('.pane.active .pl-time')?.textContent || ''), null, 15000).catch(() => {});
     await p.evaluate(() => { const b = document.querySelector('.pane.active .player .pl-play'); if (b && /pause/i.test(b.title || b.getAttribute('aria-label') || '')) b.click(); });
     const want = createHash('sha256').update(readFileSync(join(ws, 'kept', 'tone.aiff'))).digest('hex');
@@ -464,7 +464,7 @@ async function run(name, userAgent, roomToo) {
       ['README.md', () => document.querySelector('#panes article h2'), 'doc', (o) => o.lines.length > 1 && /headings/.test(o.says) && /% through/.test(o.says), 'a document: its headings, how many, and how far in'],
       ['kept/paper.pdf', () => /Offline page 1/.test(document.querySelector('.pdftext')?.textContent || ''), 'pdf', (o) => o.lines.length === 3 && o.here === 'Page 1' && /page 1 of 3/.test(o.says), 'a PDF: its pages, at the one being read'],
       ['kept/photo.png', () => [...document.querySelectorAll('#panes img')].some((i) => i.complete && i.naturalWidth > 0), 'picture', (o) => o.here === 'photo.png' && o.lines.includes('paper.pdf') && /in its folder/.test(o.says), 'a picture: what is beside it in its folder'],
-      ['kept/quiet.wav', () => /0:00 \/ 0:03/.test(document.getElementById('panes').innerText), 'audio', (o) => o.lines.includes('All tracks') && /0:03/.test(o.says), 'the player: the track it has, and every track by folder'],
+      ['kept/quiet.wav', () => /0:00 \/ 0:03/.test(document.getElementById('panes').innerText), 'audio', (o) => o.lines.includes('Queue') && o.lines.includes('Every track') && /0:03/.test(o.says), 'the player: the track it has, its queue and the Music page under it (every track)'],
       [bookPage, () => document.querySelector('#panes iframe'), 'book', (o) => o.lines.length > 1 && /part \d+ of \d+/.test(o.says), 'a book: its parts'],
     ]) {
       const o = await outline(path, ready).catch((e) => ({ error: String(e).slice(0, 120) }));
@@ -613,6 +613,58 @@ async function outOfRoom() {
 
   await stopHub();
 }
+// Files chosen through "+" → "Add files…" (29 November 2026, asked: an iPhone's videos and screenshots chosen from the
+// photo library came to nothing, with nothing said): the chooser is a new input each time, in the page, and what it
+// gives reaches the dialog, which lists a video, a screenshot and a HEIC photo, says the HEIC is kept but not listed,
+// and holds what is added on this device with the hub's process stopped. Chromium at a phone's size; not the iPhone.
+async function chooserOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  rmSync(join(ws, 'inbox'), { recursive: true, force: true });
+  await startHub();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async () => { await p.goto(base + '/'); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  await start();
+  await p.evaluate(() => navigator.serviceWorker.ready);
+  if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+  await p.waitForTimeout(1000);
+  await stopHub();
+  await start();
+  const pickAgain = async (files) => {
+    await p.evaluate(() => document.getElementById('newBtn').click());
+    await until(() => !document.getElementById('itemMenu').hidden);
+    const [chooser] = await Promise.all([p.waitForEvent('filechooser'), p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Add files…').click())]);
+    const fresh = await p.evaluate(() => { const i = [...document.querySelectorAll('body > input[type=file]')].filter((x) => x.id !== 'fileInput'); return i.length === 1 && getComputedStyle(i[0]).display !== 'none'; });
+    await chooser.setFiles(files);
+    return fresh;
+  };
+  const video = { name: 'tiktok 7301.mp4', mimeType: 'video/mp4', buffer: Buffer.concat([Buffer.from('\0\0\0\x18ftypmp42'), Buffer.alloc(4096, 1)]) };
+  const shot = { name: 'IMG_0412.PNG', mimeType: 'image/png', buffer: Buffer.concat([Buffer.from(PNG, 'base64'), Buffer.from('a screenshot')]) };
+  const heic = { name: 'IMG_0413.HEIC', mimeType: 'image/heic', buffer: Buffer.alloc(2048, 3) };
+  const fresh = await pickAgain([video, shot, heic]);
+  check(fresh, 'the chooser is a new input in the page, not display: none');
+  let ok = true;
+  try { await until(() => !document.getElementById('gate').hidden && document.querySelectorAll('#gate .upFile').length === 3); } catch { ok = false; }
+  const says = await p.evaluate(() => document.getElementById('gate').innerText.replace(/\s+/g, ' '));
+  check(ok, `a video, a screenshot and a HEIC photo chosen reach the dialog (${JSON.stringify(says.slice(0, 300))})`);
+  check(/kept but not listed/.test(says) && /HEIC/.test(says) && /kept on this device now/.test(says), 'the dialog says the HEIC is kept but not listed, and that they are kept here while the hub is away');
+  await p.evaluate(() => document.querySelector('#gate button.main').click());
+  const waiting = () => p.evaluate(async () => { const { store } = await import('/local.js'); return (store.get('pending:' + store.get('hub:config')?.root) || []).map((f) => f.path).sort(); });
+  for (let i = 0; i < 60 && (await waiting()).length < 3; i++) await p.waitForTimeout(250);
+  const held = await waiting();
+  check(held.includes('inbox/tiktok 7301.mp4') && held.includes('inbox/IMG_0412.PNG'), `the video and the screenshot are held on this device to be sent (${held.join(', ')})`);
+  const back = await p.evaluate(async () => { const { idb, store } = await import('/local.js'); const r = await idb.get('files', store.get('hub:config')?.root + '|inbox/tiktok 7301.mp4'); return r?.blob ? (await r.blob.arrayBuffer()).byteLength : null; }).catch((e) => String(e));
+  check(back === video.buffer.length, `and the video reads back from this device's storage (${back})`);
+  // A second time: the chooser before has gone, and a new one works the same.
+  await pickAgain([{ ...shot, name: 'IMG_0414.PNG', buffer: Buffer.concat([shot.buffer, Buffer.from('2')]) }]);
+  let again = true;
+  try { await until(() => !document.getElementById('gate').hidden && document.querySelectorAll('#gate .upFile').length === 1); } catch { again = false; }
+  check(again, 'chosen a second time, the files reach the dialog again');
+  await ctx.close();
+}
 // Files added with the hub out of reach (the + button): held on this device, opened from there at once, still there after
 // a reload, and sent by themselves once the hub answers again; then still on this device, as kept copies. While away,
 // another device put a different file under one of their names in the inbox, and the same file under another: the
@@ -690,6 +742,110 @@ async function addedOffline(name, userAgent) {
   await allOpen('after it was sent, with the hub off again', { md: 'inbox/memo.md', pdf: 'inbox/paper.pdf', png: 'inbox/clash 2.png', wav: 'inbox/same.wav' });
   await ctx.close();
   rmSync(join(ws, 'inbox'), { recursive: true, force: true });   // the runs after this one keep the sample as it was
+}
+// Uploads held until the hub answers (part "heldup", 28 November 2026, asked: "Upload from desktop and hold until
+// connected to the server … just hold until ready to sync"): on a computer, with the hub's process stopped, a folder is
+// uploaded through the folder chooser and a file of the hub is updated from its menu. Both are kept on this device (read
+// back), listed and openable from here, marked ↑, and kept through a reload; once the hub is back, nothing pressed, the
+// files are on it, the folder has its front page and its tag (the copy the hub had elsewhere under the tag where it
+// is), the new version is beside the old one and the two are said to be versions, and nothing is left waiting.
+async function heldUploadOff(name) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  rmSync(join(ws, 'Held trip'), { recursive: true, force: true });
+  rmSync(join(ws, 'updates'), { recursive: true, force: true });
+  rmSync(join(ws, 'elsewhere'), { recursive: true, force: true });
+  mkdirSync(join(ws, 'updates'), { recursive: true });
+  mkdirSync(join(ws, 'elsewhere'), { recursive: true });
+  writeFileSync(join(ws, 'updates', 'plan.md'), '# Plan\n\nThe first.\n');
+  const DUP = '# The same bytes\n\nAlready on the hub, elsewhere.\n';
+  writeFileSync(join(ws, 'elsewhere', 'dup-held.md'), DUP);
+  const src = join(work, 'held-src', 'Held trip');
+  rmSync(join(work, 'held-src'), { recursive: true, force: true });
+  const files = [['readme.md', '# Trip notes\n\nWritten before the train.\n'], ['day 1/a.md', '# Day one\n\nThe coast.\n'], ['day 2/b.md', '# Day two\n\nThe hills.\n'], ['dup.md', DUP]];
+  for (const [rel, text] of files) { mkdirSync(dirname(join(src, rel)), { recursive: true }); writeFileSync(join(src, rel), text); }
+  await startHub();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'allow' });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  await p.addInitScript(() => { delete window.showOpenFilePicker; });   // the chooser every browser has, so the check can answer it
+  await start('updates/plan.md');
+  await p.evaluate(() => navigator.serviceWorker.ready);
+  if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start('updates/plan.md');
+  // The hub had elsewhere/dup-held.md hashed before it goes (its pass runs at start, --index-settle 0).
+  for (let i = 0; i < 50; i++) { const ix = await fetch(base + '/api/index').then((r) => r.json()).catch(() => null); if (ix && !ix.busy && ix.whole) break; await p.waitForTimeout(200); }
+  await stopHub();
+
+  // A folder uploaded with the hub off.
+  await start();
+  await p.setInputFiles('#folderInput', src);
+  await until(() => !document.getElementById('gate').hidden && document.querySelector('#gate button.main'));
+  const says = await p.evaluate(() => document.querySelector('#gate p').textContent);
+  check(/out of reach: they are kept on this device/.test(says), `the upload's dialog says the files will be kept here and sent when the hub answers (${says})`);
+  await p.click('#gate button.main');
+  await until(() => /kept on this device and sent/.test(document.getElementById('gate').textContent) && [...document.querySelectorAll('#gate button.main')].some((b) => b.textContent === 'OK'), null, 20000)
+    .then(() => check(true, 'pressed, it says they are kept on this device, to be sent when the hub answers'), async () => check(false, 'pressed, it says they are kept on this device  [' + (await p.evaluate(() => document.getElementById('gate').textContent)).slice(0, 300) + ']'));
+  await p.evaluate(() => [...document.querySelectorAll('#gate button.main')].find((b) => b.textContent === 'OK')?.click());
+  const waiting = () => p.evaluate(async () => { const { store } = await import('/local.js'); const root = store.get('hub:config')?.root; return { pending: (store.get('pending:' + root) || []).map((f) => f.path).sort(), outbox: (store.get('outbox:' + root) || []).map((o) => o.kind) }; });
+  let w = await waiting();
+  check(w.pending.join() === 'Held trip/day 1/a.md,Held trip/day 2/b.md,Held trip/dup.md,Held trip/readme.md' && w.outbox.join() === 'file,file,file,file,upload', `the four files are held, and after them what follows the upload (${w.pending.join(', ')} | ${w.outbox.join(',')})`);
+
+  // A file updated from its menu with the hub off.
+  await start('updates/plan.md');
+  await until(() => document.querySelector('.pane .tab.active'));
+  const tab = p.locator('.pane .tab.active').first(), box = await tab.boundingBox();
+  await p.mouse.move(box.x + 8, box.y + box.height / 2);
+  await until(() => !document.getElementById('itemDots').hidden);
+  await p.locator('#itemDots').click();
+  await until(() => !document.getElementById('itemMenu').hidden);
+  const lines = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
+  check(lines.includes('Update from this device…'), `with the hub off, a file's menu still has "Update from this device…"`);
+  if (lines.includes('Update from this device…')) {
+    const [chooser] = await Promise.all([p.waitForEvent('filechooser'), p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Update from this device…').click())]);
+    await chooser.setFiles([{ name: 'plan.md', mimeType: 'text/markdown', buffer: Buffer.from('# Plan\n\nThe second, written offline.\n') }]);
+    await until(() => /kept on this device and sent when it answers/.test(document.getElementById('gate').textContent), null, 10000)
+      .then(() => check(true, 'the new version is kept on this device, to go beside the old one when the hub answers'), async () => check(false, 'the new version is kept on this device  [' + (await p.evaluate(() => document.getElementById('gate').textContent)).slice(0, 300) + ']'));
+    await p.evaluate(() => document.querySelector('#gate button.main')?.click());
+  }
+
+  // The app closed and opened again, the hub still off: all of it is still here, and opens.
+  await start();
+  w = await waiting();
+  check(w.pending.length === 5 && w.outbox.filter((k) => k === 'upload').length === 2, `after a reload, still held (${w.pending.join(', ')} | ${w.outbox.join(',')})`);
+  const opens = async (path, re, what) => {
+    try { await p.goto(base + '/?doc=' + encodeURIComponent(path)); await until((r) => new RegExp(r).test(document.querySelector('#panes article')?.textContent || ''), re.source, 20000); check(true, what); }
+    catch { check(false, what + '  [' + ((await p.evaluate(() => document.getElementById('panes')?.innerText.slice(0, 160)).catch(() => '')) || '').replace(/\s+/g, ' ') + ']'); }
+  };
+  await opens('Held trip/day 2/b.md', /The hills/, 'with the hub off, a file of the folder held opens from this device');
+  await opens('updates/plan 2.md', /written offline/, 'and so does the new version held');
+  const marked = await p.evaluate(() => document.querySelectorAll('#tree .st.wait').length);
+  check(marked >= 1, `the held files are marked as waiting in the list (${marked} marks)`);
+
+  // The hub back: nothing pressed.
+  await startHub();
+  const onHub = (n) => { try { return readFileSync(join(ws, n), 'utf8'); } catch { return null; } };
+  const arrived = () => files.filter(([rel]) => rel !== 'dup.md').every(([rel, text]) => onHub('Held trip/' + rel) === text) && onHub('updates/plan 2.md')?.includes('written offline');
+  for (let i = 0; i < 160 && !arrived(); i++) await p.waitForTimeout(250);
+  check(arrived(), 'once the hub is back, every file held is on it, as it was, without anything pressed');
+  check(onHub('updates/plan.md') === '# Plan\n\nThe first.\n', 'the file updated was not written over: the new one is beside it');
+  check(onHub('Held trip/dup.md') === null, 'the file the hub had elsewhere was not written again');
+  let cfg = null;
+  const of = (t) => (cfg?.tags?.find((g) => g.tag.toLowerCase() === t)?.items || []).map((x) => x.target).sort().join();
+  const done = () => onHub('Held trip/FRONTPAGE.md') && of('held-trip').includes('Held%20trip/') && of('held-trip').includes('elsewhere/dup-held.md') && (cfg?.alike?.same || []).some((s) => s.includes('updates/plan.md') && s.includes('updates/plan 2.md'));
+  for (let i = 0; i < 80 && !done(); i++) { await p.waitForTimeout(250); cfg = await fetch(base + '/api/config').then((r) => r.json()).catch(() => null); }
+  check(/Trip notes/.test(onHub('Held trip/FRONTPAGE.md') || ''), 'the folder has its front page, a copy of its readme, as the dialog had it');
+  check(of('held-trip').includes('Held%20trip/') && of('held-trip').includes('elsewhere/dup-held.md'), `its tag holds the folder, and the copy the hub had elsewhere where it is (${of('held-trip')})`);
+  check((cfg?.alike?.same || []).some((s) => s.includes('updates/plan.md') && s.includes('updates/plan 2.md')), 'the new version and the old are said to be versions of one document');
+  for (let i = 0; i < 40 && (await waiting()).outbox.length; i++) await p.waitForTimeout(250);
+  w = await waiting();
+  check(!w.outbox.length && !w.pending.length, `nothing is left waiting (${w.outbox.join(',')})`);
+  const refusedNow = await p.evaluate(async () => { const { store } = await import('/local.js'); return store.get('refused:' + store.get('hub:config')?.root) || []; });
+  check(!refusedNow.length, `nothing was refused (${JSON.stringify(refusedNow).slice(0, 200)})`);
+  await ctx.close();
+  await stopHub();
+  for (const d of ['Held trip', 'updates', 'elsewhere']) rmSync(join(ws, d), { recursive: true, force: true });   // the runs after this one keep the sample as it was
 }
 // Pages scanned into a PDF (openScan in app.js, js/scan.js): with the hub in reach, two photos of printed pages chosen
 // through the scan button are made one PDF whose words are its text, and text recognition is kept on this device on
@@ -1899,10 +2055,9 @@ async function heldOff(name, userAgent) {
   const plays = async (path, len, what) => {
     try {
       await p.goto(base + '/?doc=' + encodeURIComponent(path));
-      await until(() => document.querySelector('.pane.active .track, .pane.active .pl-time'), null, 20000);
-      if (!(await p.evaluate((x) => !!document.querySelector(`.pane.active .track[data-path="${x}"]`), path))) await p.evaluate(() => [...document.querySelectorAll('.pane.active .qlink')].find((b) => b.textContent === 'show as a flat list')?.click());
-      await until((x) => document.querySelector(`.pane.active .track[data-path="${x}"]`), path, 10000).catch(() => {});
-      await p.evaluate((x) => document.querySelector(`.pane.active .track[data-path="${x}"]`)?.click(), path);
+      await until(() => document.querySelector('.pane.active tr[data-path], .pane.active .pl-time'), null, 20000);
+      await until((x) => document.querySelector(`.pane.active tr[data-path="${x}"]`), path, 10000).catch(() => {});
+      await p.evaluate((x) => document.querySelector(`.pane.active tr[data-path="${x}"]`)?.click(), path);
       await until(([x, l]) => document.querySelector('.pane.active .now')?.textContent.includes(x.split('/').pop()) && document.querySelector('.pane.active .pl-time')?.textContent.endsWith(' / ' + l), [path, len], 15000);
       check(true, what);
     } catch { check(false, what + '  [' + ((await p.evaluate(() => ({ now: document.querySelector('.pane.active .now')?.textContent, time: document.querySelector('.pane.active .pl-time')?.textContent })).catch(() => ({}))) && JSON.stringify(await p.evaluate(() => ({ now: document.querySelector('.pane.active .now')?.textContent, time: document.querySelector('.pane.active .pl-time')?.textContent })).catch(() => ({})))) + ']'); }
@@ -3370,6 +3525,9 @@ async function qbarOff(name, userAgent) {
     const m1 = await tabLines();
     check(first.swipe.join() === 'false,true' && !first.arrowsShown && m1.length === 2 && m1[0].off && m1[0].t === '‹ Tab before' && !m1[1].off && m1[1].t === 'Next tab › · 1',
       `on the first of two tabs, ‹ › are not in the row but ⋯'s first lines: "Tab before" greyed, "Next tab" says 1; a faint › beside the name (${JSON.stringify({ m1, swipe: first.swipe, arrows: first.arrowsShown })})`);
+    // The other tabs are one line, not a line each (28 November 2026, asked; REVIEW.md 223).
+    const all1 = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
+    check(!all1.some((t) => /^Tab: /.test(t)) && all1.filter((t) => /^Other tabs · 1…$/.test(t)).length === 1, `⋯ has one "Other tabs · 1…" line and no line for each tab (${all1.join(' · ')})`);
     await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent.startsWith('Next tab')).click());
     await until(() => !document.getElementById('itemMenu').hidden, null, 5000).catch(() => {});
     await settle(800);
@@ -3380,6 +3538,19 @@ async function qbarOff(name, userAgent) {
     await settle(500);
     await p.keyboard.press('Escape');
     await settle(800);
+    // "Other tabs…" opens a menu of them, and one pressed is the tab in front; and back the same way.
+    const viaOthers = async () => {
+      await p.tap('#mMore');
+      await until(() => !document.getElementById('itemMenu').hidden, null, 5000);
+      await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent.startsWith('Other tabs'))?.click());
+      await settle(300);
+      const lines = await p.evaluate(() => [...document.querySelectorAll('#itemMenu:not([hidden]) button')].map((b) => b.textContent));
+      await p.evaluate(() => document.querySelector('#itemMenu:not([hidden]) button')?.click());
+      await settle(800);
+      return { lines, at: await p.evaluate(() => document.querySelector('#panes .pane.active .tab.active')?.title || '') };
+    };
+    const went = await viaOthers(), back = await viaOthers();
+    check(went.lines.length === 1 && went.at !== 'kept/reading.md' && back.lines.length === 1 && back.at === 'kept/reading.md', `"Other tabs…" lists the one other tab and goes to it, and back (${JSON.stringify({ went, back })})`);
     // Find in the page: under the top bar, faint until something is typed.
     await p.tap('#mFind');
     await until(() => { const f = document.querySelector('.mg-find'); return f && !f.hidden; }, null, 8000);
@@ -4056,6 +4227,31 @@ async function quickOff(name, userAgent) {
     await settle(400);
     await tapKey('apps');
     await until(() => document.querySelector('#gate:not([hidden]) .appCard'));
+    // A swipe over the cards is sideways only (28 November 2026, asked: "a tiny vertical scroll in it so it gets confused
+    // between scrolling y or x"): the strip has no height to scroll, a vertical pan is not let begin on it, and the
+    // sheet does not follow the few pixels down a thumb drifts. Real touches, through the browser's own input.
+    {
+      await settle(300);
+      const cdp = await ctx.newCDPSession(p);
+      const strip = await p.evaluate(() => { const s = document.querySelector('#gate .appCards'), r = s.getBoundingClientRect(), cs = getComputedStyle(s);
+        s.scrollLeft = 0; return { x: r.left + r.width - 30, y: r.top + r.height / 2, oy: cs.overflowY, ta: cs.touchAction, tall: s.scrollHeight - s.clientHeight, wide: s.scrollWidth - s.clientWidth }; });
+      const sheet = () => p.evaluate(() => { const c = document.querySelector('#gate .card'); return { tf: c.style.transform, top: c.scrollTop, open: !document.getElementById('gate').hidden, left: document.querySelector('#gate .appCards').scrollLeft }; });
+      const drag = async (dx, dy) => {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: strip.x, y: strip.y }] });
+        let mid;
+        for (let n = 1; n <= 10; n++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: strip.x + (dx * n) / 10, y: strip.y + (dy * n) / 10 }] }); await p.waitForTimeout(16); if (n === 5) mid = await sheet(); }
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await settle(500);
+        return { mid, end: await sheet() };
+      };
+      const side = await drag(-220, 14);   // leftwards, drifting down as a thumb does
+      const down = await drag(0, 120);     // straight down over the cards: not the sheet's, and not a scroll
+      check(strip.oy === 'hidden' && strip.ta === 'pan-x' && strip.tall <= 0 && strip.wide > 0, `  the apps' strip scrolls sideways only (${JSON.stringify(strip)})`);
+      check(side.end.left > 60 && !side.mid.tf && side.end.top === 0 && side.end.open, `  a sideways swipe with a drift down moves the cards, not the sheet (${JSON.stringify(side)})`);
+      check(!down.mid.tf && down.end.open && down.end.top === 0, `  a swipe down over the cards leaves the sheet where it is (${JSON.stringify(down)})`);
+      await cdp.detach();
+      if (process.env.HUB_TEST_SHOTS) await p.screenshot({ path: `${process.env.HUB_TEST_SHOTS}/apps-swiped-server-off-phone.png` });
+    }
     const cardName = await p.evaluate(() => { const c = [...document.querySelectorAll('#gate .appCard')].find((x) => /^Music$/.test(x.querySelector('.pickName')?.textContent || '')) || document.querySelector('#gate .appCard'); c.click(); return c.querySelector('.pickName').textContent; });
     await until(() => document.querySelectorAll('#panes .pane.active .tab').length >= 2, null, 10000).catch(() => {});
     await settle(800);
@@ -4518,8 +4714,11 @@ try {
   if (runs('scanned')) await scanned('[scanned, as an iPhone] ', IPHONE);
   if (runs('edited')) await editedScan('[edited scan] ', null);
   if (runs('edited')) await editedScan('[edited scan, as an iPhone] ', IPHONE);
+  if (runs('chooser')) await chooserOff('[files chosen] ', null);
+  if (runs('chooser')) await chooserOff('[files chosen, as an iPhone] ', IPHONE);
   if (runs('added')) await addedOffline('[added offline] ', null);
   if (runs('added')) await addedOffline('[added offline, as an iPhone] ', IPHONE);
+  if (runs('heldup')) await heldUploadOff('[uploads held, a computer] ');
   if (runs('linked')) await linked('[links] ', null);
   if (runs('linked')) await linked('[links, as an iPhone] ', IPHONE);
   if (runs('pinned')) await pinned('[front page kept] ', null);
