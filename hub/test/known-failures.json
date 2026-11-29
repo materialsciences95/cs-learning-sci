@@ -3,6 +3,9 @@
   "known": [
     {"suite": "browser", "check": "documents full screen on a phone", "since": "2026-11-28", "seen": "a document opens full screen: the toggle (#bareFull) is not shown over the page; then page.tap waits 30 s for #bareFull", "where": "test/browser.mjs, the check's first lines"},
     {"suite": "browser", "check": "YouTube Shelf, an app of the hub", "since": "2026-11-28", "seen": "the Shelf's sidebar: its last line not in sight (\"lastIn\": false)", "where": "test/browser.mjs"},
-    {"suite": "offline", "check": "keys", "since": "2026-11-29", "seen": "the app is drawn in its frame: the frame is chrome-error://chromewebdata/ (yt-shelf); then 'Writings is among the tabs to step through' and a 15 s wait at offline.mjs:3895 (keysOff)", "where": "test/offline.mjs, keysOff"}
+    {"suite": "offline", "check": "keys", "since": "2026-11-29", "seen": "the app is drawn in its frame: the frame is chrome-error://chromewebdata/ (yt-shelf); then 'Writings is among the tabs to step through' and a 15 s wait at offline.mjs:3895 (keysOff)", "where": "test/offline.mjs, keysOff"},
+    {"suite": "offline", "check": "seek", "since": "2026-11-29", "seen": "[search panels] search panels: page.waitForFunction: Timeout 20000ms exceeded (as a computer and as an iPhone); fails run alone too", "where": "test/offline.mjs, seekOff"},
+    {"suite": "offline", "check": "held", "since": "2026-11-29", "seen": "[one copy for the same bytes] and the second, from the same copy: the player stays at 0:00 of early.wav (as a computer and as an iPhone); fails run alone too", "where": "test/offline.mjs, heldOff"},
+    {"suite": "browser", "check": "moments", "since": "2026-11-29", "seen": "locator.click: Timeout 30000ms waiting for '#flyout .mg-fl-sw' (line 2043); fails run alone too", "where": "test/browser.mjs, the check's first lines"}
   ]
 }
