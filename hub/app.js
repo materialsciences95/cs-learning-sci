@@ -6347,7 +6347,9 @@ function serverLock(target) {
 addEventListener('pagehide', () => { if (unlocked.size && !hub.url) try { navigator.sendBeacon('/api/lock'); } catch { /* nothing to end */ } });
 // After an unlock on the hub: what it left out of the list, and the items of a locked tag, are fetched again.
 async function afterServerUnlock() {
-  try { config = ours(await api('/api/config')); store.set(configSlot(), config); groupsChanged(); } catch { /* the settings kept are used */ }
+  // The collections too (29 November 2026: a locked collection opened by its password stayed as the hub had sent it
+  // shut, "Nothing in it yet", until the settings were next read for another reason).
+  try { config = ours(await api('/api/config')); store.set(configSlot(), config); groupsChanged(); collectionsChanged(); } catch { /* the settings kept are used */ }
   metaFromStart();   // the details it held back as locked: asked for again from the start (loadDocs syncs them)
   await loadDocs();
 }
@@ -19023,9 +19025,31 @@ function saveCollections() {
 // list, guarded by its base, as before (sendList). One send at a time; a change made meanwhile goes after it.
 const collsSeenKey = () => 'collsSeen:' + config.root;
 const collsSeen = () => validCollections(store.get(collsSeenKey()));   // null where none is kept yet
-function seeColls(c) { const theirs = validCollections(c?.collections); if (theirs) store.set(collsSeenKey(), theirs); setBase('collections', c); }
+// The hub's collections as this device takes them: a locked one it sent shut (`locked: true`, nothing it holds, to a
+// device without its grant) is the one kept from when it was sent open here (29 November 2026, asked: "locked
+// collections too", after the folders and tags of REVIEW.md 230). Kept per collection (`lockedColls:<root>`, the larger
+// store: { "<id>": the collection as the hub sent it open }), dropped with its lock; the name is the hub's now. Taken so
+// before anything is compared or seen, so what is put back is never sent to the hub as a change. Every page and file
+// it covers is behind its lock here as before (buildLockIdx reads what it holds; heldGate the files the hub cut).
+const heldCollsKey = () => 'lockedColls:' + config.root;
+function hubColls(c) {
+  const list = c?.collections;
+  if (!Array.isArray(list)) return validCollections(list);
+  const live = (id) => !!collLocks()[id]?.hash, held = store.get(heldCollsKey()) || {};
+  let changed = false;
+  for (const id of Object.keys(held)) if (!live(id)) { delete held[id]; changed = true; }
+  const out = list.map((x) => {
+    if (!x || typeof x.id !== 'string' || !live(x.id)) return x;
+    if (!x.locked) { if (JSON.stringify(held[x.id]) !== JSON.stringify(x)) { held[x.id] = x; changed = true; } return x; }   // sent open: kept
+    const was = held[x.id];
+    return was ? { ...was, id: x.id, name: x.name, locked: true } : x;   // sent shut: what was kept
+  });
+  if (changed) store.set(heldCollsKey(), held);
+  return validCollections(out);
+}
+function seeColls(c) { const theirs = hubColls(c); if (theirs) store.set(collsSeenKey(), theirs); setBase('collections', c); }
 function bringCollsTogether(c) {
-  const r = bringCollections(collsSeen(), collections, validCollections(c.collections) || []);
+  const r = bringCollections(collsSeen(), collections, hubColls(c) || []);
   collections = r.list;
   store.set('collections:' + config.root, collections);
   seeColls(c);
@@ -19034,7 +19058,7 @@ function bringCollsTogether(c) {
 }
 // The hub's list taken as this device's, after a send it took.
 function adoptColls(c) {
-  const theirs = validCollections(c.collections);
+  const theirs = hubColls(c);
   seeColls(c);
   if (!theirs || JSON.stringify(theirs) === JSON.stringify(collections)) return;
   collections = theirs;
@@ -19048,7 +19072,7 @@ function sendCollections() {
   store.set('collectionsDue:' + root, true);
   if (collSending) { collAgain = true; return collSending; }
   const sent = (c) => { if (!c || root !== config.root) return; store.set('collectionsDue:' + root, false); if (Array.isArray(c.collections)) store.set('collectionsHub:' + root, true); };   // a server from before collections says nothing of them
-  const whole = () => sendList('collections', () => collections, (theirs) => { collections = mergeCollections(validCollections(theirs) || [], collections); store.set('collections:' + root, collections); forgetMembers(); }, () => collAgain, (v) => { collAgain = v; })
+  const whole = () => sendList('collections', () => collections, (theirs) => { collections = mergeCollections(hubColls({ collections: theirs }) || [], collections); store.set('collections:' + root, collections); forgetMembers(); }, () => collAgain, (v) => { collAgain = v; })
     .then((c) => { if (c && root === config.root) seeColls(c); sent(c); });
   collSending = (async () => {
     if (typeof baseOf('collections') !== 'number' || !collsSeen()) return whole();
@@ -19206,7 +19230,7 @@ async function sendList(name, now, merge, again, setAgain) {
   return null;
 }
 function loadCollections() {
-  const root = config.root, mine = validCollections(store.get('collections:' + root)), theirs = validCollections(config.collections), due = store.get('collectionsDue:' + root);
+  const root = config.root, mine = validCollections(store.get('collections:' + root)), theirs = hubColls(config), due = store.get('collectionsDue:' + root);
   if (mine && due && typeof baseOf('collections') !== 'number' && theirs && typeof config.rev === 'number') { collections = mergeCollections(theirs, mine); seeColls(config); sendCollections(); }   // changed here before the guard: joined, then sent
   else if (mine && due) { collections = mine; sendCollections(); }
   else if (mine?.length && !store.get('collectionsHub:' + root)) { collections = mergeCollections(theirs || [], mine); seeColls(config); sendCollections(); }
@@ -19226,7 +19250,7 @@ function loadCollections() {
 // The settings were read again because hub.json changed (on another device, perhaps): the collections, if they differ.
 function collectionsChanged() {
   if (store.get('collectionsDue:' + config.root)) return;
-  const theirs = validCollections(config.collections);
+  const theirs = hubColls(config);
   if (theirs) seeColls(config);
   if (!theirs || JSON.stringify(theirs) === JSON.stringify(collections)) return;
   collections = theirs;
@@ -20073,7 +20097,7 @@ async function askMoveBack(pane, want = '') {
         store.set(configSlot(), config);
         adoptTags(config);
         store.set('groupsDue:' + config.root, false);
-        collections = validCollections(config.collections) || [];
+        collections = hubColls(config) || [];
         seeColls(config);
         store.set('collections:' + config.root, collections);
         store.set('collectionsDue:' + config.root, false);

@@ -296,7 +296,7 @@ A piece's link names the workspace by the hub's id for it, not its folder (23 No
 
 ## Internal-link check (25 November 2026)
 
-`HUB_TEST_ONLY=lockaway node test/offline.mjs` (29 November 2026): a locked folder opened once with the hub up and a file in it kept, the reader started again with the hub up (the list sent cut), then the hub's process stopped: nothing behind the lock named before the password; the folder found by the search, its password opening it onto what it held, the kept file opening, one never fetched listed and saying "Not on this device", found again; the tag made from it listing it (a computer and as an iPhone).
+`HUB_TEST_ONLY=lockaway node test/offline.mjs` (29 November 2026): a locked folder opened once with the hub up and a file in it kept, the reader started again with the hub up (the list sent cut), then the hub's process stopped: nothing behind the lock named before the password; the folder found by the search, its password opening it onto what it held, the kept file opening, one never fetched listed and saying "Not on this device", found again; the tag made from it listing it; a locked collection holding a file no other lock covers, that file not named before the password, the collection found and opened onto it (a computer and as an iPhone).
 
 `HUB_TEST_ONLY=internallinks node test/offline.mjs` runs only internal-link navigation, at desktop and phone sizes,
 against a scratch workspace with its server process stopped. Set `HUBD` to the separately built server when needed.

@@ -4957,7 +4957,7 @@ const checks = [
     check(t, true, 'the tag’s page and the collection’s page are each a lock to open');
     await p.fill('.pane.active .lockbox input[type=password]', 'open sesame');
     await p.click('.pane.active .lockbox button.main');
-    await until(p, () => !document.querySelector('.pane.active .lockbox') && /Apart|c\.md|Kept apart/.test(document.querySelector('.pane.active').textContent), undefined, 10000);
+    await until(p, () => !document.querySelector('.pane.active .lockbox') && /c\.md|Kept apart|^Apart$/m.test([...document.querySelectorAll('.pane.active [data-path], .pane.active tr, .pane.active .thumb')].map((e) => (e.dataset.path || '') + ' ' + e.textContent).join('\n')), undefined, 10000);   // what it holds, not only its title
     check(t, (await status('Kept apart/c.md')) === 200 && (await status('Hushed/t.md')) === 404, 'the collection opened, on the hub too; the tag is still locked (each is opened by itself)');
     await api('/api/unlock', 'POST', { target: '#hush', password: 'open sesame' });
     await api('/api/config', 'PUT', { tagLocks: {}, collLocks: {} });
