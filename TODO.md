@@ -12,8 +12,9 @@ Asked: "the new Music page combined, sticky header. Sticky header should include
 Asked: keep every UX review and plan pinned where all agents see it, so one feature can be judged against the whole app.
 
 - [x] The index written from all 107 project threads, the project files and `claude/new-system`: `/mnt/project-files/ux-context/README.md` (live), copied here as `docs/ux-context.md`.
+- [x] The index and every file it names moved into one folder, `docs/ux-context/` (29 November 2026, asked: "all the files it references, can they be put in a folder in docs"): the index as its `README.md`, 57 folders of screenshots and the proposals (`.md`) at their project names. The 347 files were 78 MB as taken; their PNGs are quantized to 256 colours (Floyd–Steinberg), 30 MB in all. Left out: the release tarballs, `.sha256`, `.patch` and `.zip` files (about 112 MB in `offline-hub/` alone) and `temple-track`. The Claude Docs reviews (Gestalt, Studio, Phone ways, Organizing) stay linked, not copied.
 - [x] `CLAUDE.md` points every UX evaluation at it.
-- [ ] Keep the two copies in step: a thread that changes the index brings `docs/ux-context.md` along in its pull request.
+- [ ] Keep the two copies in step: a thread that changes the index brings `docs/ux-context/README.md` (and any new review's pictures) along in its pull request.
 - [ ] Re-check the overview sections (app map, principles, gaps) after the next round of merges.
 
 Checked: links to threads and screenshot folders match real ones. Docs only; no code or tests touched.
