@@ -15,6 +15,7 @@ import { createHash, pbkdf2Sync } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { barsOut } from './phone-bars.mjs';
+import { covered, mark } from './cover.mjs';   // HUB_TEST_COVER=<folder>: which code each part runs (test:map)
 
 const here = dirname(fileURLToPath(import.meta.url)), hubDir = resolve(here, '..'), repo = resolve(hubDir, '..');
 const work = join(repo, 'server-cpp', 'build', 'offline-test'), ws = join(work, 'ws');
@@ -205,6 +206,9 @@ async function startHub() {
   throw new Error('the hub did not start');
 }
 async function stopHub() {
+  // Stopped already (a part that stops it, then stops it again to be sure): its 'exit' has been and would never come again,
+  // and the suite waited on it for ever (the lockkin part, 28 November 2026).
+  if (!server || server.exitCode !== null || server.signalCode !== null) return;
   const gone = new Promise((ok) => server.once('exit', ok));
   server.kill();
   await gone;
@@ -218,7 +222,7 @@ for (const t of [process.env.HUB_TEST_BROWSER && { executablePath: process.env.H
   try { browser = await chromium.launch({ headless: true, ...t }); break; } catch { /* the next */ }
 }
 if (!browser) throw new Error('no browser found');
-barsOut(browser);   // phones start with documents' full screen off: see phone-bars.mjs
+barsOut(covered(browser, 'offline'));   // phones start with documents' full screen off: see phone-bars.mjs
 const errors = [];
 // An iPhone's browser as it names itself: the reader then reads a kept file into memory before showing it, as it does on
 // WebKit (keptBlob in app.js). Chromium still does the work; what is tried is the reader's way through.
@@ -4651,7 +4655,7 @@ async function internalLinksOff(phoneMode) {
     rmSync(join(ws, 'Shut'), { recursive: true, force: true });
   }
 }
-const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => !only.length || only.includes(what);
+const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => { const yes = !only.length || only.includes(what); if (yes) mark(what); return yes; };
 try {
   if (runs('internallinks')) { await internalLinksOff(false); await internalLinksOff(true); }
   if (runs('scanned')) await scanned('[scanned] ', null);
