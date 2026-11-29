@@ -1,6 +1,6 @@
 # The hub's UX context: read this first
 
-> **This is the repository's copy** of the project's pinned UX index. The live copy is `/mnt/project-files/ux-context/README.md` in a Claude project session: edit that one first, then bring this file in step in the same pull request as the UX change. Screenshot folders named below (`gestalt-review/`, `pane-focus/` and the rest) are under `/mnt/project-files/`, not in this repository; thread ids (`cmsg_…`) are the project's threads.
+> **This is the repository's copy** of the project's pinned UX index. The live copy is `/mnt/project-files/ux-context/README.md` in a Claude project session: edit that one first, then bring this file in step in the same pull request as the UX change. The screenshot folders and the proposals named below (`gestalt-review/`, `pane-focus/` and the rest) are copied beside this file, in `docs/ux-context/`, at the same names as in `/mnt/project-files/`: the pictures made smaller (256 colours), the release tarballs, patches and zips of `offline-hub/` and elsewhere left out. Paths beginning `docs/` or `hub/` are the repository's own; thread ids (`cmsg_…`) are the project's threads.
 
 The one place every agent in this project reads before judging, proposing or changing the UX or UI of any part of the hub (cs-learning). Its job is to let you weigh one feature against how the whole app is arranged, without reading a hundred threads first.
 
@@ -12,7 +12,7 @@ The one place every agent in this project reads before judging, proposing or cha
 
 1. Before you evaluate a feature, read sections 1 to 3 below. Then read that feature's row in section 5 and the docs it links to.
 2. Judge the feature against the principles in section 2 and the patterns it ought to share (section 1). Then check whether section 4 already lists the issue.
-3. When you finish a UX review, a proposal, or a notable UX change, add or change its row in section 5. Put screenshots in a folder of their own under `/mnt/project-files/<feature>/` and link the folder. Give the source thread by its id, so the next agent can `read_thread` it. Keep each row to one or two lines.
+3. When you finish a UX review, a proposal, or a notable UX change, add or change its row in section 5. Put screenshots in a folder of their own under `/mnt/project-files/<feature>/` and link the folder; copy it, pictures made smaller, to `docs/ux-context/<feature>/` in the repository in the same pull request. Give the source thread by its id, so the next agent can `read_thread` it. Keep each row to one or two lines.
 4. Read this file again just before you edit it. Other threads write to this folder too, and the last write wins.
 
 ---
@@ -151,7 +151,7 @@ These cut across features. Check here before you call something new.
 
 ## 5. Area by area: where the detail is
 
-Threads are given as `cmsg_…` ids (use `read_thread`). Screenshot folders are under `/mnt/project-files/`. "REVIEW n" is an entry in `REVIEW.md` on `claude/new-system`.
+Threads are given as `cmsg_…` ids (use `read_thread`). Screenshot folders are beside this file (copies of `/mnt/project-files/`). "REVIEW n" is an entry in `REVIEW.md` on `claude/new-system`.
 
 ### Reviews and proposals that span the whole app
 
@@ -183,7 +183,7 @@ Threads are given as `cmsg_…` ids (use `read_thread`). Screenshot folders are 
 | Studio, Ideas, clips | Stays in the hub; capture hub-wide; Clips a page of lines | [review doc](https://claude.ai/artifact/R8wPFaHJmPpwiKorM5Fn6Z), `studio-review/`, `apps/studio-clips-*`, REVIEW 222 | `cmsg_01JbvCH188BCmrBb8iggyJTTP2ZHLdQdVjWzK5uHLeNFy2` |
 | Apps (YouTube Shelf, Writings, Chordbook, Gauntlet) | Open on the right; picker swipes sideways only; latest first | `apps/`, `writings-app/`, `step-3/`, `gauntlet-themes/`, REVIEW 156, 160, 207 | `…8CNZUYVoRHYoAJb2Vk98xp`, `…MfZF6j7gW521YjtPbZ1HJt`, `…38cJhEAkr5wMhcMFtZAkkJ`, `…FCFTX37vbYJQMy6aQKeqgK`, `…GXfXjiunB43Nm6eaJdWpUw` |
 | Writings and the job app's Notebook | One flow from roundup to application | `notebook-writings/jobapp-review.md`, `job-app-two-sides/`, `docs/threads/notebook-writings-ux.md` | `…WFSCJ7K41MN8v2jgt8revk`, `…54CtXfm9R1YyFLEqiSuctB` |
-| Music player and queue | Sheet on a phone; queue menus; Play next; crossfade; one Music page with a sticky player (REVIEW 225) | `audio-playback/`, `player-sheet/`, `player-queue/`, `thumbnails/`, REVIEW 136 | `…J2BmanPVcjLTio8hwiGSxP` (PR #100), `…Pg5mZin4giVJniCjw4Z81z`, `…1NNDmFqhD95119RdV2huVi`, `…8AcpSCeJCxnvrdqVUcbUoU` |
+| Music player and queue | Sheet on a phone; queue menus; Play next; crossfade; one Music page with a sticky player (REVIEW 225) | `audio-playback/`, `player-sheet/`, `player-queue/`, `thumbnails/`, `music-page/`, REVIEW 136 | `…J2BmanPVcjLTio8hwiGSxP` (PR #100), `…Pg5mZin4giVJniCjw4Z81z`, `…1NNDmFqhD95119RdV2huVi`, `…8AcpSCeJCxnvrdqVUcbUoU` |
 | Timestamps on sound | T, a list per track, export | `audio-timestamps/`, REVIEW 139 | `…DFy1a8gpeg4uTjGaj6Ri2B` |
 | Tags | Nested with a colon, suggested, locked, table or cards, latest first | `tag-lists/`, `tag-order/`, `tag-views/`, REVIEW 195, 200 | `…L1pxXnNe7B1hQ6f2YFyGtu`, `…HcjfpAv6hcCBsTaU3MJseA`, `…9i3a7CGVSt4GdwnmVKvgBy` |
 | Collections | Groups of tags; a page as a grid or a list; remove from it; maker in Organize | `collection-page/`, `collection-followup/`, `collection-remove/`, `collection-maker/`, `books-view/`, REVIEW 135, 140, 197 | `…DkpuYsuAseNEGTmucPy6Fx`, `…3k1J9rXmhikXR7bhomM5RF`, `…EXofPWLMMZJ3BbJgygbF4G` |
