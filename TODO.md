@@ -1,3 +1,18 @@
+## Songs in two formats; the artist off the front of a name (29 November 2026, asked; `REVIEW.md` 232)
+
+
+- [x] Two tiers and ALAC (29 November 2026, asked: "m4a is one too, comparable to mp3, smaller size. wav is larger tier"; "and ALAC, large lossless"): FLAC, AIFF, WAV and ALAC the larger, MP3, M4A and the rest the smaller; the tier first, then the size (`keepOf`, `tierOf`); ALAC by an `.m4a`'s codec (`mp4Codec`, the detail `codec`), never its ending. `REVIEW.md` 232.
+Asked: the same songs as AIFF or FLAC and as MP3 "show up together where they are, and in the dialog to manage whats kept on the device, that option is there to choose the higher or lower storage file type"; and the artist taken off the front of a file's name automatically ("Childish_Gambino_Black_Faces_ROYALTY" → "Black_Faces_ROYALTY"). The plan, agreed in the thread: the project's Claude Doc "Songs in two formats: plan".
+
+- [x] `hub/js/formats.js`: which files are one song (said, tags, names; lengths to 2 s), which a device keeps (`keepOf`); `npm run test:formats`.
+- [x] `artistOff` in `hub/js/rename.js`; written as the `name` detail as a track's details are read (`tidyName` in `app.js`), never over a name given; `test:rename`.
+- [x] A track's length from its header (`audioLength` in `meta.js`; `test:meta`), the detail `seconds` on the hub (`hub.cpp`, `server-cpp/API.md`, the contract).
+- [x] One item a song in the Music Kind and on the Music page (`foldSongs`), a Formats column and the formats on a card, "Formats…" in its menu (`showSongFormats`).
+- [x] One file a song kept by keep all, a folder's, a tag's and auto-download (`songKeepable`); the device's choice and the swaps in "On this device" (`swapSong`: room first, read back, then the other let go).
+- [x] Both files' moments in the player when their lengths agree (`songMoments`).
+- [ ] Fold songs in the search, a tag's own page and a collection's page (none of them folds the same bytes yet either).
+- [ ] "Same song as…" from a track's menu, to join two the rules miss (`alike.same` takes it already).
+- [ ] Seen on the iPhone; the server's change built on Windows; the small profile.
 ## Passwords with the hub away; any search term by default (29 November 2026, asked; `REVIEW.md` 230, 231; 227 and 228 on its branch)
 
 Asked: "Can passwords work while offline/away from the server? They should"; then, offline: "it found it once, the password was correct, but it closed out … said Nothing open … and then when searching for the folder again, it wasn't there. Instead if the password's right and the user just hasn't downloaded them, the metadata … should show, and just say it's not on this device … tell me if that's breaking any security rules". And: "comma, divided" "should be OR".

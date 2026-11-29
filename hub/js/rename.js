@@ -247,3 +247,75 @@ export function detailsFrom(parts) {
   return out;
 }
 export const DETAIL_PARTS = Object.keys(AS_DETAIL);
+
+// ---- the artist taken off the front of a track's name (29 November 2026, asked: "can it match the metadata artist to
+// the beginning of filenames and remove it if it detects it? The artist metadata may be Childish Gambino but the
+// filename is like Childish_Gambino_Black_Faces_ROYALTY, and I just want to change it to Black_Faces_ROYALTY
+// automatically"). As everything here, the name made is the hub's name for the file, never the file's on the disk.
+//
+// The words of a text, each with where it starts and ends in it: a word is a run of letters and digits once accents are
+// taken off and small letters made ("Beyoncé" is "beyonce"); anything else (spaces, underscores, dashes, dots, "&")
+// is between words. Places are in the text as given, so a cut is made in it as it is.
+export function wordsAt(text) {
+  const s = String(text ?? ''), out = [];
+  let cur = null, i = 0;
+  for (const ch of s) {
+    const f = ch.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+    if (f && /^[\p{L}\p{N}]+$/u.test(f)) {
+      if (!cur) cur = { text: '', start: i, end: i };
+      cur.text += f;
+      cur.end = i + ch.length;
+    } else if (cur) { out.push(cur); cur = null; }
+    i += ch.length;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+// The ways an artist's name may be written at a name's front, each as its words: as it is, with "&" or "+" as "and"
+// and without it, with a leading "The" or without it, and all its words run together ("AC/DC" as "ACDC").
+export function artistForms(artist) {
+  const a = String(artist ?? '').trim();
+  if (!a) return [];
+  const forms = [], add = (w) => { if (w.length && !forms.some((f) => f.join(' ') === w.join(' '))) forms.push(w); };
+  for (const text of [a, a.replace(/\s*[&+]\s*/g, ' and ')]) {
+    const w = wordsAt(text).map((x) => x.text);
+    add(w);
+    if (w[0] === 'the' && w.length > 1) add(w.slice(1));
+    else if (w.length) add(['the', ...w]);   // "The Beatles - Help" for an artist written "Beatles"
+    if (w.length > 1) add([w.join('')]);
+  }
+  return forms;
+}
+// What follows an artist at a name's front and goes with it: spaces, underscores, dashes of any length, dots, colons,
+// a bar, a tilde.
+const AFTER_ARTIST = /^[\s_.:|~\-‐-―]+/u;
+// The name with the artist taken off its front, or '' when it does not start with one of them (`artists`: the track's
+// artist and album artist, as its details say). A track number before the artist stays ("01 - Artist - Song" →
+// "01 - Song"); the ending stays; the rest of the name is kept as it was, underscores and all. The artist must be
+// followed by something that is not a letter or a digit, so "Prince" is never taken off "Princess"; and a name that is
+// only the artist is left as it is (nothing would be left of it).
+export function artistOff(file, artists) {
+  const [stem, ext] = splitName(file);
+  const words = wordsAt(stem);
+  if (words.length < 2) return '';
+  const lists = [...new Set((Array.isArray(artists) ? artists : [artists]).map((x) => String(x ?? '').trim()).filter(Boolean))].flatMap(artistForms)
+    .sort((x, y) => y.length - x.length);   // the longest first: "Simon and Garfunkel" before "Simon"
+  // Where the artist may begin: the first word, or the second when the first is a track number (1 to 3 digits).
+  const starts = [0];
+  if (/^\d{1,3}$/.test(words[0].text)) starts.push(1);
+  for (const at of starts) {
+    for (const w of lists) {
+      if (at === 1 && /^\d/.test(w[0])) continue;
+      if (words.length <= at + w.length) continue;   // nothing would be left after it
+      if (!w.every((x, i) => words[at + i].text === x)) continue;
+      const end = words[at + w.length - 1].end;
+      const rest = stem.slice(end).replace(AFTER_ARTIST, '');
+      if (!rest || rest === stem.slice(end)) continue;   // the artist runs into what follows: not its own words
+      if (!wordsAt(rest).length) continue;
+      const before = at ? stem.slice(0, words[at].start) : '';
+      const out = before + rest + (ext ? '.' + ext : '');
+      return out === file ? '' : out;
+    }
+  }
+  return '';
+}

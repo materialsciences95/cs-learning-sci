@@ -4,6 +4,7 @@ import { store, idb, local } from './local.js';
 import { timeline, clock, ms, atLabel, timed } from './js/marks.js';
 import { isStamp, nameOf as momentName, momentsOf, currentAt, FORMATS as STAMP_FORMATS, asText as stampsText, exportName as stampsFile } from './js/stamps.js';
 import { alikeSets, replacePlan, heldPath, secondsPlan, foldSame } from './js/alike.js';
+import { songSets, songKey, keepOf, formatOf, formatsSaid } from './js/formats.js';
 import { keptBy, keptSays, holdsKept, withoutKept, PROGRAMS as KEPT_PROGRAMS } from './js/keptby.js';
 import { isAiff, aiffToWav } from './js/aiff.js';
 import { validAuto, mergeAuto, setAuto, autoOn, dueOf, coveredBy, dueItems } from './js/autokeep.js';
@@ -20,10 +21,10 @@ import { validCollections, newId as newCollectionId, merge as mergeCollections, 
 import { asTag, innerFolders, mostlySound, innerTag, freeFolder, existingTag, folderTargets, mergedTargets, worthAsking } from './js/uploads.js';
 import { moveReport, reviewed, moveWrites, withTags, locksDue, lockedAway, STARTER_TAG, INNER_TICKED_MOST, SKIP_TOPS } from './js/moveover.js';
 import { validDraft, keepable as orgKeepable, draftCount as orgCount, addTags, dropTags, setFields, renameInDraft, through as orgThrough, newCollection, addToNew, sayAlike, markRemove, keepOne, matchSet, pickLines, keepHash, hashFresh, rowOf, rowSets, filterRows, sortRows, sameSize, setNames, keepPattern, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, editCollection, collectionsEdited, changeLines, dropChange, forgetPath, afterApply, topOf, overLimits, SELECTED_MOST, PATHS_MOST, COLLS_MOST } from './js/organize.js';
-import { audioMeta, detailsOf, applyEdit, cleanField, shared as sharedDetails, SEVERAL, FIELDS, NUMBER_FIELDS, FIELD_MOST, EDITS_AT_ONCE, albumsOf, trackOrder, STUDIO, studioPanels, valueOf, NAME_FIELD } from './js/meta.js';
+import { CODEC_FIELD, audioMeta, detailsOf, applyEdit, cleanField, shared as sharedDetails, SEVERAL, FIELDS, NUMBER_FIELDS, FIELD_MOST, EDITS_AT_ONCE, albumsOf, trackOrder, STUDIO, studioPanels, valueOf, NAME_FIELD, LENGTH_FIELD } from './js/meta.js';
 import { parse as parseFind, found as foundFind, where as whereFind, markupAway, said as saidFind, fold as foldFind, QUERY_MOST } from './js/find.js';
 const FIND_HEAD = 2 << 20;   // how much of a kept copy is searched with the hub out of reach: the hub's own 2 MB
-import { compile as compileName, partsOf as nameParts, plan as namePlan, format as formatName, templateNames, detailsFrom, cleanName as cleanFileName, placeOf as namePlace, tailOf as nameTail } from './js/rename.js';
+import { compile as compileName, partsOf as nameParts, plan as namePlan, format as formatName, templateNames, detailsFrom, cleanName as cleanFileName, placeOf as namePlace, tailOf as nameTail, artistOff } from './js/rename.js';
 import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
 import Weave from './js/weave.js';
 import { shapedQuote, richQuote, charStyles, pdfRuns, pdfLinkBoxes } from './js/lines.js';
@@ -3109,6 +3110,7 @@ async function showKept(order = 'folder') {
       p.append(free);
       card.append(p);
     }
+    if (!measuring) songsBlock(card);
     if (freeSaid) card.append(el('p', freeSaid.bad ? 'say' : 'sub', freeSaid.text));
     const groups = new Map();
     for (const it of items.values()) { if (!groups.has(it.from)) groups.set(it.from, []); groups.get(it.from).push(it); }
@@ -3150,6 +3152,76 @@ async function showKept(order = 'folder') {
       }
     }
   };
+  // Songs in two formats (29 November 2026, asked: "in the dialog to manage whats kept on the device, that option is there
+  // to choose the higher or lower storage file type"): this device's choice, larger or smaller, and each song kept here
+  // with a swap for its other file; then one line to keep the smaller of every song. A swap is swapSong's: room first,
+  // the other read back before the first goes, the first refusal said.
+  let songRows = null, songSaid = null, swapping = false;
+  const songsBlock = (card) => {
+    const want = songWant(), p = el('p', 'sub', 'Songs in two formats (FLAC or AIFF beside MP3, say): this device keeps ');
+    for (const [k, text] of [['larger', 'the larger'], ['smaller', 'the smaller']]) {
+      const b = el('button', 'link', text);
+      b.setAttribute('aria-pressed', want === k);
+      b.onclick = () => { store.set('songKeep', k); songMemo = null; redraw(); renderTree(); };
+      p.append(b, ' ');
+    }
+    p.append('when one is kept. It is this device\'s choice; a song swapped below keeps its own.');
+    card.append(p);
+    if (!songRows?.length) return;
+    const fmt = (path) => formatOf(path, detailsFor(path)[CODEC_FIELD])?.label || '';
+    const down = songRows.filter((x) => x.small && x.small !== x.here && Number.isFinite(x.frees) && x.frees > 0);
+    const h = el('h5', '', `${countOf(songRows.length, 'song')} kept here in one of two formats `);
+    if (down.length) {
+      const all = el('button', 'link', `keep the smaller of ${countOf(down.length, 'song')}: frees about ${size(down.reduce((n, x) => n + x.frees, 0))}`);
+      all.disabled = swapping || !net.online;
+      if (!net.online) all.title = 'The hub is out of reach: a swap fetches the other file from it';
+      twice(all, 'swap them? each is read back before the larger goes', async () => {
+        swapping = true; songSaid = { text: 'Swapping…' }; redraw();
+        let done = 0, why = '';
+        for (const x of down) { why = await swapSong(x.set, x.small, x.sizes); if (why) break; done++; }
+        swapping = false;
+        songSaid = { bad: !!why, text: `${countOf(done, 'song')} swapped for the smaller file.` + (why ? ` Stopped: ${why}.` : '') };
+        showKept(by);
+      });
+      h.append(all);
+    }
+    card.append(h);
+    if (songSaid) card.append(el('p', songSaid.bad ? 'say' : 'sub', songSaid.text));
+    for (const x of songRows) {
+      const r = el('div', 'dev space');
+      r.append(el('span', '', `${x.name} · ${fmt(x.here)}`), el('small', 'size', size(x.sizes.get(x.here) || 0)));
+      for (const it of x.set.items) {
+        if (it.path === x.here || !canKeep(it.path) || gateOf(it.path)) continue;
+        const d = (x.sizes.get(x.here) || 0) - (x.sizes.get(it.path) ?? NaN);
+        const b = el('button', '', `swap for ${fmt(it.path)}${Number.isFinite(d) ? d >= 0 ? ` (frees ${size(d)})` : ` (needs ${size(-d)} more)` : ''}`);
+        b.disabled = swapping || !net.online;
+        if (!net.online) b.title = 'The hub is out of reach: a swap fetches the other file from it';
+        b.onclick = async () => {
+          swapping = true; b.disabled = true; b.textContent = 'swapping…';
+          const why = await swapSong(x.set, it.path, x.sizes);
+          swapping = false;
+          songSaid = why ? { bad: true, text: `“${x.name}” was not swapped: ${why}.` } : { text: `“${x.name}” is kept here as ${fmt(it.path)} now.` };
+          showKept(by);
+        };
+        r.append(b);
+      }
+      card.append(r);
+    }
+  };
+  const findSongs = async () => {
+    const rows = [], seen = new Set();
+    for (const it of items.values()) {
+      if (!it.here || it.book) continue;
+      const set = songOf(it.unit);
+      if (!set || seen.has(set)) continue;
+      seen.add(set);
+      const sizes = await songSizes(set), here = set.items.find((m) => kept.has(m.path))?.path;
+      if (!here) continue;
+      const small = keepOf({ items: set.items.map((m) => ({ path: m.path, codec: m.codec, size: sizes.get(m.path) })) }, 'smaller');
+      rows.push({ set, sizes, here, small, frees: (sizes.get(here) || 0) - (sizes.get(small) ?? NaN), name: hubNameOf(here).replace(/\.[a-z0-9]{1,6}$/i, '') || here.split('/').pop() });
+    }
+    songRows = rows;
+  };
   const redraw = () => {
     const y = gate.hidden ? null : gate.scrollTop, there = after;
     after = null;
@@ -3187,6 +3259,9 @@ async function showKept(order = 'folder') {
   }
   redraw();   // named and grouped at once; the sizes follow
   for (const it of items.values()) for (const key of it.keys) { const n = (await idb.size('docs', key)) || 0; it.size += n; total += n; }
+  for (const it of items.values()) if (it.here && !it.book) keptSizes.set(it.unit, it.size);   // a song's sizes (songIndex)
+  songMemo = null;
+  await findSongs().catch(() => { songRows = []; });
   measuring = false;
   if (!gate.hidden && gate.querySelector('h2')?.textContent === 'On this device') redraw();
 }
@@ -3960,8 +4035,8 @@ async function keepAll(label, items, key, each) {   // `key`: the book these are
 }
 // What in a folder ('': the whole workspace) can be kept on this device: every file in it, however far down (a book's
 // pages among them), but what the reader makes itself, what is waiting to be sent, a file of saved links, and what is
-// in a locked folder.
-const keepableIn = (folder) => docs.filter((d) => (!folder || d.path.startsWith(folder + '/')) && !d.gallery && !d.front && canKeep(d.path) && !isPending(d.path) && !gateOf(d.path));
+// in a locked folder; and of a song in two formats, only the file this device keeps (songKeepable).
+const keepableIn = (folder) => docs.filter((d) => (!folder || d.path.startsWith(folder + '/')) && !d.gallery && !d.front && canKeep(d.path) && !isPending(d.path) && !gateOf(d.path) && songKeepable(d.path));
 // How much of it is here, and what it is, in words.
 function folderHere(folder) {
   const items = keepableIn(folder), missing = items.filter((d) => !kept.has(d.path));
@@ -10898,7 +10973,18 @@ let stampAt = null;   // the track the list is of, while it is up; `naming`: the
 let stampNaming = null, stampQuiet = false;   // `stampQuiet`: a change made in the list, which draws its own line
 const STAMP_SHOWS = [['all', 'All'], ['stamps', 'Timestamps'], ['notes', 'Notes']];
 const stampShow = () => (STAMP_SHOWS.some(([k]) => k === view.stampShow) ? view.stampShow : 'all');
-const stampList = (path, which = stampShow()) => (gateOf(path) ? [] : momentsOf(notes, path, which));
+const stampList = (path, which = stampShow()) => (gateOf(path) ? [] : songMoments(path, which));
+// A track's moments, and those of its song's other files whose length is its own to 2 s (29 November 2026: a timestamp
+// made on the FLAC shows when the MP3 plays). The notes stay on the file they were made on; one made now goes on the
+// file playing.
+function songMoments(path, which = 'all') {
+  const set = songOf(path), own = momentsOf(notes, path, which);
+  if (!set) return own;
+  const secs = Number(detailsFor(path)[LENGTH_FIELD]) || 0;
+  const mates = set.items.map((it) => it.path).filter((p) => p !== path && !gateOf(p) && secs && Math.abs((Number(detailsFor(p)[LENGTH_FIELD]) || -99) - secs) <= 2);
+  if (!mates.length) return own;
+  return [...own, ...mates.flatMap((p) => momentsOf(notes, p, which))].sort((a, b) => a.media.t - b.media.t || String(a.ts || '').localeCompare(String(b.ts || '')));
+}
 function stampRow(path) {
   const row = el('div', 'stampRow'), add = el('button', 'stampAdd', '+ timestamp'), list = el('button', 'stampsB');
   add.type = list.type = 'button';
@@ -13378,7 +13464,8 @@ const autoCovers = () => (autoCover ||= coveredBy(autoKeeps, autoExpand));
 function autoDropped(path) { if (autoKeeps.some((e) => e.on) && autoCovers().has(path)) { autoLetGo.add(path); saveLetGo(); } }
 function autoKept(path) { if (autoLetGo.delete(path)) saveLetGo(); }
 // What can be kept, as keepableIn counts it.
-const keepablePath = (p) => { const d = docOf(p); return !!d && !d.gallery && !d.front && canKeep(p) && !isPending(p) && !gateOf(p); };
+// One file of a song in two formats (songKeepable: the one this device keeps; none while another of its files is here).
+const keepablePath = (p) => { const d = docOf(p); return !!d && !d.gallery && !d.front && canKeep(p) && !isPending(p) && !gateOf(p) && songKeepable(p); };
 // Looked at again a moment after anything that may change what is under a tag or a collection (the list of files, the
 // tags, the collections, these settings) and when the hub answers again: what is due is kept, one file after another,
 // with the bar over the list saying so ("auto-download"). Not while out of reach, nor after the browser said it had no
@@ -13827,11 +13914,11 @@ function bookProgress(b) {
 // says of itself: a track's tags). `by` is the author or artist.
 function infoOf(e) {
   if (e.kind === 'book' && e.d) { const b = bookInfoOf(e.d.book || e.path); return { by: b.author, year: b.year, publisher: b.publisher, language: b.language, genre: b.genre, progress: bookProgress(e.d) }; }
-  if ((e.kind === 'file' || e.kind === 'ref') && e.path && !gateOf(e.path)) { const m = detailsFor(e.path); return { by: m.artist || m.albumArtist || '', album: m.album || '', year: m.year ? String(m.year) : '', genre: m.genre || '' }; }
+  if ((e.kind === 'file' || e.kind === 'ref') && e.path && !gateOf(e.path)) { const m = detailsFor(e.path), song = songOf(e.path); return { by: m.artist || m.albumArtist || '', album: m.album || '', year: m.year ? String(m.year) : '', genre: m.genre || '', formats: song ? formatsSaid(song) : '' }; }
   return {};
 }
 // The columns of details a table has: only those some line of it fills. `by` is called by what it names.
-const INFO_COLS = [['by', ''], ['album', 'Album'], ['year', 'Year'], ['publisher', 'Publisher'], ['language', 'Language'], ['genre', 'Genre'], ['progress', 'Read']];
+const INFO_COLS = [['by', ''], ['album', 'Album'], ['year', 'Year'], ['publisher', 'Publisher'], ['language', 'Language'], ['genre', 'Genre'], ['formats', 'Formats'], ['progress', 'Read']];
 function infoCols(entries) {
   const has = new Map(INFO_COLS.map(([k]) => [k, false])), sound = { yes: 0, no: 0 };
   for (const e of entries) {
@@ -13933,21 +14020,50 @@ async function saveDetails(paths, fields) {
 const metaReading = new Map();
 function fillDetails(path, { quiet = false } = {}) {
   if (!isAudio(path) || gateOf(path) || isPending(path) || !docOf(path)) return Promise.resolve(false);
-  const e = metaOf(path), d = docOf(path), same = wasRead(e) && !e.local && e.rev != null && (!d.changed || !e.changed || Math.floor(e.changed / 1000) === d.changed);
+  const e = metaOf(path), d = docOf(path), same = wasRead(e) && !e.local && e.rev != null && (!d.changed || !e.changed || Math.floor(e.changed / 1000) === d.changed) && !lengthDue(path, e);
   if (same || (e?.local && !net.online)) return Promise.resolve(false);
   if (metaReading.has(path)) return metaReading.get(path);
   const go = (async () => {
     let read = e?.local && wasRead(e) ? e.read : null;
+    if (lengthDue(path, e)) { lengthTried.add(path); read = null; }   // read before lengths were: read again, once a visit
     if (!read) { const r = byteReader(path); try { read = await audioMeta(r.read, () => r.size); } catch { return false; } }
     const m = metaAll(), here = () => { m.items.set(path, { ...(m.items.get(path) || { path, mine: {}, at: {} }), read, local: true }); saveMeta(); if (!quiet) detailsChanged(); };
-    if (!net.online) { here(); return true; }
+    if (!net.online) { here(); tidyName(path); return true; }
     try { metaAnswer(await api('/api/meta', 'PUT', { items: [{ path, read }] }), { quiet }); } catch { here(); }
+    tidyName(path);   // the artist taken off the front of its name, now its details are in
     return true;
   })().finally(() => metaReading.delete(path));
   metaReading.set(path, go);
   return go;
 }
-const unread = (list) => list.filter((it) => isAudio(it.path) && !isPending(it.path) && !wasRead(metaOf(it.path)));
+const unread = (list) => list.filter((it) => isAudio(it.path) && !isPending(it.path) && (!wasRead(metaOf(it.path)) || lengthDue(it.path, metaOf(it.path))));
+// A track read before its length was read with its tags (29 November 2026: songs in two formats pair by it): read once
+// more on this visit, as its details are; a file whose length cannot be told is not asked again until the next.
+const lengthTried = new Set();
+// Read before lengths (or, for an .m4a, its codec: AAC or ALAC) were kept: read again, once a visit.
+const lengthDue = (path, e) => wasRead(e) && (e.read[LENGTH_FIELD] == null || (/\.m4a$/i.test(path) && !e.read[CODEC_FIELD])) && !lengthTried.has(path);
+// The artist taken off the front of a track's name (29 November 2026, asked: "The artist metadata may be Childish Gambino
+// but the filename is like Childish_Gambino_Black_Faces_ROYALTY, and I just want to change it to Black_Faces_ROYALTY
+// automatically"): as its details are read, its name in the hub (the `name` detail; the file on the disk keeps its own)
+// is the file's without the artist or the album artist at its front (js/rename.js, artistOff). Never over a name given
+// in the hub, by hand, by Organize or by this before (a name cleared in "Details…" is '' there, and stays so). Sent as
+// one edit for every few tracks read.
+const tidyDue = new Map(), tidyAsked = new Set();
+let tidyTimer = 0;
+function tidyName(path) {
+  const e = metaOf(path);
+  if (!e || tidyAsked.has(path) || gateOf(path) || keptBy(path) || (e.mine && NAME_FIELD in e.mine)) return;
+  tidyAsked.add(path);
+  const d = detailsFor(path), to = artistOff(path.split('/').pop(), [d.artist, d.albumArtist]);
+  if (!to) return;
+  tidyDue.set(path, cleanFileName(to));
+  clearTimeout(tidyTimer);
+  tidyTimer = setTimeout(() => {
+    const list = [...tidyDue].filter(([p]) => !(metaOf(p)?.mine && NAME_FIELD in metaOf(p).mine)).map(([p, name]) => ({ path: p, fields: { [NAME_FIELD]: name } }));
+    tidyDue.clear();
+    saveDetailsMany(list).catch(() => {});
+  }, 1500);
+}
 const triedRead = new Set();   // read by the Music page by itself this visit: not tried again (pressed, they are)
 // "read the details of N tracks…": one run at a time while the reader is open, one track after another, whatever is
 // drawn meanwhile (the Music page is drawn again as details come in, every few tracks; its button says how far it is).
@@ -14514,6 +14630,8 @@ function kindItems() {
   // One item for each set of the same bytes (step 8b): what is shown, and counted, is one thing at whichever path.
   const pick = shownPicker();
   for (const [id, list] of out) out.set(id, foldSame(list, (it) => setOf(it.book || it.path), pick));
+  // And one item for each song in two formats (29 November 2026: foldSongs).
+  if (out.has('music')) out.set('music', foldSongs(out.get('music')));
   return out;
 }
 // The set of the same bytes a path is in (the hub's: a book by its path), or null: a locked path is in none here.
@@ -14526,6 +14644,137 @@ function shownPicker() {
   const mine = (m) => (own ||= new Set([...records].map(copyUnit).filter((u) => !shed.has(u)))).has(unit(m));
   return (members) => members.find(mine) || members.find((m) => held.has(unit(m))) || members.find((m) => isPending(unit(m)))
     || [...members].sort((a, b) => (docOf(unit(b))?.changed || 0) - (docOf(unit(a))?.changed || 0))[0];
+}
+// ---- songs in two formats (29 November 2026, asked: "when I have the same songs in different file types - eg AIFF or
+// FLAC and mp3, so they're swappable when I want to save space on keeping to device - they show up together where they
+// are, and in the dialog to manage whats kept on the device, that option is there to choose the higher or lower storage
+// file type"; js/formats.js; REVIEW.md 232; TODO.md, "Songs in two formats") ----
+// Which files are one song is worked out from the list, the details and what was said ("alike", which a document's
+// versions also use: a sound file is in none of those, alikeIndex leaving media out), once for each of them.
+// The device's choice of a song's file to keep and play: the larger or the smaller (a phone or a tablet, the smaller,
+// to begin with), and a song's own choice over it, made by a swap (`songPick:<root>`, by songKey). Both this device's
+// alone: what room there is, is a device's.
+const songWant = () => (store.get('songKeep') === 'larger' || store.get('songKeep') === 'smaller' ? store.get('songKeep') : touch.matches ? 'smaller' : 'larger');
+const songPicks = () => { const v = store.get('songPick:' + config.root); return v && typeof v === 'object' ? v : {}; };
+function setSongPick(set, path) { const v = songPicks(); v[songKey(set)] = path; store.set('songPick:' + config.root, v); }
+let songMemo = null;
+function songIndex() {
+  const said = config.alike || null;
+  if (songMemo && songMemo.docs === docs && songMemo.meta === metaVer && songMemo.said === said && songMemo.root === config.root) return songMemo;
+  const sizes = new Map();
+  for (const c of folderSizes.values()) c.known?.forEach((v, k) => sizes.set(k, v));
+  const items = docs.filter((d) => isAudio(d.path) && inView(d) && !gateOf(d.path) && !isPending(d.path) && !keptBy(d.path)).map((d) => ({ path: d.path, size: sizes.get(d.path)?.size ?? recSize(d.path), codec: detailsFor(d.path)[CODEC_FIELD] || '' }));   // an .m4a's codec: AAC or ALAC
+  const sets = songSets(items, { detailsFor: (it) => detailsFor(it.path), said: said || {} });
+  const of = new Map();
+  for (const s of sets) for (const it of s.items) of.set(it.path, s);
+  return (songMemo = { docs, meta: metaVer, said, root: config.root, sets, of });
+}
+const songOf = (path) => (path && isAudio(path) ? songIndex().of.get(path) || null : null);
+// The size of this device's copy of a path, where it has one and has measured it (the list of copies): else null.
+const recSize = (path) => { const s = keptSizes.get(path); return Number.isFinite(s) ? s : null; };
+const keptSizes = new Map();   // path → bytes, as "On this device" measured them
+// The file of a song this device keeps and plays: one kept here, else the one chosen for it, else the device's choice.
+function songFile(set) {
+  const here = set.items.find((it) => kept.has(it.path));
+  return here ? here.path : keepOf(set, songWant(), songPicks()[songKey(set)]);
+}
+// Whether a path is the one of its song to fetch for this device (auto-download and "keep all" take one file a song;
+// none while another of its files is here already).
+const songKeepable = (path) => { const s = songOf(path); return !s || (s.items.some((it) => kept.has(it.path)) ? kept.has(path) : songFile(s) === path); };
+// A Kind's music, a song in two formats as one item: the file this device keeps or plays shows for it, `same` every
+// path it stands for (so its tags, its line in the Music page and its keep mark take them all, as for the same bytes),
+// `formats` its files as items, `song` the set.
+function foldSongs(list) {
+  const idx = songIndex();
+  if (!idx.sets.length) return list;
+  const by = new Map(), out = [];
+  for (const it of list) {
+    const s = idx.of.get(it.path) || (it.same || []).map((m) => idx.of.get(m.path)).find(Boolean);
+    if (!s) { out.push(it); continue; }
+    if (!by.has(s)) { by.set(s, []); out.push(s); }
+    by.get(s).push(it);
+  }
+  return out.map((x) => {
+    if (!by.has(x)) return x;
+    const ms = by.get(x);
+    if (ms.length < 2) return ms[0];
+    const file = songFile(x), shown = ms.find((m) => m.path === file || m.same?.some((y) => y.path === file)) || ms[0];
+    return { ...shown, same: ms.flatMap((m) => m.same || [m]), formats: ms, song: x };
+  });
+}
+// A song's files with their sizes, from this device's copies and the hub's list of each folder (sizesIn).
+async function songSizes(set) {
+  const out = new Map();
+  for (const it of set.items) if (recSize(it.path) != null) out.set(it.path, recSize(it.path));
+  for (const f of new Set(set.items.map((it) => folderOf(it.path)))) {
+    const m = await sizesIn(f).catch(() => new Map());
+    for (const it of set.items) if (!out.has(it.path) && m.get(it.path)?.size != null) out.set(it.path, m.get(it.path).size);
+  }
+  return out;
+}
+// One song's file swapped for another on this device: room asked first (a larger one), the other fetched and read
+// back (keepCopy), and only then the first let go of, as a removal by hand (dropCopy: auto-download does not fetch it
+// again). A song is never left with neither. → '' when done, else why not.
+async function swapSong(set, to, sizes) {
+  const from = set.items.find((it) => kept.has(it.path) && it.path !== to)?.path;
+  if (!net.online) return 'the hub is out of reach: a swap fetches the other file from it';
+  if (gateOf(to) || !canKeep(to)) return 'that file cannot be kept here';
+  const more = (sizes.get(to) || 0) - (from ? sizes.get(from) || 0 : 0);
+  if (more > 0 && navigator.storage?.estimate) {
+    const e = await navigator.storage.estimate().catch(() => null);
+    if (e?.quota && e.quota - (e.usage || 0) < more + (16 << 20)) return `there is not room for it: it needs about ${mb(more)} more, and the browser reports ${mb(e.usage || 0)} used of ${mb(e.quota)} it may use${durable === true ? '' : ' (and has not agreed to keep what is here)'}`;
+  }
+  setSongPick(set, to);
+  if (!kept.has(to)) {
+    const said = net.said;
+    await keepCopy(to);
+    if (!kept.has(to)) return net.said && net.said !== said ? net.said : 'it was not kept on this device';
+  }
+  for (const it of set.items) if (it.path !== to && kept.has(it.path)) await dropCopy(it.path);
+  songMemo = null;
+  detailsChanged();
+  return '';
+}
+// "Formats…" in a song's menu: each of its files, its format, its size, whether it is here; play one, keep one here in
+// place of the other, or say they are not one song.
+async function showSongFormats(set) {
+  let sizes = new Map(), said = '';
+  const draw = (card) => {
+    card.append(el('p', 'sub', `${countOf(set.items.length, 'file')} of one song (${{ said: 'you said so', tags: 'their tags agree', name: 'their names agree' }[set.by] || 'alike'}). This device keeps ${songWant() === 'smaller' ? 'the smaller' : 'the larger'} unless you choose one here.`));
+    const kept1 = set.items.find((it) => kept.has(it.path))?.path;
+    for (const it of set.items) {
+      const r = el('div', 'dev space'), f = formatOf(it.path, it.codec);
+      r.append(el('span', '', `${f?.label || ''} · ${it.path.split('/').pop()}`), el('small', '', folderOf(it.path) || 'at the top'), el('small', 'size', sizes.has(it.path) ? mb(sizes.get(it.path)) : '—'));
+      const play = el('button', 'quiet', 'play');
+      play.onclick = () => { closeGate(); askPlay(it.path); };
+      r.append(play);
+      if (kept.has(it.path)) r.append(el('small', '', 'kept here'));
+      else if (canKeep(it.path) && !gateOf(it.path)) {
+        const d = kept1 ? sizes.get(kept1) - sizes.get(it.path) : null;
+        const b = el('button', '', kept1 ? `keep this one instead${Number.isFinite(d) ? d >= 0 ? ` (frees ${mb(d)})` : ` (needs ${mb(-d)} more)` : ''}` : 'keep this one');
+        b.disabled = !net.online;
+        if (!net.online) b.title = 'The hub is out of reach: a swap fetches this file from it';
+        b.onclick = async () => { b.disabled = true; said = (await swapSong(set, it.path, sizes)) || ''; redraw(); };
+        r.append(b);
+      }
+      card.append(r);
+    }
+    if (said) card.append(el('p', 'say', 'Not swapped: ' + said + '.'));
+    const apart = el('button', 'quiet', 'Not the same song');
+    apart.title = 'Show these files apart, on every device';
+    apart.onclick = async () => {
+      const paths = set.items.map((it) => it.path), pairs = [];
+      for (let i = 0; i < paths.length; i++) for (let j = i + 1; j < paths.length; j++) pairs.push([paths[i], paths[j]]);
+      const was = config.alike || {};
+      await saveAlike({ same: (was.same || []).filter((l) => !(Array.isArray(l) && l.every((p) => paths.includes(p)))), apart: [...(was.apart || []), ...pairs] });
+      songMemo = null; closeGate(); detailsChanged();
+    };
+    card.append(apart);
+  };
+  const redraw = () => showGate('Formats of one song', draw, true);
+  redraw();
+  sizes = await songSizes(set);
+  if (!gate.hidden && gate.querySelector('h2')?.textContent === 'Formats of one song') redraw();
 }
 // The tags of an item and of every path with the same bytes it stands for.
 const itemTags = (it) => (it.same ? new Set(it.same.flatMap((m) => [...docTags(m.path)])) : docTags(it.path));
@@ -16310,7 +16559,7 @@ function inboxCard(d, pane, within = '') {
   const info = d.book ? bookInfoOf(d.book) : null;   // a book: its own title, and its author and year under it
   const name = d.book ? info.title : isBinary(p) ? showName(p) : d.title || p.split('/').pop();
   const b = el('b', '', name);
-  const sub = within ? folderOf(d.book || p).slice(within.length + 1) : info ? [info.author, info.year].filter(Boolean).join(' · ') : '';   // deeper in the folder: where, under the name
+  const sub = within ? folderOf(d.book || p).slice(within.length + 1) : info ? [info.author, info.year].filter(Boolean).join(' · ') : d.song ? formatsSaid(d.song) : '';   // deeper in the folder: where, under the name; a song in two formats, its formats
   if (sub) { b.textContent = ''; b.classList.add('two'); b.append(el('span', 'nm', name), el('small', '', sub)); }
   t.append(b);
   const read = d.book ? bookProgress(d) : null;
@@ -16337,7 +16586,9 @@ function sizesIn(folder) {
   const got = !net.online || hub.url ? Promise.resolve(new Map())
     : api('/api/files?path=' + encodeURIComponent(folder)).then((list) => new Map(list.map((f) => [f.asked || f.path, f]))).catch(() => new Map());
   folderSizes.delete(folder);
-  folderSizes.set(folder, { at: docs, got });
+  const entry = { at: docs, got };
+  got.then((m) => { entry.known = m; songMemo = null; });   // what it said, for the sizes of songs in two formats (songIndex)
+  folderSizes.set(folder, entry);
   while (folderSizes.size > 8) folderSizes.delete(folderSizes.keys().next().value);   // the last few folders looked at
   return got;
 }
@@ -16542,6 +16793,7 @@ function itemActions(it) {
     newTab('Open in a new tab', open, it.kind === 'book' ? (t) => inBook(it.path, t) : undefined);   // a book is one tab, whatever its page
     if (!phone.matches) put('Open beside', () => openDoc(open, { side: true }));   // a phone shows one pane: there it would only open it
     if (it.kind === 'file' && (isAudio(it.path) || isVideo(it.path)) && playable(it.path) && !gateOf(it.path) && nowPath() !== it.path) put('Play next', () => playNext(it.path));
+    { const song = it.kind === 'file' && !gateOf(it.path) ? songOf(it.path) : null; if (song) put(`Formats (${formatsSaid(song)})…`, () => showSongFormats(song)); }   // a song in two formats: which is kept here, the other in its place
     if (it.kind === 'book') {
       const pages = docs.filter((d) => inBook(it.path, d.path)), missing = pages.filter((d) => !kept.has(d.path) && !isPending(d.path));
       if (!missing.length && pages.length) put('Remove the book from this device', async () => { for (const d of pages) await dropCopy(d.path); for (const p of [...records]) if (inBook(it.path, p)) await dropCopy(p); views.forEach((_, i) => renderTabs(i)); }, true);
@@ -18078,7 +18330,7 @@ function landmarks(root, scroller) {
 }
 // The moments of a sound or video file that carry a note or a mark, in order: each goes to its moment.
 function momentLines(path) {
-  return momentsOf(notes, path).map((n) => ({ level: 2, text: momentName(n) || (isStamp(n) ? 'Timestamp' : 'marked'), small: clockOf(n.media.t), go: () => seekMedia(path, n.media.t, false) }));   // the same list as the timestamps' flyout (js/stamps.js)
+  return songMoments(path).map((n) => ({ level: 2, text: momentName(n) || (isStamp(n) ? 'Timestamp' : 'marked'), small: clockOf(n.media.t), go: () => seekMedia(path, n.media.t, false) }));   // the same list as the timestamps' flyout (js/stamps.js)
 }
 // What is beside a file in its folder, for a page with nothing inside it to go to (a picture, a video, a file of saved
 // links): the folder first (its page), then the files, this one marked. Around this one, when there are very many.
@@ -21942,7 +22194,7 @@ function sortCollection(entries, { by, desc }) {
   if (by === 'notes') for (const n of notes) { counts.set(n.doc, (counts.get(n.doc) || 0) + 1); const at = n.doc?.search(/\.epub\//i); if (at >= 0) { const b = n.doc.slice(0, at + 5); counts.set(b, (counts.get(b) || 0) + 1); } }
   const info = (e, k) => (e.info || (e.info = infoOf(e)))[k];
   const value = { name: (e) => e.name, kind: (e) => e.rank + ' ' + e.type, added: (e) => e.changed || 0, size: (e) => e.size ?? -1, opened, notes: (e) => (e.d ? counts.get(e.path) || 0 : 0),
-    by: (e) => info(e, 'by') || '\uffff', album: (e) => info(e, 'album') || '\uffff', publisher: (e) => info(e, 'publisher') || '\uffff', language: (e) => info(e, 'language') || '\uffff', genre: (e) => info(e, 'genre') || '\uffff',
+    by: (e) => info(e, 'by') || '\uffff', album: (e) => info(e, 'album') || '\uffff', publisher: (e) => info(e, 'publisher') || '\uffff', language: (e) => info(e, 'language') || '\uffff', genre: (e) => info(e, 'genre') || '\uffff', formats: (e) => info(e, 'formats') || '\uffff',
     year: (e) => Number(info(e, 'year')) || 0, progress: (e) => info(e, 'progress') ?? -1, order: (e) => e.order ?? 0 }[by] || ((e) => e.name);   // what has no author, album… last
   const names = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
   return [...entries].sort((a, b) => {

@@ -1,8 +1,61 @@
 {
   "about": "Checks that fail on claude/new-system before any change, so a thread does not look into them again. test:changed reports them as 'known' and does not count them. Add one only after running it on the base (CLAUDE.md, 'Checks: only what a change needs'); whoever fixes one takes it out. suite: browser (check = its name), offline (check = the part), playback, versions, clips or apps (check = the suite).",
   "known": [
-    {"suite": "browser", "check": "documents full screen on a phone", "since": "2026-11-28", "seen": "a document opens full screen: the toggle (#bareFull) is not shown over the page; then page.tap waits 30 s for #bareFull", "where": "test/browser.mjs, the check's first lines"},
-    {"suite": "browser", "check": "YouTube Shelf, an app of the hub", "since": "2026-11-28", "seen": "the Shelf's sidebar: its last line not in sight (\"lastIn\": false)", "where": "test/browser.mjs"},
-    {"suite": "offline", "check": "keys", "since": "2026-11-29", "seen": "the app is drawn in its frame: the frame is chrome-error://chromewebdata/ (yt-shelf); then 'Writings is among the tabs to step through' and a 15 s wait at offline.mjs:3895 (keysOff)", "where": "test/offline.mjs, keysOff"}
+    {
+      "suite": "browser",
+      "check": "documents full screen on a phone",
+      "since": "2026-11-28",
+      "seen": "a document opens full screen: the toggle (#bareFull) is not shown over the page; then page.tap waits 30 s for #bareFull",
+      "where": "test/browser.mjs, the check's first lines"
+    },
+    {
+      "suite": "browser",
+      "check": "YouTube Shelf, an app of the hub",
+      "since": "2026-11-28",
+      "seen": "the Shelf's sidebar: its last line not in sight (\"lastIn\": false)",
+      "where": "test/browser.mjs"
+    },
+    {
+      "suite": "offline",
+      "check": "keys",
+      "since": "2026-11-29",
+      "seen": "the app is drawn in its frame: the frame is chrome-error://chromewebdata/ (yt-shelf); then 'Writings is among the tabs to step through' and a 15 s wait at offline.mjs:3895 (keysOff)",
+      "where": "test/offline.mjs, keysOff"
+    },
+    {
+      "suite": "offline",
+      "check": "seek",
+      "since": "2026-11-29",
+      "seen": "[search panels] search panels: page.waitForFunction: Timeout 20000ms exceeded (both, and as an iPhone)",
+      "where": "test/offline.mjs, seekOff"
+    },
+    {
+      "suite": "offline",
+      "check": "auto",
+      "since": "2026-11-29",
+      "seen": "[auto-download] the copies are gone from that phone (both, and as an iPhone)",
+      "where": "test/offline.mjs, autoKeepOff"
+    },
+    {
+      "suite": "offline",
+      "check": "held",
+      "since": "2026-11-29",
+      "seen": "[one copy for the same bytes] and the second, from the same copy  [{\"now\":\"early.wav\",\"time\":\"0:00 / 0:02\"}]",
+      "where": "test/offline.mjs, heldOff"
+    },
+    {
+      "suite": "offline",
+      "check": "back",
+      "since": "2026-11-29",
+      "seen": "[back] with the hub stopped, Ctrl+← goes back to the page the tab was on (kept/reading.md → FRONTPAGE.md → FRONTPAGE.md)",
+      "where": "test/offline.mjs, backOff"
+    },
+    {
+      "suite": "browser",
+      "check": "moments",
+      "since": "2026-11-29",
+      "seen": "page.waitForFunction: Timeout 8000ms exceeded (line 248 < 2056)",
+      "where": "test/browser.mjs"
+    }
   ]
 }

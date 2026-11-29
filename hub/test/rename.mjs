@@ -1,7 +1,7 @@
 // Names by pattern (hub/js/rename.js) in Node: the user's own example of a downloaded book's name, its parts, the
 // new names made from them by two templates, empty parts leaving nothing behind, what is refused and why.
 //   node test/rename.mjs
-import { compile, partsOf, format, plan, detailsFrom, templateNames, splitName, cleanName, placeOf, withTail, NAME_MOST } from '../js/rename.js';
+import { compile, partsOf, format, plan, detailsFrom, templateNames, splitName, cleanName, placeOf, withTail, NAME_MOST, artistOff, wordsAt } from '../js/rename.js';
 let n = 0, bad = 0;
 const check = (ok, what) => { n++; if (!ok) { bad++; console.log('FAIL  ' + what); } };
 const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -74,6 +74,20 @@ check(plan([{ path: 'Books/Computing/482913 --- -- [P] - [2019] T --- -- [s]-x [
 check(plan([{ path: 'top 482913 x.pdf' }], 'top {code:######} {rest}', '{rest}', { tail: 'folder' }).renamed[0]?.to === 'x.pdf', 'at the top there is no folder, and nothing is added');
 check(plan([{ path: 'Week 1/notes.md' }], '{title}', '{title}', { tail: 'folder' }).renamed[0]?.to === 'notes - Week 1.md', 'with {title} matching any name, the folder is added to every name');
 check(compile('{folder}').error && compile('{path}').error, '{folder} and {path} are the hub\'s own, not a pattern\'s');
+
+// The artist taken off the front of a track's name (29 November 2026, asked: "Childish_Gambino_Black_Faces_ROYALTY ...
+// I just want to change it to Black_Faces_ROYALTY automatically").
+const off = (f, ...a) => artistOff(f, a);
+check(off('Childish_Gambino_Black_Faces_ROYALTY.mp3', 'Childish Gambino') === 'Black_Faces_ROYALTY.mp3', 'the user\'s example: the artist and its underscore go, the rest kept as it was');
+check(off('Prince - Kiss.flac', 'Prince') === 'Kiss.flac' && off('prince--kiss.mp3', 'Prince') === 'kiss.mp3' && off('Prince. Kiss.mp3', 'Prince') === 'Kiss.mp3', 'any separator, any letter case');
+check(off('Princess.mp3', 'Prince') === '' && off('Princess_Nokia_Tomboy.mp3', 'Prince') === '' && off('PrinceKiss.mp3', 'Prince') === '', 'never part of a word, never run into what follows');
+check(off('Childish Gambino.mp3', 'Childish Gambino') === '' && off('Childish Gambino - .mp3', 'Childish Gambino') === '', 'a name that is only the artist is left as it is');
+check(off('01 - Simon & Garfunkel - The Boxer.mp3', 'Simon & Garfunkel') === '01 - The Boxer.mp3' && off('Simon_and_Garfunkel_The_Boxer.mp3', 'Simon & Garfunkel') === 'The_Boxer.mp3', 'a track number before it stays; "&" written as "and"');
+check(off('The Beatles - Help.mp3', 'Beatles') === 'Help.mp3' && off('Beatles-Help.mp3', 'The Beatles') === 'Help.mp3', '"The" or not');
+check(off('Beyonce_Halo.m4a', 'Beyoncé') === 'Halo.m4a' && off('ACDC - Thunderstruck.mp3', 'AC/DC') === 'Thunderstruck.mp3', 'accents, and an artist whose words run together');
+check(off('Kanye West - Gold Digger.mp3', 'Jamie Foxx', 'Kanye West') === 'Gold Digger.mp3' && off('Blue.mp3', 'Joni Mitchell') === '' && off('Blue.mp3') === '', 'the album artist as well as the artist; no artist, nothing');
+check(off('2Pac - Changes.mp3', '2Pac') === 'Changes.mp3' && off('01 2Pac - Changes.mp3', '2Pac') === '', 'an artist that starts with a digit is looked for at the front only');
+check(JSON.stringify(wordsAt('a_Bé-c').map((w) => [w.text, w.start, w.end])) === '[["a",0,1],["be",2,4],["c",5,6]]', 'words and where they are in the name as given');
 
 console.log(`${n - bad} of ${n} checks passed`);
 process.exit(bad ? 1 : 0);
