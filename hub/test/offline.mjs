@@ -4171,6 +4171,31 @@ async function quickOff(name, userAgent) {
     await settle(400);
     await tapKey('apps');
     await until(() => document.querySelector('#gate:not([hidden]) .appCard'));
+    // A swipe over the cards is sideways only (28 November 2026, asked: "a tiny vertical scroll in it so it gets confused
+    // between scrolling y or x"): the strip has no height to scroll, a vertical pan is not let begin on it, and the
+    // sheet does not follow the few pixels down a thumb drifts. Real touches, through the browser's own input.
+    {
+      await settle(300);
+      const cdp = await ctx.newCDPSession(p);
+      const strip = await p.evaluate(() => { const s = document.querySelector('#gate .appCards'), r = s.getBoundingClientRect(), cs = getComputedStyle(s);
+        s.scrollLeft = 0; return { x: r.left + r.width - 30, y: r.top + r.height / 2, oy: cs.overflowY, ta: cs.touchAction, tall: s.scrollHeight - s.clientHeight, wide: s.scrollWidth - s.clientWidth }; });
+      const sheet = () => p.evaluate(() => { const c = document.querySelector('#gate .card'); return { tf: c.style.transform, top: c.scrollTop, open: !document.getElementById('gate').hidden, left: document.querySelector('#gate .appCards').scrollLeft }; });
+      const drag = async (dx, dy) => {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: strip.x, y: strip.y }] });
+        let mid;
+        for (let n = 1; n <= 10; n++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: strip.x + (dx * n) / 10, y: strip.y + (dy * n) / 10 }] }); await p.waitForTimeout(16); if (n === 5) mid = await sheet(); }
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await settle(500);
+        return { mid, end: await sheet() };
+      };
+      const side = await drag(-220, 14);   // leftwards, drifting down as a thumb does
+      const down = await drag(0, 120);     // straight down over the cards: not the sheet's, and not a scroll
+      check(strip.oy === 'hidden' && strip.ta === 'pan-x' && strip.tall <= 0 && strip.wide > 0, `  the apps' strip scrolls sideways only (${JSON.stringify(strip)})`);
+      check(side.end.left > 60 && !side.mid.tf && side.end.top === 0 && side.end.open, `  a sideways swipe with a drift down moves the cards, not the sheet (${JSON.stringify(side)})`);
+      check(!down.mid.tf && down.end.open && down.end.top === 0, `  a swipe down over the cards leaves the sheet where it is (${JSON.stringify(down)})`);
+      await cdp.detach();
+      if (process.env.HUB_TEST_SHOTS) await p.screenshot({ path: `${process.env.HUB_TEST_SHOTS}/apps-swiped-server-off-phone.png` });
+    }
     const cardName = await p.evaluate(() => { const c = [...document.querySelectorAll('#gate .appCard')].find((x) => /^Music$/.test(x.querySelector('.pickName')?.textContent || '')) || document.querySelector('#gate .appCard'); c.click(); return c.querySelector('.pickName').textContent; });
     await until(() => document.querySelectorAll('#panes .pane.active .tab').length >= 2, null, 10000).catch(() => {});
     await settle(800);
