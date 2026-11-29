@@ -6,6 +6,18 @@ Asked: "the new Music page combined, sticky header. Sticky header should include
 - [x] Checked: browser check "music sticky bar" (new: a track's page scrolled until the bar sticks, the five buttons in order and inside the bar with the name still readable, ten seconds on moving the place by ten and back bringing it back; a computer and a phone's size), and what `npm run test:changed` picked for it: browser "voice memo" and "crossfade", `test:playback`, quick checks anchors, kept, shell passed; the quick check service-worker (it needs the engine's manifest served) and server-off part `held` ("one copy for the same bytes … the second, from the same copy") failed, both the same on `claude/new-system` without this change
 - [ ] Seen on the iPhone (the bar's width with five buttons: 150 px left for the name at a phone's 390)
 
+
+## The hub's UX as a whole: one index (28 November 2026, asked)
+
+Asked: keep every UX review and plan pinned where all agents see it, so one feature can be judged against the whole app.
+
+- [x] The index written from all 107 project threads, the project files and `claude/new-system`: `/mnt/project-files/ux-context/README.md` (live), copied here as `docs/ux-context.md`.
+- [x] `CLAUDE.md` points every UX evaluation at it.
+- [ ] Keep the two copies in step: a thread that changes the index brings `docs/ux-context.md` along in its pull request.
+- [ ] Re-check the overview sections (app map, principles, gaps) after the next round of merges.
+
+Checked: links to threads and screenshot folders match real ones. Docs only; no code or tests touched.
+
 ## One Music page with the player at its head; table and cards for every group; embedded covers (28 November 2026, asked; `REVIEW.md` 225)
 
 Asked: "Need the table on the Music page to include more than untagged, need card and table even for those cateogorized tracks. Also - the music playback page and the Music app page should be the same page probably - Music playback controls, track image etc as a smaller sticky header on scroll. Also hows the handling of embedded album/single cover metadata?" The plan as built: the project's Claude Doc "One Music page: plan for implementation".
