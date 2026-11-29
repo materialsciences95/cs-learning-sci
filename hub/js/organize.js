@@ -124,7 +124,7 @@ export function validDraft(raw, now = Date.now()) {
   out.view = {
     tab: TABS.includes(v.tab) ? v.tab : 'files',
     q: typeof v.q === 'string' ? v.q.slice(0, 200) : '',
-    any: v.any === true,
+    any: v.any !== false,   // any term unless every term was chosen (29 November 2026, asked: "should be OR")
     kind: typeof v.kind === 'string' && /^[a-z]{0,20}$/.test(v.kind) ? v.kind : '',
     top: typeof v.top === 'string' ? v.top.slice(0, 1000) : '',
     show: SHOWS.includes(v.show) ? v.show : 'all',
@@ -390,7 +390,8 @@ export const rowSets = (d) => ({ removing: new Set(d.remove), inColl: new Set([.
 // What the table shows: `f` { q, any, kind, top ('' for all, '/' for the files at the top), show (one of SHOWS) }.
 // `q` is read as the reader's search is (js/find.js; 22 November 2026, asked: "Add a filter search to organize too"):
 // terms between ", ", each found as a string or as keywords in a file's path, name, new name, type, tags and details;
-// a term "#name" asks for what carries that tag (a parent its children); every term must be found, or with `any` one.
+// a term "#name" asks for what carries that tag (a parent its children); every term must be found, or with `any` one
+// (the draft's view has `any` on unless every term was chosen: validDraft).
 export function filterRows(rows, f = {}) {
   const raw = String(f.q || '').split(/,\s+/).map((x) => x.trim()).filter(Boolean);
   const tagsAsked = raw.filter((x) => x.startsWith('#') && x.length > 1).map((x) => x.slice(1).toLowerCase());

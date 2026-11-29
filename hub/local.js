@@ -126,7 +126,7 @@ async function loadMirrors() {
 // the larger store alone, as a refused value spills there: never in the small store at all. So are the hub's sets of the
 // same bytes (step 8, `copies:<root>`: up to 512 KB of paths a workspace), and which kept copy each path with the same
 // bytes reads (step 8b, `held:<root>:<n>`, 32 buckets a workspace: up to 20,000 pairs, about 2 MB).
-const LARGE = /^(meta|copies|held):/;
+const LARGE = /^(meta|copies|held|lockedList|lockedTags):/;   // and what is behind a lock (`lockedList:<root>`, `lockedTags:<root>`: app.js, heldBehindLocks)
 export const store = {
   get(k) {
     if (PLAIN.has(k)) return lsGet(k);
