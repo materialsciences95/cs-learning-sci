@@ -6,7 +6,7 @@
 // bytes); values cut and cleaned; an edit's fields won by the later stamp, an empty one outvoting an older value; two
 // copies brought together; what a selection shares; albums and their order; the Studio's panels.
 //   node test/meta.mjs
-import { audioMeta, id3Meta, id3v1Meta, vorbisMeta, id3Frames, ID3_FRAMES_MOST, cleanText, cleanField, FIELD_MOST, valueOf, detailsOf, applyEdit, mergeEntry, shared, SEVERAL, albumsOf, trackOrder, leadingNumber, studioPanels } from '../js/meta.js';
+import { audioMeta, id3Meta, id3v1Meta, vorbisMeta, id3Frames, ID3_FRAMES_MOST, cleanText, cleanField, FIELD_MOST, valueOf, detailsOf, applyEdit, mergeEntry, shared, SEVERAL, albumsOf, trackOrder, leadingNumber, studioPanels, audioLength, LENGTH_FIELD, FIELDS } from '../js/meta.js';
 let n = 0, bad = 0;
 const check = (ok, what) => { n++; if (!ok) { bad++; console.log('FAIL  ' + what); } };
 const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -80,7 +80,7 @@ const v1 = new Uint8Array(128);
 v1.set(enc('TAG'), 0); v1.set(enc('Tail song'), 3); v1.set(enc('Tail band'), 33); v1.set(enc('Tail album'), 63); v1.set(enc('2001'), 93); v1[126] = 9; v1[127] = 8;
 const mp3v1 = cat(new Uint8Array([0xff, 0xfb, 0x90, 0x00]), audio, v1);
 r = reader(mp3v1); got = await audioMeta(r.read, mp3v1.length);
-check(eq(got, { title: 'Tail song', artist: 'Tail band', album: 'Tail album', track: 9, year: 2001, genre: 'Jazz' }) && r.calls === 2, `ID3v1 at the end: two reads, the start and the last 128 bytes (${JSON.stringify(got)})`);
+check(eq({ ...got, seconds: undefined }, { title: 'Tail song', artist: 'Tail band', album: 'Tail album', track: 9, year: 2001, genre: 'Jazz', seconds: undefined }) && got.seconds === Math.round((mp3v1.length * 8) / 128000) && r.calls === 2, `ID3v1 at the end: two reads, the start and the last 128 bytes (${JSON.stringify(got)})`);
 check(eq(id3v1Meta(new Uint8Array(10)), {}), 'ID3v1: too short, nothing');
 { let known = null; const rr = reader(mp3v1), read = async (a, b) => { known = mp3v1.length; return rr.read(a, b); };   // a reader that learns the length from its first answer
   check((await audioMeta(read, () => known)).title === 'Tail song', 'ID3v1: the length said by a function, known after the first read'); }
@@ -169,6 +169,51 @@ check(trackOrder([{ path: 'b' }, { path: 'a' }]).map((x) => x.path).join() === '
 check(eq(studioPanels('music', new Set(['mine', 'studying:theory'])), ['mine', 'studying']) && eq(studioPanels('recording', new Set(['idea'])), ['ideas']) && eq(studioPanels('document', new Set(['idea'])), []) && eq(studioPanels('clip', new Set(['idea'])), ['ideas']), 'the Studio: a tag or one under it, of the right Kind (a clip typed in Ideas too)');
 check(eq(studioPanels('web', new Set(), { song: true }), ['songs']) && eq(studioPanels('web', new Set()), []) && eq(studioPanels('music', new Set(['song', 'mine'])), ['songs', 'mine']), 'the Studio: a Chordbook song, or anything tagged #song');
 check(eq(studioPanels('recording', new Set(['song'])), ['songs']) && eq(studioPanels('picture', new Set(['song:lyrics'])), ['songs']), 'the Studio’s songs: anything tagged #song, of any Kind');
+
+// A track's length from its header (29 November 2026: songs in two formats are one when their lengths agree).
+{
+  const be32 = (n) => new Uint8Array([n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]);
+  const le32 = (n) => new Uint8Array([n & 255, (n >>> 8) & 255, (n >>> 16) & 255, n >>> 24]);
+  const len = async (file) => { const r = reader(file); return { s: await audioLength(r.read, file.length), r }; };
+  // FLAC: 44.1 kHz, 44100 × 183.4 samples.
+  const si = new Uint8Array(34), total = Math.round(44100 * 183.4);
+  si[10] = 44100 >> 12; si[11] = (44100 >> 4) & 255; si[12] = ((44100 & 15) << 4) | 0x02; si[13] = 0xf0 | Math.floor(total / 2 ** 32); si.set(be32(total >>> 0), 14);
+  const flac = cat(enc('fLaC'), new Uint8Array([0x80, 0, 0, 34]), si, audio);
+  let x = await len(flac);
+  check(Math.abs(x.s - 183.4) < 0.01 && x.r.calls === 1, `FLAC: the stream info's samples over its rate, one read (${x.s})`);
+  // WAV: 176,400 bytes a second, 3 seconds of data.
+  const fmt = cat(enc('fmt '), le32(16), new Uint8Array([1, 0, 2, 0]), le32(44100), le32(176400), new Uint8Array([4, 0, 16, 0]));
+  const wav = cat(enc('RIFF'), le32(0), enc('WAVE'), fmt, enc('data'), le32(176400 * 3), new Uint8Array(100));
+  x = await len(wav);
+  check(Math.abs(x.s - 3) < 0.001, `WAV: the data over the byte rate (${x.s})`);
+  // AIFF: 48 kHz as an 80-bit number, 48000 × 2.5 frames.
+  const rate48k = new Uint8Array([0x40, 0x0e, 0xbb, 0x80, 0, 0, 0, 0, 0, 0]);
+  const comm = cat(enc('COMM'), be32(18), new Uint8Array([0, 2]), be32(120000), new Uint8Array([0, 16]), rate48k);
+  const aiff = cat(enc('FORM'), be32(0), enc('AIFF'), comm, enc('SSND'), be32(8), new Uint8Array(8));
+  x = await len(aiff);
+  check(Math.abs(x.s - 2.5) < 0.001, `AIFF: the frames over the rate (${x.s})`);
+  // MP4: mvhd version 0, a timescale of 1000 and 245,500.
+  const mvhdBody = cat(new Uint8Array(4), be32(0), be32(0), be32(1000), be32(245500), new Uint8Array(80));
+  const box = (t, body) => cat(be32(8 + body.length), enc(t), body);
+  const m4a = cat(box('ftyp', enc('M4A \0\0\0\0')), box('moov', box('mvhd', mvhdBody)), box('mdat', new Uint8Array(64)));
+  x = await len(m4a);
+  check(Math.abs(x.s - 245.5) < 0.001, `M4A: the movie header's duration over its timescale (${x.s})`);
+  // MP3 with an ID3 tag and a Xing header: 1000 frames of 1152 samples at 44.1 kHz.
+  const frame = new Uint8Array(417); frame.set([0xff, 0xfb, 0x90, 0x00]); frame.set(enc('Xing'), 36); frame.set(be32(1), 40); frame.set(be32(1000), 44);
+  const t = cat(enc('TIT2'), new Uint8Array([0, 0, 0, 3, 0, 0, 0]), enc('Hi'));
+  const xing = cat(enc('ID3'), new Uint8Array([3, 0, 0]), new Uint8Array([0, 0, 0, t.length]), t, frame, audio);
+  x = await len(xing);
+  check(Math.abs(x.s - (1000 * 1152) / 44100) < 0.01, `MP3: a Xing header's frames (${x.s})`);
+  got = await audioMeta(reader(xing).read, xing.length);
+  check(got.title === 'Hi' && got[LENGTH_FIELD] === Math.round((1000 * 1152) / 44100) && !FIELDS.includes(LENGTH_FIELD), `audioMeta gives the length beside the tags, never as a field to edit (${JSON.stringify(got)})`);
+  // Ogg Vorbis: a first page with the identification header, the last page's granule 44100 × 61.
+  const page = (granule, payload) => { const h = new Uint8Array(27 + 1); h.set(enc('OggS')); h.set(le32(granule), 6); h[26] = 1; h[27] = payload.length; return cat(h, payload); };
+  const ident = cat(new Uint8Array([1]), enc('vorbis'), le32(0), new Uint8Array([2]), le32(44100), new Uint8Array(13));
+  const ogg = cat(page(0, ident), new Uint8Array(70000), page(44100 * 61, new Uint8Array(10)));
+  x = await len(ogg);
+  check(Math.abs(x.s - 61) < 0.001, `Ogg: the last granule over the rate, the end read (${x.s})`);
+  check((await len(enc('nothing of a sound file here'))).s === null, 'nothing to tell it by: null');
+}
 
 console.log(bad ? `${bad} of ${n} checks failed` : `${n} of ${n} checks passed`);
 process.exitCode = bad ? 1 : 0;

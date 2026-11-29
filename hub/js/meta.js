@@ -14,10 +14,13 @@
 export const MAX_TAG = 16 << 20;   // the most of a tag that is read
 export const FIELD_MOST = 300;     // bytes of one value
 export const FIELDS = ['title', 'artist', 'albumArtist', 'album', 'track', 'disc', 'year', 'genre'];
-export const NUMBER_FIELDS = new Set(['track', 'disc', 'year']);
+export const NUMBER_FIELDS = new Set(['track', 'disc', 'year', 'seconds']);
 // The name the hub shows for a file (22 November 2026: Organize's names by pattern, js/rename.js), kept and stamped as
 // the details are but not one of them: never read from a file, and not among a details dialog's fields.
 export const NAME_FIELD = 'name';
+// A track's length in whole seconds (29 November 2026): read from the file's header (audioLength), never edited, never
+// among a details dialog's fields; kept on the hub as a number like the track's.
+export const LENGTH_FIELD = 'seconds';
 export const EDITABLE = [...FIELDS, NAME_FIELD];
 export const EDITS_AT_ONCE = 500;  // the most items in one PUT /api/meta
 
@@ -264,7 +267,7 @@ export const oggMeta = (head) => oggComments(head).meta;
 // its first answer). Never reads past MAX_TAG, never the sound, never the artwork whole where it can be passed (an
 // MP3's tag is read whole: its artwork is inside it; so is an Ogg file's comment packet when a picture comes before
 // its words).
-export async function audioMeta(read, sizeOf) {
+async function tagsOf(read, sizeOf) {
   const head = await read(0, 65536);
   const size = typeof sizeOf === 'function' ? sizeOf() : sizeOf;
   if (head.length < 12) return {};
@@ -321,6 +324,115 @@ export async function audioMeta(read, sizeOf) {
   return {};
 }
 
+// What a sound file says of itself, with its length in whole seconds (`seconds`, where it can be worked out from the
+// file's header: audioLength) beside its tags. The first 64 KB are read once for both.
+export async function audioMeta(read, sizeOf) {
+  let head = null;
+  const once = (start, end) => (start === 0 && end === 65536 ? (head ||= read(0, 65536)) : read(start, end));
+  const got = await tagsOf(once, sizeOf);
+  const secs = await audioLength(once, sizeOf).catch(() => null);
+  const n = secs == null ? '' : cleanNumber(LENGTH_FIELD, Math.round(secs));
+  return n === '' ? got : { ...got, [LENGTH_FIELD]: n };
+}
+
+// ---- a sound file's length (29 November 2026: songs in two formats are one only when their lengths agree) -----------
+// In seconds, from the file's header, never the sound: FLAC's stream info, a WAV's byte rate and data chunk, an AIFF's
+// frames and rate, MP4's movie header, an MP3's Xing, Info or VBRI frame count (else its size over its bit rate), and
+// an Ogg file's last granule over its rate (its last 64 KB read). Null where it cannot be told. `read` and `sizeOf` as
+// audioMeta's.
+const MP3_RATES = { 1: [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320], 2: [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160] };
+const MP3_HZ = { 3: [44100, 48000, 32000], 2: [22050, 24000, 16000], 0: [11025, 12000, 8000] };
+// An 80-bit IEEE extended number (AIFF's sample rate).
+function extended(b, at) {
+  const exp = ((b[at] & 0x7f) << 8) | b[at + 1], hi = u32(b, at + 2), lo = u32(b, at + 6);
+  if (!exp && !hi && !lo) return 0;
+  return (hi * 2 ** 32 + lo) * 2 ** (exp - 16383 - 63);
+}
+const fine = (x) => (Number.isFinite(x) && x > 0 && x < 1e6 ? x : null);
+export async function audioLength(read, sizeOf) {
+  const head = await read(0, 65536);
+  const size = typeof sizeOf === 'function' ? sizeOf() : sizeOf;
+  if (head.length < 12) return null;
+  const sig = ascii(head, 0, 4);
+  if (sig === 'fLaC') {   // STREAMINFO is the first block: the rate in 20 bits, the samples in 36
+    if (head.length < 26 || (head[4] & 0x7f) !== 0) return null;
+    const d = 8, rate = (head[d + 10] << 12) | (head[d + 11] << 4) | (head[d + 12] >> 4), total = (head[d + 13] & 0x0f) * 2 ** 32 + u32(head, d + 14);
+    return rate ? fine(total / rate) : null;
+  }
+  if ((sig === 'RIFF' && ascii(head, 8, 4) === 'WAVE') || (sig === 'FORM' && /^AIF[FC]$/.test(ascii(head, 8, 4)))) {
+    const le = sig === 'RIFF';
+    let byteRate = 0;
+    for (let at = 12, steps = 0; (size == null || at + 8 <= size) && steps < 256; steps++) {
+      const h = at + 26 <= head.length ? head.subarray(at, at + 26) : await read(at, at + 26);
+      if (h.length < 8) return null;
+      const id = ascii(h, 0, 4), n = le ? u32le(h, 4) : u32(h, 4);
+      if (le && id === 'fmt ' && h.length >= 20) byteRate = u32le(h, 16);
+      if (le && id === 'data') return byteRate ? fine(n / byteRate) : null;
+      if (!le && id === 'COMM' && h.length >= 26) { const frames = u32(h, 10), rate = extended(h, 16); return rate ? fine(frames / rate) : null; }
+      at += 8 + n + (n & 1);
+    }
+    return null;
+  }
+  if (ascii(head, 4, 4) === 'ftyp') {
+    for (let at = 0, steps = 0; (size == null || at + 8 <= size) && steps < 64; steps++) {
+      const h = at + 16 <= head.length ? head.subarray(at, at + 16) : await read(at, at + 16);
+      if (h.length < 8) return null;
+      let n = u32(h, 0);
+      if (n === 1) n = u32(h, 8) * 2 ** 32 + u32(h, 12);
+      if (ascii(h, 4, 4) === 'moov') {
+        if (n > MAX_TAG) return null;
+        const moov = await read(at, at + n), mvhd = mp4Find(moov, 0, moov.length, ['moov', 'mvhd']);
+        if (!mvhd || mvhd.length < 32) return null;
+        const v1 = mvhd[0] === 1, scale = u32(mvhd, v1 ? 20 : 12), dur = v1 ? u32(mvhd, 24) * 2 ** 32 + u32(mvhd, 28) : u32(mvhd, 16);
+        return scale ? fine(dur / scale) : null;
+      }
+      if (n < 8) return null;
+      at += n;
+    }
+    return null;
+  }
+  if (sig === 'OggS') {   // the last page's granule position over the rate (Opus is always 48 kHz)
+    if (size == null) return null;
+    let rate = 0;
+    const p = oggPayload(head);
+    for (let i = 0; i + 16 <= p.length && i < 512; i++) {
+      if (p[i] === 1 && ascii(p, i + 1, 6) === 'vorbis') { rate = u32le(p, i + 12); break; }
+      if (ascii(p, i, 8) === 'OpusHead') { rate = 48000; break; }
+    }
+    if (!rate) return null;
+    const tail = await read(Math.max(0, size - 65536), size);
+    for (let i = tail.length - 27; i >= 0; i--) {
+      if (tail[i] === 0x4f && ascii(tail, i, 4) === 'OggS') {
+        const g = u32le(tail, i + 6) + u32le(tail, i + 10) * 2 ** 32;
+        return fine(g / rate);
+      }
+    }
+    return null;
+  }
+  // MP3: past an ID3v2 tag to the first frame.
+  let at = 0, b = head;
+  if (sig.startsWith('ID3')) {
+    at = 10 + safe(head, 6) + (head[5] & 0x10 ? 10 : 0);
+    if (size != null && at + 4 > size) return null;
+    b = at + 200 <= head.length ? head : await read(at, at + 4096);
+    if (b !== head) at = 0;
+  }
+  for (let k = 0; k < 4096 && at + 4 <= b.length; k++, at++) {   // the first frame's sync, a little way in at most
+    if (b[at] !== 0xff || (b[at + 1] & 0xe0) !== 0xe0) continue;
+    const ver = (b[at + 1] >> 3) & 3, layer = (b[at + 1] >> 1) & 3, rateI = b[at + 2] >> 4, hzI = (b[at + 2] >> 2) & 3;
+    if (ver === 1 || layer !== 1 || rateI === 0 || rateI === 15 || hzI === 3) continue;   // layer III only
+    const hz = MP3_HZ[ver][hzI], kbps = MP3_RATES[ver === 3 ? 1 : 2][rateI], perFrame = ver === 3 ? 1152 : 576;
+    const mono = (b[at + 3] >> 6) === 3, side = ver === 3 ? (mono ? 17 : 32) : (mono ? 9 : 17);
+    const x = at + 4 + side;
+    if (x + 12 <= b.length && /^(Xing|Info)$/.test(ascii(b, x, 4)) && (b[x + 7] & 1)) return fine((u32(b, x + 8) * perFrame) / hz);
+    if (at + 36 + 18 <= b.length && ascii(b, at + 36, 4) === 'VBRI') return fine((u32(b, at + 36 + 14) * perFrame) / hz);
+    if (size == null) return null;
+    const start = (b === head ? at : 10 + safe(head, 6) + (head[5] & 0x10 ? 10 : 0) + at);
+    return fine(((size - start) * 8) / (kbps * 1000));   // a constant bit rate: what follows the tag over it (an ID3v1 tag's 128 bytes are within a second)
+  }
+  return null;
+}
+
 // ---- the details kept: what was read, and what the user said, field by field ----------------------------------------
 // An entry: { path, size, changed, read: { field: value }, mine: { field: value }, at: { field: stamp } }. `mine`
 // wins over `read` field by field; a field the user emptied is kept as '' (it means "none", and must outvote an older
@@ -331,7 +443,7 @@ export function valueOf(entry, field) {
   if (entry.mine && Object.prototype.hasOwnProperty.call(entry.mine, field)) return entry.mine[field];
   return entry.read?.[field] ?? '';
 }
-export const detailsOf = (entry) => Object.fromEntries(FIELDS.map((f) => [f, valueOf(entry, f)]).filter(([, v]) => v !== ''));
+export const detailsOf = (entry) => Object.fromEntries([...FIELDS, LENGTH_FIELD].map((f) => [f, valueOf(entry, f)]).filter(([, v]) => v !== ''));
 // An edit applied to an entry (a new one if none): each field changed only if `at` is later than the stamp it has.
 // Returns the new entry; the one given is left as it is.
 // An entry made by an edit alone has no `read`: nothing was read from its file yet (an empty `read` means it was read

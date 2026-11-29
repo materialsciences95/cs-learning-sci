@@ -1,3 +1,17 @@
+## Songs in two formats; the artist off the front of a name (29 November 2026, asked; `REVIEW.md` 230)
+
+Asked: the same songs as AIFF or FLAC and as MP3 "show up together where they are, and in the dialog to manage whats kept on the device, that option is there to choose the higher or lower storage file type"; and the artist taken off the front of a file's name automatically ("Childish_Gambino_Black_Faces_ROYALTY" → "Black_Faces_ROYALTY"). The plan, agreed in the thread: the project's Claude Doc "Songs in two formats: plan".
+
+- [x] `hub/js/formats.js`: which files are one song (said, tags, names; lengths to 2 s), which a device keeps (`keepOf`); `npm run test:formats`.
+- [x] `artistOff` in `hub/js/rename.js`; written as the `name` detail as a track's details are read (`tidyName` in `app.js`), never over a name given; `test:rename`.
+- [x] A track's length from its header (`audioLength` in `meta.js`; `test:meta`), the detail `seconds` on the hub (`hub.cpp`, `server-cpp/API.md`, the contract).
+- [x] One item a song in the Music Kind and on the Music page (`foldSongs`), a Formats column and the formats on a card, "Formats…" in its menu (`showSongFormats`).
+- [x] One file a song kept by keep all, a folder's, a tag's and auto-download (`songKeepable`); the device's choice and the swaps in "On this device" (`swapSong`: room first, read back, then the other let go).
+- [x] Both files' moments in the player when their lengths agree (`songMoments`).
+- [ ] Fold songs in the search, a tag's own page and a collection's page (none of them folds the same bytes yet either).
+- [ ] "Same song as…" from a track's menu, to join two the rules miss (`alike.same` takes it already).
+- [ ] Seen on the iPhone; the server's change built on Windows; the small profile.
+
 ## Files from an iPhone's photo library through "Add files…" (29 November 2026, asked; `REVIEW.md` 229)
 
 Asked: "Does the phone pwa / hub in general take videos and heic / photo library items from ios? Tried twice and it just didnt respond at all", then "picked downloaded tiktok vids and screenshots".

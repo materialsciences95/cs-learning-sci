@@ -3708,7 +3708,9 @@ static const int META_ITEMS_MOST = 500;
 // "name" (22 November 2026): the name the hub shows for the file, given in the reader (Organize, by pattern or by hand);
 // the file on the disk keeps its own. Text like the others.
 static const char *META_TEXT[] = {"title", "artist", "albumArtist", "album", "genre", "name"};
-static const char *META_NUMBERS[] = {"track", "disc", "year"};
+// "seconds" (29 November 2026): a track's length in whole seconds, read from its header by the reader (meta.js
+// audioLength), so songs in two formats are paired only when their lengths agree (formats.js). A number like the others.
+static const char *META_NUMBERS[] = {"track", "disc", "year", "seconds"};
 static string meta_file() { return ROOT + "/.hub-meta.jsonl"; }
 // Each line of the file, parsed (each a few hundred bytes), in order; `fn` returns false to stop.
 static void each_meta(const std::function<bool(const cJSON *, const string &)> &fn) {
