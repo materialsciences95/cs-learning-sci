@@ -6072,7 +6072,7 @@ const allLocks = () => [...Object.values(locks()), ...Object.values(tagLocks()),
 // The outermost locked folder that still stands between the reader and this path; else the tag or collection lock that
 // holds it (tagGate).
 const folderGate = (path) => Object.keys(locks()).filter((f) => path.startsWith(f + '/') && !unlocked.has(f)).sort((a, b) => a.length - b.length)[0] || null;
-const gateOf = (path) => folderGate(path) || tagGate(path);
+const gateOf = (path) => folderGate(path) || tagGate(path) || heldGate(path);
 // What the tags and collections locked and not opened hold, as the hub works it out (server-cpp/API.md, "Locks"): a
 // tag's items (a folder item: all in it), the tags under it, the files whose front matter gives it; a collection's
 // items, those taken back ("keep"), its tags and its rule's tags; and the pages of the tags and the collection
@@ -6422,7 +6422,9 @@ function serverLock(target) {
 addEventListener('pagehide', () => { if (unlocked.size && !hub.url) try { navigator.sendBeacon('/api/lock'); } catch { /* nothing to end */ } });
 // After an unlock on the hub: what it left out of the list, and the items of a locked tag, are fetched again.
 async function afterServerUnlock() {
-  try { config = ours(await api('/api/config')); store.set(configSlot(), config); groupsChanged(); } catch { /* the settings kept are used */ }
+  // The collections too (29 November 2026: a locked collection opened by its password stayed as the hub had sent it
+  // shut, "Nothing in it yet", until the settings were next read for another reason).
+  try { config = ours(await api('/api/config')); store.set(configSlot(), config); groupsChanged(); collectionsChanged(); } catch { /* the settings kept are used */ }
   metaFromStart();   // the details it held back as locked: asked for again from the start (loadDocs syncs them)
   await loadDocs();
 }
@@ -6755,6 +6757,77 @@ async function showIndex(again = false, setsToo = true) {
   drawIndex();
   if (indexAt.state?.busy && !indexAt.state.paused) indexTimer = setTimeout(() => indexSeen(false), 3000);
 }
+// What is behind a lock, kept on this device for when the hub is away (29 November 2026, asked: "Can passwords work
+// while offline/away from the server? They should"; "if the password's right and the user just hasn't downloaded them,
+// the metadata … should show, and just say it's not on this device"; REVIEW.md 230). The hub sends what is under a lock
+// only to a device that has given it the password (server-cpp/API.md, "Locks the server keeps"), and the list was
+// replaced by each one it sent: a start with the hub up, the device not unlocked, left nothing behind the lock, so with
+// the hub away the right password opened onto nothing ("Nothing open"), and the folder was gone from the search. Now
+// what the hub sent while this device held the lock open is kept, per lock (`lockedList:<root>`, the larger store:
+// { "<lock key>": [list entries] }, refreshed whenever the hub sends that lock's things again, dropped with the lock),
+// and put back into the list when the hub sends the lock shut or cannot be reached. It is what the device was given
+// with the password, kept as the kept copies are (no sealing: ORGANIZATION.md, step 5); a device that never opened the
+// lock with the hub in reach has nothing of it. Every entry put back is hidden while its lock is shut here
+// (`heldGate`), whatever the shut tag or collection the hub sent says of it, so it never shows before the password.
+const heldListKey = () => 'lockedList:' + config.root;
+let heldKeys = new Map();   // path → the lock it was kept under, for heldGate
+function heldGate(path) {
+  const key = path && heldKeys.get(path);
+  return key && !unlocked.has(key) && lockOf(key)?.hash ? key : null;
+}
+// The lock that would hide each entry if nothing were open on this device: the outermost folder lock, else a tag or a
+// collection lock (as gateOf works it out, with `unlocked` set aside for the while).
+function lockKeysOf(list) {
+  const was = [...unlocked], docsWere = allDocs, out = new Map();
+  unlocked.clear();
+  allDocs = list;   // the files whose own front matter carries a locked tag, as this list has them
+  lockIdx = null;
+  try { for (const d of list) { const k = d?.path && (folderGate(d.path) || tagGate(d.path)); if (k) out.set(d.path, k); } }
+  finally { for (const k of was) unlocked.add(k); allDocs = docsWere; lockIdx = null; }
+  return out;
+}
+// The hub's list as it came (`fromHub`), or as kept; → the entries to put back. A lock's entries are refreshed when the
+// hub sent some of them (it sends them only with this device's grant); when it sent none, what was kept stays (the lock
+// shut for this device, or the folder emptied: the next list sent with the lock open says which).
+function heldBehindLocks(list, fromHub) {
+  const live = new Set([...Object.keys(locks()).filter((f) => locks()[f]?.hash), ...Object.keys(tagLocks()).filter((t) => tagLocks()[t]?.hash).map((t) => '#' + t.toLowerCase()), ...Object.keys(collLocks()).filter((c) => collLocks()[c]?.hash).map((c) => 'collection:' + c)]);
+  const held = store.get(heldListKey()) || {};
+  let changed = false;
+  for (const k of Object.keys(held)) if (!live.has(k) || !Array.isArray(held[k])) { delete held[k]; changed = true; }   // the lock taken off: the hub lists it again
+  if (fromHub && live.size) {
+    const sent = new Map();
+    for (const [path, key] of lockKeysOf(list)) { if (!sent.has(key)) sent.set(key, []); sent.get(key).push(path); }
+    const byPath = new Map(list.map((d) => [d.path, d]));
+    for (const [key, paths] of sent) { held[key] = paths.map((p) => byPath.get(p)); changed = true; }
+  }
+  if (changed) store.set(heldListKey(), held);
+  const have = new Set(list.map((d) => d.path)), back = [];
+  heldKeys = new Map();
+  for (const [key, entries] of Object.entries(held)) for (const d of entries) {
+    if (!d?.path || keptBy(d.path)) continue;
+    heldKeys.set(d.path, key);
+    if (!have.has(d.path)) { have.add(d.path); back.push({ ...d, heldBack: true }); }
+  }
+  return back;
+}
+// A locked tag's items, kept the same way (`lockedTags:<root>`, { "<tag, lower case>": items }): the hub sends a locked
+// tag shut ({ items: [], locked: true }) to a device that has not unlocked it, and the reader took that as the tag.
+const heldTagsKey = () => 'lockedTags:' + config.root;
+function heldTagItems(list) {
+  if (!Array.isArray(list)) return list;
+  const locked = (t) => Object.keys(tagLocks()).some((k) => tagLocks()[k]?.hash && isUnder(t.toLowerCase(), k.toLowerCase()));
+  const held = store.get(heldTagsKey()) || {};
+  let changed = false;
+  for (const k of Object.keys(held)) if (!locked(k)) { delete held[k]; changed = true; }
+  const out = list.map((g) => {
+    const k = g.tag.toLowerCase();
+    if (!locked(g.tag)) return g;
+    if (!g.locked) { if (JSON.stringify(held[k]) !== JSON.stringify(g.items)) { held[k] = g.items; changed = true; } return g; }   // sent open: kept
+    return held[k]?.length ? { ...g, items: held[k] } : g;   // sent shut: what was kept, behind the lock here as before
+  });
+  if (changed) store.set(heldTagsKey(), held);
+  return out;
+}
 async function loadDocs(asked = null) {   // `asked`: the list, already on its way (the start asks for it with the settings)
   let fromHub = false;
   try { serverDocs = (asked && await asked) || await api('/api/docs'); store.set('docs:' + config.root, serverDocs); fromHub = true; }
@@ -6766,7 +6839,7 @@ async function loadDocs(asked = null) {   // `asked`: the list, already on its w
   const listed = new Set(serverDocs.map((d) => d.path));   // a held folder of thousands: one look each, not a pass over the list
   const waiting = pendingFiles.filter((f) => !listed.has(f.path))
     .map((f) => ({ path: f.path, group: f.path.split('/').slice(0, -1).join('/'), title: f.title || f.path.split('/').pop(), side: false, front: false, ...(f.at ? { pendingAt: f.at } : {}), ...(f.tags ? { tags: f.tags } : {}) }));   // a clip waiting keeps its title and its own tags (addClip)
-  allDocs = serverDocs.concat(waiting);
+  allDocs = serverDocs.concat(heldBehindLocks(serverDocs, fromHub), waiting);
   learnGivenNames();
   applyLocks();
   renderTree();
@@ -6871,10 +6944,12 @@ $('keptOnly').onclick = () => setOnlyKept(false);
 // it, and every highlight and note on them, at once and without the server; words after it narrow both.
 // Since 22 November 2026 (asked: "search by both keyword and string matching in the same search bar, search terms
 // separated by ", " comma and any given comma separated term is treated as a keyword or string match"; js/find.js):
-// what is typed is terms between ", ", each found as a string or as keywords; every term must be found, or any one
-// (state.findAny, the switch over what was found). The server's search reads the same way (/api/search, any=1).
+// what is typed is terms between ", ", each found as a string or as keywords; any one of the terms is enough, or every
+// one must be found (state.findAny, the switch over what was found). The server's search reads the same way (/api/search,
+// any=1). Any term is the default since 29 November 2026 (asked: "comma, divided" "should be OR"): `state.findAny` false
+// only when "every term" was chosen on this device.
 let finding = '', findTimer = 0, findRun = 0, findTerms = [];
-const findAny = () => !!state.findAny;
+const findAny = () => state.findAny !== false;
 let findTag = null;   // what "#name" in the box asks for (tagQuery), or null for words
 let inside = null;   // what was last found inside the documents and notes, and for which words: { q, hits, mine }
 const findBox = $('find'), findClear = $('findClear'), foundEl = $('found');
@@ -7088,7 +7163,7 @@ function drawFound() {
   else said += `, ${some(hits.length, 'line')} in documents${hits.length >= 60 ? ' (the first 60)' : ''}, ${mine.length} in notes${net.online ? '' : ' · searched the copies on this device only'}`;
   if (ins && !names.length && !hits.length && !mine.length) said = `Nothing found for ${findTerms.length > 1 ? saidFind(findTerms) : `“${q}”`}${net.online ? '' : ' in the copies on this device'}.`;
   const head = el('div', 'sub', said);
-  // Several terms: found when every one is, or (the switch) when any one is.
+  // Several terms: found when any one is (the default), or (the switch) when every one is.
   if (findTerms.length > 1) {
     const sw = el('button', 'quiet findAny', findAny() ? 'any term · every term?' : 'every term · any term?');
     sw.type = 'button';
@@ -14573,7 +14648,7 @@ function shownPicker() {
 // ---- songs in two formats (29 November 2026, asked: "when I have the same songs in different file types - eg AIFF or
 // FLAC and mp3, so they're swappable when I want to save space on keeping to device - they show up together where they
 // are, and in the dialog to manage whats kept on the device, that option is there to choose the higher or lower storage
-// file type"; js/formats.js; REVIEW.md 230; TODO.md, "Songs in two formats") ----
+// file type"; js/formats.js; REVIEW.md 232; TODO.md, "Songs in two formats") ----
 // Which files are one song is worked out from the list, the details and what was said ("alike", which a document's
 // versions also use: a sound file is in none of those, alikeIndex leaving media out), once for each of them.
 // The device's choice of a song's file to keep and play: the larger or the smaller (a phone or a tablet, the smaller,
@@ -18975,7 +19050,7 @@ function noteTagChanges() {
 }
 // The hub's tags taken as this device's: they are what it last saw, and its records are applied here.
 function adoptTags(c) {
-  groups = validGroups(c.tags ?? c.groups) || [];
+  groups = heldTagItems(validGroups(c.tags ?? c.groups)) || [];
   store.set('groups:' + config.root, groups);
   store.set('tagsSeen:' + config.root, seenOf(groups));
   markTagLogSeen(c.tagLog);
@@ -18986,7 +19061,7 @@ function adoptTags(c) {
 }
 // The hub's tags and this device's brought together (a refusal, or a change made here while one was being sent).
 function bringTagsTogether(c) {
-  const theirs = validGroups(c.tags ?? c.groups) || [];
+  const theirs = heldTagItems(validGroups(c.tags ?? c.groups)) || [];
   const asks = renameAsks(unseenRecords(c.tagLog), myTagLog());   // one tag renamed two ways: asked (the sync dialog)
   if (asks.length) queueAsks(asks);
   groups = bringTogether(theirs, groups, unseenRecords(c.tagLog), myTagLog());
@@ -19060,7 +19135,7 @@ async function sendGroups() {
   return tagsSending;
 }
 function loadGroups() {
-  const root = config.root, mine = validGroups(store.get('groups:' + root)), theirs = validGroups(config.tags ?? config.groups), due = store.get('groupsDue:' + root);
+  const root = config.root, mine = validGroups(store.get('groups:' + root)), theirs = heldTagItems(validGroups(config.tags ?? config.groups)), due = store.get('groupsDue:' + root);
   if (mine && due && typeof baseOf('tags') !== 'number' && theirs && typeof config.rev === 'number') {
     // Changed here before this device kept a base (a reader from before the guard): the hub's and these joined, as the
     // first meeting below does, then sent with the hub's rev as the base.
@@ -19091,7 +19166,7 @@ function tagsRedraw() {
 // The settings were read again because hub.json changed (on another device, perhaps): its groups, if they differ.
 function groupsChanged() {
   if (store.get('groupsDue:' + config.root)) return;   // this device's own change is still to be sent, and goes first
-  const theirs = validGroups(config.tags ?? config.groups);
+  const theirs = heldTagItems(validGroups(config.tags ?? config.groups));
   if (!theirs) return;
   const same = JSON.stringify(theirs) === JSON.stringify(groups);
   adoptTags(config);
@@ -19202,9 +19277,31 @@ function saveCollections() {
 // list, guarded by its base, as before (sendList). One send at a time; a change made meanwhile goes after it.
 const collsSeenKey = () => 'collsSeen:' + config.root;
 const collsSeen = () => validCollections(store.get(collsSeenKey()));   // null where none is kept yet
-function seeColls(c) { const theirs = validCollections(c?.collections); if (theirs) store.set(collsSeenKey(), theirs); setBase('collections', c); }
+// The hub's collections as this device takes them: a locked one it sent shut (`locked: true`, nothing it holds, to a
+// device without its grant) is the one kept from when it was sent open here (29 November 2026, asked: "locked
+// collections too", after the folders and tags of REVIEW.md 230). Kept per collection (`lockedColls:<root>`, the larger
+// store: { "<id>": the collection as the hub sent it open }), dropped with its lock; the name is the hub's now. Taken so
+// before anything is compared or seen, so what is put back is never sent to the hub as a change. Every page and file
+// it covers is behind its lock here as before (buildLockIdx reads what it holds; heldGate the files the hub cut).
+const heldCollsKey = () => 'lockedColls:' + config.root;
+function hubColls(c) {
+  const list = c?.collections;
+  if (!Array.isArray(list)) return validCollections(list);
+  const live = (id) => !!collLocks()[id]?.hash, held = store.get(heldCollsKey()) || {};
+  let changed = false;
+  for (const id of Object.keys(held)) if (!live(id)) { delete held[id]; changed = true; }
+  const out = list.map((x) => {
+    if (!x || typeof x.id !== 'string' || !live(x.id)) return x;
+    if (!x.locked) { if (JSON.stringify(held[x.id]) !== JSON.stringify(x)) { held[x.id] = x; changed = true; } return x; }   // sent open: kept
+    const was = held[x.id];
+    return was ? { ...was, id: x.id, name: x.name, locked: true } : x;   // sent shut: what was kept
+  });
+  if (changed) store.set(heldCollsKey(), held);
+  return validCollections(out);
+}
+function seeColls(c) { const theirs = hubColls(c); if (theirs) store.set(collsSeenKey(), theirs); setBase('collections', c); }
 function bringCollsTogether(c) {
-  const r = bringCollections(collsSeen(), collections, validCollections(c.collections) || []);
+  const r = bringCollections(collsSeen(), collections, hubColls(c) || []);
   collections = r.list;
   store.set('collections:' + config.root, collections);
   seeColls(c);
@@ -19213,7 +19310,7 @@ function bringCollsTogether(c) {
 }
 // The hub's list taken as this device's, after a send it took.
 function adoptColls(c) {
-  const theirs = validCollections(c.collections);
+  const theirs = hubColls(c);
   seeColls(c);
   if (!theirs || JSON.stringify(theirs) === JSON.stringify(collections)) return;
   collections = theirs;
@@ -19227,7 +19324,7 @@ function sendCollections() {
   store.set('collectionsDue:' + root, true);
   if (collSending) { collAgain = true; return collSending; }
   const sent = (c) => { if (!c || root !== config.root) return; store.set('collectionsDue:' + root, false); if (Array.isArray(c.collections)) store.set('collectionsHub:' + root, true); };   // a server from before collections says nothing of them
-  const whole = () => sendList('collections', () => collections, (theirs) => { collections = mergeCollections(validCollections(theirs) || [], collections); store.set('collections:' + root, collections); forgetMembers(); }, () => collAgain, (v) => { collAgain = v; })
+  const whole = () => sendList('collections', () => collections, (theirs) => { collections = mergeCollections(hubColls({ collections: theirs }) || [], collections); store.set('collections:' + root, collections); forgetMembers(); }, () => collAgain, (v) => { collAgain = v; })
     .then((c) => { if (c && root === config.root) seeColls(c); sent(c); });
   collSending = (async () => {
     if (typeof baseOf('collections') !== 'number' || !collsSeen()) return whole();
@@ -19385,7 +19482,7 @@ async function sendList(name, now, merge, again, setAgain) {
   return null;
 }
 function loadCollections() {
-  const root = config.root, mine = validCollections(store.get('collections:' + root)), theirs = validCollections(config.collections), due = store.get('collectionsDue:' + root);
+  const root = config.root, mine = validCollections(store.get('collections:' + root)), theirs = hubColls(config), due = store.get('collectionsDue:' + root);
   if (mine && due && typeof baseOf('collections') !== 'number' && theirs && typeof config.rev === 'number') { collections = mergeCollections(theirs, mine); seeColls(config); sendCollections(); }   // changed here before the guard: joined, then sent
   else if (mine && due) { collections = mine; sendCollections(); }
   else if (mine?.length && !store.get('collectionsHub:' + root)) { collections = mergeCollections(theirs || [], mine); seeColls(config); sendCollections(); }
@@ -19405,7 +19502,7 @@ function loadCollections() {
 // The settings were read again because hub.json changed (on another device, perhaps): the collections, if they differ.
 function collectionsChanged() {
   if (store.get('collectionsDue:' + config.root)) return;
-  const theirs = validCollections(config.collections);
+  const theirs = hubColls(config);
   if (theirs) seeColls(config);
   if (!theirs || JSON.stringify(theirs) === JSON.stringify(collections)) return;
   collections = theirs;
@@ -20252,7 +20349,7 @@ async function askMoveBack(pane, want = '') {
         store.set(configSlot(), config);
         adoptTags(config);
         store.set('groupsDue:' + config.root, false);
-        collections = validCollections(config.collections) || [];
+        collections = hubColls(config) || [];
         seeColls(config);
         store.set('collections:' + config.root, collections);
         store.set('collectionsDue:' + config.root, false);

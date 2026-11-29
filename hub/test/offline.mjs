@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=internallinks,chooser,scanned,edited,added,heldup,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
+// HUB_TEST_ONLY=lockaway,internallinks,chooser,scanned,edited,added,heldup,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -2334,6 +2334,122 @@ async function wayOff(name, userAgent) {
 // dialog shows the whole address; "Cancel" opens nothing and "Open" opens it in a tab of its own. A link in the reader's
 // page with the hub's process stopped (the front page, kept by itself), and, with the hub up, a link in an HTML page's
 // frame and in a file of links' gallery. A link within the hub is followed as before, with no question.
+// Passwords with the hub away, after a start with it up (part "lockaway"; 29 November 2026, asked: "Can passwords work
+// while offline/away from the server? They should"). A locked folder opened once with the hub up and its file kept on
+// this device; the reader then started again with the hub up (which sends the lock shut and the list without what is
+// in the folder), the hub's process stopped, the reader started again: the password typed opens the file kept, and the
+// tag made from the folder lists it.
+async function lockAwayOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  rmSync(join(ws, 'Away', 'later.md'), { force: true });   // added by the run before this one
+  await startHub();
+  const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  const salt = Buffer.from('saltsaltsaltsalt').toString('base64'), hash = pbkdf2Sync('open sesame', Buffer.from(salt, 'base64'), 100000, 32, 'sha256').toString('base64');
+  await fetch(base + '/api/upload?path=' + encodeURIComponent('Away/kept.md'), { method: 'POST', body: '# Kept away\n\nWords kept behind the lock.\n' });
+  // And a locked collection (asked the same day: "locked collections too") holding a file no other lock covers.
+  await fetch(base + '/api/upload?path=' + encodeURIComponent('Loose/inside.md'), { method: 'POST', body: '# Inside loose\n\nOnly the collection locks this.\n' });
+  const c = await json('/api/config');
+  await json('/api/config', 'PUT', { base: c.rev, locks: { Away: { salt, hash } }, tagLocks: { away: { salt, hash } }, collLocks: { awaycoll: { salt, hash } }, tagFrom: [{ tag: 'away', folder: 'Away' }], tags: [{ tag: 'away', ts: 1, items: [{ label: 'Away', target: 'Away/', ts: 1 }] }], collections: [...(c.collections || []).filter((x) => x.id !== 'awaycoll'), { id: 'awaycoll', name: 'Away reading', ts: 1, items: [{ target: 'Loose/inside.md', ts: 1 }] }] });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 20000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary')); };
+  const unlock = async () => {
+    await until(() => document.querySelector('.pane.active .lockbox input[type=password]'));
+    await p.fill('.pane.active .lockbox input[type=password]', 'open sesame');
+    await p.click('.pane.active .lockbox button.main');
+    await until(() => !document.querySelector('.pane.active .lockbox') || /not the password|not reachable/.test(document.querySelector('.pane.active .lockbox .say')?.textContent || ''));
+    return p.evaluate(() => document.querySelector('.pane.active .lockbox .say')?.textContent || '');
+  };
+  const keptSize = () => p.evaluate(async () => { const { store, idb } = await import('/local.js'); return (await idb.size('docs', store.get('hub:config')?.root + '|Away/kept.md')) || 0; });
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    // With the hub up: the file opened behind its lock, and kept on this device from its line in the list.
+    await start('tag:away/');
+    await unlock();
+    // Pressed through, as a person would: the folder from the tag's page; there, its one file kept on this device from
+    // "keep all of it on this device", then opened from its card.
+    await until(() => [...document.querySelectorAll('.pane.active tr, .pane.active .thumb, .pane.active .item')].some((e) => /^Away/.test(e.textContent.trim())));
+    await p.evaluate(() => { const x = [...document.querySelectorAll('.pane.active tr, .pane.active .thumb, .pane.active .item')].find((e) => /^Away/.test(e.textContent.trim())); (x.querySelector('a, button.name') || x).click(); });
+    await until(() => document.querySelector('.pane.active .keepTop[data-keepfolder="Away"] button') && document.querySelector('.pane.active .onecard button.main'));
+    await p.click('.pane.active .keepTop[data-keepfolder="Away"] button');
+    for (let i = 0; i < 60 && !(await keptSize()); i++) await p.waitForTimeout(250);
+    check((await keptSize()) > 0, 'with the hub up, the file behind the lock is kept on this device');
+    await p.click('.pane.active .onecard button.main');
+    await until(() => /Words kept behind the lock/.test(document.querySelector('.pane.active article')?.textContent || ''));
+    // A second file put in the folder on the hub while it is open here: in this device's list, never fetched.
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('Away/later.md'), { method: 'POST', body: '# Never fetched\n\nNot kept on the device.\n' });
+    for (let i = 0; i < 60 && !(await p.evaluate(async () => { const { store } = await import('/local.js'); return JSON.stringify(store.get('lockedList:' + store.get('hub:config')?.root) || {}).includes('Away/later.md'); })); i++) await p.waitForTimeout(250);
+    // The locked collection opened too, by the search and its password: this device has what it holds.
+    const findWords = async (words, re) => {
+      await p.evaluate((w) => { const f = document.getElementById('find'); f.value = w; f.dispatchEvent(new Event('input', { bubbles: true })); }, words);
+      return until((r) => [...document.querySelectorAll('#found .hit, #found [data-path]')].some((e) => new RegExp(r).test(e.textContent)), re, 10000).then(() => true, () => false);
+    };
+    const pressFound = (re) => p.evaluate((r) => { const x = [...document.querySelectorAll('#found .hit, #found [data-path]')].find((e) => new RegExp(r).test(e.textContent)); if (!x) return false; (x.querySelector('a, button.name') || x).click(); return true; }, re);
+    await findWords('Away reading', 'Away reading');
+    await pressFound('Away reading');
+    await unlock();
+    await until(() => /Inside loose|inside\.md/.test(document.querySelector('.pane.active')?.textContent || ''), null, 10000);
+    // Started again with the hub up: locked again, the hub sending the lock shut and the list without the folder. The
+    // hub's grant is ended first, as the page closing ends it (its beacon is not always sent by a page told to go).
+    await p.evaluate(() => fetch('/api/lock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }));
+    await start();
+    await p.waitForTimeout(1500);
+    const listed = await p.evaluate(async () => { const { store } = await import('/local.js'); return JSON.stringify(store.get('docs:' + store.get('hub:config')?.root) || '').includes('Away/kept.md'); });
+    check(!listed, 'started again with the hub up, the hub sends the list without what is behind the lock (the case asked about)');
+    await stopHub();
+    // The hub's process stopped, the reader started again: the folder found by its name in the search (as asked:
+    // "when searching for the folder again, it wasn't there"), pressed, the password typed, checked on this device.
+    await start();
+    const findIt = async () => {
+      await p.evaluate(() => { const f = document.getElementById('find'); f.value = 'Away'; f.dispatchEvent(new Event('input', { bubbles: true })); });   // the box, in the drawer on a phone
+      return until(() => [...document.querySelectorAll('#found .hit, #found [data-folder], #found [data-path]')].some((e) => /Away(?! reading)/.test(e.textContent)), null, 10000).then(() => true, () => false);
+    };
+    // Before the password: nothing behind the lock is named, the file's own title searched for included.
+    await p.evaluate(() => { const f = document.getElementById('find'); f.value = 'Kept away'; f.dispatchEvent(new Event('input', { bubbles: true })); });
+    await p.waitForTimeout(1200);
+    let leaked = await p.evaluate(() => [...document.querySelectorAll('#found .hit, #found [data-path], #tree .file, #tree summary')].filter((e) => /Kept away|kept\.md|Never fetched|later\.md/.test(e.textContent)).map((e) => e.textContent.trim().slice(0, 60)));
+    await p.evaluate(() => { const f = document.getElementById('find'); f.value = 'Inside loose'; f.dispatchEvent(new Event('input', { bubbles: true })); });
+    await p.waitForTimeout(1200);
+    leaked = leaked.concat(await p.evaluate(() => [...document.querySelectorAll('#found .hit, #found [data-path], #tree .file, #tree summary')].filter((e) => /Inside loose|inside\.md/.test(e.textContent)).map((e) => e.textContent.trim().slice(0, 60))));
+    check(!leaked.length, `  before the password, nothing behind the lock is named in the search or the list (${leaked.join(' | ') || 'nothing'})`);
+    const found = await findIt();
+    check(found, 'with the hub stopped, after a start with it up, the locked folder is found by its name');
+    if (found) await p.evaluate(() => { const x = [...document.querySelectorAll('#found .hit, #found [data-folder], #found [data-path]')].find((e) => /Away(?! reading)/.test(e.textContent)); (x.querySelector('a, button.name') || x).click(); });
+    const said = await unlock();
+    const page = await until(() => document.querySelector('.pane.active [data-path="Away/kept.md"]') && document.querySelector('.pane.active [data-path="Away/later.md"]') ? 'listed' : document.querySelector('.pane.active .lockbox') ? '' : /Nothing open/.test(document.querySelector('.pane.active')?.textContent || '') ? 'nothing open' : '', null, 15000).then((h) => h.jsonValue()).catch(() => 'not shown');
+    check(!said && page === 'listed', `  its password opens it onto what it holds, as this device last had it (${said || page})`);
+    if (page === 'listed') await p.evaluate(() => document.querySelector('.pane.active [data-path="Away/kept.md"]').click());
+    const words = await until(() => /Words kept behind the lock/.test(document.querySelector('.pane.active article')?.textContent || ''), null, 15000).then(() => true, () => false);
+    check(words, '  and the file kept behind it opens, the hub being away');
+    // The one never fetched: listed, and opened it says it is not on this device (asked: "just say it's not on this device").
+    // (What the search finds of it is the tag made from the folder, and now its files: the one never fetched pressed there.)
+    await findIt();
+    await until(() => document.querySelector('#found [data-path="Away/later.md"]'), null, 10000);
+    await p.evaluate(() => { const x = document.querySelector('#found [data-path="Away/later.md"]'); (x.querySelector('a, button.name') || x).click(); });
+    const later = await until(() => { const t = document.querySelector('.pane.active')?.textContent || ''; return /not on this device|isn.t on this device|not kept on this device/i.test(t) ? t.match(/[^.]*not (?:kept )?on this device[^.]*/i)[0].trim().slice(0, 160) : ''; }, null, 10000).then((h) => h.jsonValue()).catch(async () => 'said nothing of it: ' + (await p.evaluate(() => (document.querySelector('.pane.active')?.textContent || '').slice(0, 200))));
+    check(/not (kept )?on this device/i.test(later), `  and one never fetched is listed, and opened says it is not on this device ("${later}")`);
+    // Searched for again, once it is open: still there.
+    check(await findIt(), '  and searched for again, it is still found');
+    await start('tag:away/');
+    const saidTag = await unlock();
+    const inTag = await until(() => [...document.querySelectorAll('.pane.active tr, .pane.active .thumb, .pane.active .item')].some((e) => /Away|kept/.test(e.textContent)), null, 10000).then(() => true, () => false);
+    check(!saidTag && inTag, `  and the tag made from the folder opens with it and lists what it holds (${saidTag || (inTag ? 'listed' : 'nothing listed')})`);
+    // The locked collection: found by its name, its password opening it onto what it holds, as this device last had it.
+    const collFound = await findWords('Away reading', 'Away reading');
+    if (collFound) await pressFound('Away reading');
+    const saidColl = collFound ? await unlock() : 'not found';
+    const inColl = await until(() => /Inside loose|inside\.md/.test(document.querySelector('.pane.active')?.textContent || ''), null, 10000).then(() => true, () => false);
+    check(collFound && !saidColl && inColl, `  and the locked collection is found, and its password opens it onto what it holds (${saidColl || (inColl ? 'listed' : 'nothing listed')})`);
+  } catch (e) { check(false, 'the check ran: ' + e.message.split('\n')[0] + ' | ' + (await p.evaluate(() => (document.querySelector('.pane.active')?.textContent || '').slice(0, 300)).catch(() => '?'))); }
+  await ctx.close();
+  try { await stopHub(); } catch { /* already stopped */ }
+}
 // A locked folder and the tag made from it (part "lockkin"; 24 November 2026, asked: a locked folder made a tag keeps its
 // lock): they open together with the one password, with the hub's process stopped too, where there is no hub to give it to.
 async function lockKinOff(name, userAgent) {
@@ -4741,6 +4857,8 @@ try {
   if (runs('names')) await namesOff('[long names, as an iPhone] ', IPHONE);
   if (runs('way')) await wayOff('[the way back] ', null);
   if (runs('way')) await wayOff('[the way back, as an iPhone] ', IPHONE);
+  if (runs('lockaway')) await lockAwayOff('[a password with the hub away] ', null);
+  if (runs('lockaway')) await lockAwayOff('[a password with the hub away, as an iPhone] ', IPHONE);
   if (runs('lockkin')) await lockKinOff('[locked folder and its tag] ', null);
   if (runs('lockkin')) await lockKinOff('[locked folder and its tag, as an iPhone] ', IPHONE);
   if (runs('outside')) await outsideOff('[links out] ', null);

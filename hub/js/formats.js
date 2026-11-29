@@ -1,7 +1,7 @@
 // Songs in two formats (29 November 2026, asked: "for when I have the same songs in different file types - eg AIFF or
 // FLAC and mp3, so they're swappable when I want to save space on keeping to device - they show up together where they
 // are, and in the dialog to manage whats kept on the device, that option is there to choose the higher or lower storage
-// file type"; TODO.md, "Songs in two formats"; REVIEW.md 230). Nothing of the reader is in here: it says which sound
+// file type"; TODO.md, "Songs in two formats"; REVIEW.md 232). Nothing of the reader is in here: it says which sound
 // files are one song, and which of a song's files a device keeps; app.js folds them into one item and swaps the copies.
 // Checked in Node (test/formats.mjs).
 //

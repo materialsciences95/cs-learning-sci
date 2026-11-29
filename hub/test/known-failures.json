@@ -17,6 +17,13 @@
     },
     {
       "suite": "offline",
+      "check": "keys",
+      "since": "2026-11-29",
+      "seen": "the app is drawn in its frame: the frame is chrome-error://chromewebdata/ (yt-shelf); then 'Writings is among the tabs to step through' and a 15 s wait at offline.mjs:3895 (keysOff)",
+      "where": "test/offline.mjs, keysOff"
+    },
+    {
+      "suite": "offline",
       "check": "seek",
       "since": "2026-11-29",
       "seen": "[search panels] search panels: page.waitForFunction: Timeout 20000ms exceeded (both, and as an iPhone)",
@@ -38,13 +45,6 @@
     },
     {
       "suite": "offline",
-      "check": "keys",
-      "since": "2026-11-29",
-      "seen": "[keys] the app is drawn in its frame; Writings is among the tabs to step through (in a full run: page.waitForFunction 60 s)",
-      "where": "test/offline.mjs, keysOff"
-    },
-    {
-      "suite": "offline",
       "check": "back",
       "since": "2026-11-29",
       "seen": "[back] with the hub stopped, Ctrl+← goes back to the page the tab was on (kept/reading.md → FRONTPAGE.md → FRONTPAGE.md)",
@@ -55,13 +55,6 @@
       "check": "moments",
       "since": "2026-11-29",
       "seen": "page.waitForFunction: Timeout 8000ms exceeded (line 248 < 2056)",
-      "where": "test/browser.mjs"
-    },
-    {
-      "suite": "browser",
-      "check": "locked folders to tags",
-      "since": "2026-11-29",
-      "seen": "page.waitForFunction: Timeout 10000ms exceeded (line 248 < 6753)",
       "where": "test/browser.mjs"
     }
   ]
