@@ -8207,6 +8207,20 @@ function drawNow() {
     sum.dataset.path = INBOX + '/';
     sum.onclick = (e) => { e.preventDefault(); closeSeek(); openDoc(INBOX + '/', { side: e.metaKey || e.ctrlKey || e.altKey }); };
   }
+  // Every tag, as the file list has them (drawGroups: pressing a mark lists what is under it), from the one last added
+  // to; those only Focus Aid's clips give folded apart inside, as in the list. Right under the inbox, over where you
+  // were (30 November 2026, asked: "Tags under Inbox on Search mode modal and the like, move it up to be over Where
+  // you've been"): here the tags come before the collections, which stay after the apps.
+  const { general, clips } = tagSplit(tagsShown());
+  const tags = byLatestAdded(general);
+  if (tags.length || clips.length) {
+    const n = tags.length + clips.length, first = tags[0] || byLatestAdded(clips)[0];
+    seekPanel('tags', HASH_SIGN, 'Tags', `${n} tag${n === 1 ? '' : 's'} · latest #${(first.group || first).tag}`, (det) => {
+      const into = (cls) => { const box = el('div', 'sect seekIn' + cls); det.append(box); return box; };
+      if (tags.length) drawGroups(into, drawNow, tags);
+      if (clips.length) drawClipTags(into, drawNow, byLatestAdded(clips));
+    });
+  }
   if (where.length || lately.length) {
     const sub = [where[0]?.what, lately.length ? `${lately.length} opened lately` : ''].filter(Boolean).join(' · ');
     seekPanel('where', CLOCK_SIGN, 'Where you were · Lately', sub, (det) => {
@@ -8254,26 +8268,14 @@ function drawNow() {
     card('Add…', 'an app or a site', appSvg('<path d="M12 5v14M5 12h14"/>'), () => askApp(() => { renderTree(); drawNow(); })).classList.add('appAdd');
     det.append(row);
   });
-  // The collections at the top, each a mark that opens its page, from the one last added to (with what is under it);
-  // before the tags, which are many and overlap where a collection is a grouping made on purpose (24 November 2026, asked).
+  // The collections at the top, each a mark that opens its page, from the one last added to (with what is under it).
+  // They were before the tags here (24 November 2026, asked); since 30 November 2026 (asked) the tags are under the inbox.
   const roots = collsByLatest(collectionTree(collections).roots);
   if (roots.length) {
     seekPanel('colls', KIND_ICONS.coll, 'Collections', `${roots.length} collection${roots.length === 1 ? '' : 's'} · latest ${roots[0].name}`, (det) => {
       const bar = el('div', 'tags seekIn');
       for (const c of roots) { const b = el('button', 'tag', c.name); b.append(el('small', '', ' ' + collCount(c))); b.onclick = () => { closeSeek(); openDoc(collPath(c.id)); }; bar.append(b); }
       det.append(bar);
-    });
-  }
-  // Every tag, as the file list has them (drawGroups: pressing a mark lists what is under it), from the one last added
-  // to; those only Focus Aid's clips give folded apart inside, as in the list.
-  const { general, clips } = tagSplit(tagsShown());
-  const tags = byLatestAdded(general);
-  if (tags.length || clips.length) {
-    const n = tags.length + clips.length, first = tags[0] || byLatestAdded(clips)[0];
-    seekPanel('tags', HASH_SIGN, 'Tags', `${n} tag${n === 1 ? '' : 's'} · latest #${(first.group || first).tag}`, (det) => {
-      const into = (cls) => { const box = el('div', 'sect seekIn' + cls); det.append(box); return box; };
-      if (tags.length) drawGroups(into, drawNow, tags);
-      if (clips.length) drawClipTags(into, drawNow, byLatestAdded(clips));
     });
   }
   if (!seekNow.children.length) seekNow.append(el('div', 'sub', 'Type a file’s name, words in your documents or notes, or #tag.'));

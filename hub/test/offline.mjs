@@ -1852,7 +1852,7 @@ async function seekOff(name, userAgent) {
     const big = await p.evaluate(() => ({ shade: getComputedStyle(document.getElementById('seekShade')).display, focus: document.activeElement?.id }));
     check(big.focus === 'find', `its box has the keys (${big.focus}); behind it the page is ${big.shade === 'none' ? 'the search itself, the whole screen on a phone' : 'dimmed'}`);
     const shut = await p.evaluate(() => ({ sects: [...document.querySelectorAll('#seekNow > details.seekSect')].map((d) => d.dataset.sect + (d.open ? ':open' : '')), listed: !!document.querySelector('#seekNow .hit, #seekNow .whereRow, #seekNow .tag'), names: [...document.querySelectorAll('#seekNow > details.seekSect > summary b')].map((b) => b.textContent) }));
-    check(shut.sects.join() === 'inbox,where,kinds,apps,tags,colls' && !shut.listed, `with the hub off, the search opens on the inbox's line over five closed panels, the apps among them, nothing listed (${shut.names.join(' | ')})`);
+    check(shut.sects.join() === 'inbox,tags,where,kinds,apps,colls' && !shut.listed, `with the hub off, the search opens on the inbox's line over five closed panels, the tags first under it (30 November 2026, asked), nothing listed (${shut.names.join(' | ')})`);
     // The front page's chosen pictures over the panels, small, in columns (21 November 2026, asked), from this device.
     const pics = await until(() => { const f = [...document.querySelectorAll('#seekNow > .seekPics .fp')]; return f.length && f.every((x) => x.querySelector('img').complete && x.querySelector('img').naturalWidth > 0) && f.map((x) => x.dataset.path); }).then((h) => h.jsonValue(), () => null);
     const first = await p.evaluate(() => document.querySelector('#seekNow').firstElementChild?.className);

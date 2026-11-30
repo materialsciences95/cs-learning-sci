@@ -1,3 +1,9 @@
+## The tags first under the inbox in the search (30 November 2026, asked; `REVIEW.md` 235)
+
+- [x] The search's empty panels: Inbox, Tags, Where you were · Lately, Kinds, Apps, Collections (`drawNow` in `app.js`); the browser check "search to get around" and `test:offline` part `seek` expect that order.
+- [ ] Seen on the iPhone.
+- [ ] The front page's row (`.latestRow`: where, recent, collections, tags) left as it is; to follow only if asked.
+
 ## Inbox and Home by keys; the "+" menu by the arrows (30 November 2026, asked; `REVIEW.md` 234)
 
 Asked: "Cmd shift I to jump to Inbox page, cmd shift H to jump to home page"; "after Cmd I, arrow keys should navigate the upload context menu, and put the + sign glowing behind/at the source point of the context menu to make it clear what it is".
