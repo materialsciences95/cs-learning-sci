@@ -1,3 +1,16 @@
+## The inbox's page grouped by collection and tag (30 November 2026, asked; `REVIEW.md` 236)
+
+Asked: "Group by tags and collections cards expandable in Inbox for tagged items, not showing each individual".
+
+- [x] What on the inbox's page is in a collection or carries a tag is one closed line for that collection or tag (`foldPanel`, as the inbox's folders are), opened in place to its cards; only what has neither is a card of its own, or under its folder as before (`inboxSorted`, `inboxTagGroup` in `app.js`).
+- [x] Each thing under one line only: a collection before a tag, the one holding most of the page's things first; else the tag most of them carry, the deeper among equals. A group of one is still a line. A locked collection, or a tag shut on this device, groups nothing.
+- [x] A card keeps its way out: "Remove from collection" (`data-in-coll`, `data-item`) and "Take out of #tag" where it was put under the tag itself.
+- [x] Something just added opens its line by itself and says "N just added", through the uploads' thread's `wasJustAdded` (read only when that is in the reader; joined in the same joint pull request).
+- [x] `npm run test:offline` part `inboxgroups` (the hub's process stopped; a phone's size and as an iPhone).
+- [ ] Not seen on the iPhone or in WebKit; no computer-sized picture taken.
+- [ ] Open question for Klyle: one line per thing (chosen) or the same thing shown under each of its tags.
+- [x] Then (asked: "Loose ones can be loose, not nested together, but collected ones should be collected, auto default expanded collection/tag up to a certain amount of items, enough to fit two rows on the page"): what has no tag and no collection is a card of its own, its folder or not (the inbox's folder lines, `inboxGroup`, taken out); each collection's or tag's line is open to begin with (`inboxShut`, `inboxGroupOpen`), showing two rows of its cards, as many as the page's width holds at the slider's size (`INBOX_ROWS`, `inboxCols`), and "show N more" for the rest (`.inboxMore`). Browser checks "inbox groups and loose files" (was "inbox folders") and "a file does not take its folder’s picture" (the folder's picture now seen as its tile on a collection's page) and `test:offline` part `kept` follow it.
+
 ## The tags first under the inbox in the search (30 November 2026, asked; `REVIEW.md` 235)
 
 - [x] The search's empty panels: Inbox, Tags, Where you were · Lately, Kinds, Apps, Collections (`drawNow` in `app.js`); the browser check "search to get around" and `test:offline` part `seek` expect that order.

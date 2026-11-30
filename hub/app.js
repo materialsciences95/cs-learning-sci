@@ -16420,12 +16420,19 @@ function actsTop(article, acts) {
 // The inbox's page: everything in it, at any depth and of any kind, and whatever else reached the hub in the last two
 // weeks, from any device (uploaded, or changed on the hub's own disk), the latest first (what is still waiting to be
 // sent before all). A file on its own is a card: a picture or a video shows itself, a book or a PDF its cover, and
-// anything else the sign of its kind; pressing it opens it, a sound file plays. Files that came in a folder (an upload,
-// a folder made in the inbox) are one line for the folder instead, closed (inboxGroup): a folder of 300 photos is one
-// entry, not 300 cards. At most 150 entries, and 150 cards in a folder opened.
+// anything else the sign of its kind; pressing it opens it, a sound file plays. What is in a collection or carries a tag
+// is under one line for that collection or tag (inboxSorted, inboxTagGroup; 30 November 2026, asked: "Group by tags and
+// collections cards expandable in Inbox for tagged items, not showing each individual"), open to begin with and showing
+// two rows of its cards, the rest a press away ("collected ones should be collected, auto default expanded
+// collection/tag up to a certain amount of items, enough to fit two rows on the page"); what has neither is a card on
+// its own, never put under its folder ("Loose ones can be loose, not nested together": the lines for folders,
+// `inboxGroup`, are gone from this page since). At most 150 entries, and 150 cards under a line.
 const LATELY = 14 * 86400;   // seconds: what changed on the hub since then is new
 const INBOX_MAX = 150;
 const inboxOpen = new Set();   // the folders opened on the inbox's page, while the reader is open (kept over a re-draw)
+// The collections' and tags' lines closed on the inbox's page, while the reader is open: they are open until closed,
+// so foldPanel is handed this set seen the other way about.
+const inboxShut = new Set(), inboxGroupOpen = { has: (k) => !inboxShut.has(k), add: (k) => inboxShut.delete(k), delete: (k) => inboxShut.add(k) };
 // The folder a file in the inbox's list came in: under inbox/, the folder at its first level; elsewhere, the folder
 // at the top of the workspace. '' for a file on its own (at the top of the inbox, or of the workspace).
 function inboxFolderOf(p) {
@@ -16439,18 +16446,16 @@ function inboxBody(article, pane, folder) {
   const newest = sortFor('inbox').desc;
   const all = asItems(docs.filter((d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since) && !isFront(d.path) && !d.front && !d.made && !d.gallery && inView(d)))
     .sort((a, b) => when(b) - when(a));
-  // Into entries: a file on its own, or a folder with two or more of the files in it (one alone stays a card).
-  const byFolder = new Map();
-  for (const d of all) { const f = inboxFolderOf(d.book || d.path); if (f) (byFolder.get(f) || byFolder.set(f, []).get(f)).push(d); }
-  const entries = [], placed = new Set();
+  // Into entries: a collection's or a tag's line where the latest of its things is, or a file on its own.
+  const entries = [], placed = new Set(), under = inboxSorted(all);
   for (const d of all) {
-    const f = inboxFolderOf(d.book || d.path), group = f && byFolder.get(f);
-    if (group && group.length > 1) { if (!placed.has(f)) { placed.add(f); entries.push({ folder: f, items: group }); } }
-    else entries.push({ item: d });
+    const g = under.get(d);
+    if (g) { if (!placed.has(g.key)) { placed.add(g.key); entries.push({ group: g }); } continue; }
+    entries.push({ item: d });
   }
   entries.splice(INBOX_MAX);   // the 150 latest, shown either way round
-  if (!newest) { entries.reverse(); for (const e of entries) if (e.items) e.items = [...e.items].reverse(); }
-  article.append(el('p', 'sub', `What is in the inbox, and whatever reached the hub in the last two weeks, from any device: ${newest ? 'the latest' : 'the oldest'} first. What came in a folder is under the folder.`));
+  if (!newest) { entries.reverse(); for (const e of entries) if (e.group) e.group = { ...e.group, items: [...e.group.items].reverse() }; }
+  article.append(el('p', 'sub', `What is in the inbox, and whatever reached the hub in the last two weeks, from any device: ${newest ? 'the latest' : 'the oldest'} first. What is in a collection or carries a tag is under it.`));
   const away = asideShown.on ? 0 : asItems(docs.filter((d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since) && !isFront(d.path) && !d.front && !d.made && !d.gallery && putAway(d.path))).length;
   if (away) article.append(asideNote(away, () => showDoc(pane, null, true)));
   if (!entries.length) { article.append(el('p', 'empty', 'Nothing here yet. What is added with “add files”, or anywhere from any device, shows here.')); return; }
@@ -16460,13 +16465,101 @@ function inboxBody(article, pane, folder) {
   if (all.length > 1) bar.append(sortToggle('inbox', () => showDoc(pane, null, true)));
   bar.append(sizeSlider(' auto'));
   article.append(bar);
-  // Files on their own one after another share a run of cards; a folder breaks the run with its line.
+  // Files on their own one after another share a run of cards; a collection's or a tag's line breaks the run.
   let grid = null;
   for (const e of entries) {
-    if (e.folder) { grid = null; article.append(inboxGroup(e.folder, e.items, pane, when)); continue; }
+    if (e.group) { grid = null; article.append(inboxTagGroup(e.group, pane, when, article)); continue; }
     if (!grid) { grid = el('div', 'thumbs'); grid.style.setProperty('--card', cardSize() + 'px'); article.append(grid); }
     grid.append(inboxCard(e.item, pane));
   }
+}
+// Which collection or tag each thing on the inbox's page goes under (30 November 2026, asked): a Map from the item to
+// its group `{ key, coll | tag, items }`, the items in the page's order; what has neither is not in it. Each thing goes
+// under one group only, so nothing is shown twice: a collection before a tag (collections are the neat groupings: REVIEW.md
+// 197), the one holding most of the page's things first (collsHolding; the one last added to among equals); else the
+// tag it carries that most of the page's things carry, the deeper one among equals, then by name. A locked collection
+// holds nothing here (membersIn), and a tag shut on this device is not one (tagShut): what only they hold stays a card.
+// A group of one is still a line: a tagged thing is never a card of its own here.
+function inboxSorted(all) {
+  const out = new Map(), keyOf = (d) => d.book || d.path;
+  if (!all.length) return out;
+  const colls = collsHolding(all.map(keyOf)), names = new Map(tagsShown().map((t) => [t.tag.toLowerCase(), t.tag]));
+  const tagsOf = new Map(), count = new Map();
+  for (const d of all) {
+    if (colls.some(({ held }) => held.has(keyOf(d)))) continue;
+    const ts = [...docTags(keyOf(d))].filter((t) => names.has(t) && !tagShut(t));
+    tagsOf.set(d, ts);
+    for (const t of ts) count.set(t, (count.get(t) || 0) + 1);
+  }
+  const depth = (t) => t.split(':').length, made = new Map();
+  const put = (d, key, what) => { const g = made.get(key) || made.set(key, { key, ...what, items: [] }).get(key); g.items.push(d); out.set(d, g); };
+  for (const d of all) {
+    const c = colls.find(({ held }) => held.has(keyOf(d)))?.c;
+    if (c) { put(d, 'coll:' + c.id, { coll: c }); continue; }
+    const ts = tagsOf.get(d) || [];
+    if (!ts.length) continue;
+    const t = ts.sort((a, b) => count.get(b) - count.get(a) || depth(b) - depth(a) || a.localeCompare(b))[0];
+    put(d, '#' + t, { tag: names.get(t) });
+  }
+  return out;
+}
+// What was added lately (the uploads' thread: `wasJustAdded`, beside `inboxOpen`), where that is in the reader.
+const inboxJustAdded = (d) => typeof wasJustAdded === 'function' && (wasJustAdded(d.path) || !!d.book && d.pages?.some((p) => wasJustAdded(p.path)));
+// A collection or a tag on the inbox's page: its picture, its name, how many of the page's things are under it and when
+// the latest came, and "open" to its own page; opened, those things as small cards (kindCards: a collection's with
+// data-in-coll and data-item, so their menus end with "Remove from collection"; a tag's with the way out from under
+// it, where the thing was put under it itself). Open to begin with, until closed (inboxGroupOpen), and again by itself
+// while it holds something just added; opened, two rows of cards, as many as the page's width holds at the size the
+// slider gives (INBOX_ROWS, inboxCols), and "show N more" for the rest. `article`: the page, whose width is measured.
+const INBOX_ROWS = 2;
+// How many of the small cards (`.thumbs.inner`: columns of max(40px, card × .85 − 20px), 6px apart, inside a line's
+// 8px on each side) stand side by side across `article`; 4 where it is not laid out (a pane out of sight).
+function inboxCols(article) {
+  const w = (article?.clientWidth || 0) - 2 * 8 - 2, col = Math.max(40, cardSize() * 0.85 - 20);
+  return w > 0 ? Math.max(1, Math.floor((w + 6) / (col + 6))) : 4;
+}
+function inboxTagGroup(g, pane, when, article) {
+  const items = g.items, c = g.coll, tag = g.tag;
+  const latest = Math.max(...items.map((d) => (when(d) === Number.MAX_VALUE ? Date.now() / 1000 : when(d))));
+  const waiting = items.filter((d) => isPending(d.path)).length, fresh = items.filter(inboxJustAdded).length;
+  if (fresh) inboxShut.delete(g.key);
+  const sub = (c ? 'Collection · ' : '') + countOf(items.length, 'thing') + (waiting ? `, ${waiting} waiting to be sent` : latest > 0 ? ` · latest ${agoSaid(latest * 1000).replace(/ \(.*\)$/, '')}` : '') + (fresh ? ` · ${fresh} just added` : '');
+  const own = !c && groups.find((x) => x.tag.toLowerCase() === tag.toLowerCase());
+  const det = foldPanel({
+    key: g.key, opened: inboxGroupOpen, data: c ? { path: collPath(c.id) } : { chip: tag },
+    sign: c ? KIND_ICONS.coll : HASH_SIGN, cover: () => (c ? collCoverUrl(c.id) : tagCoverUrl(tag)),
+    name: c ? c.name : '#' + tag, sub,
+    go: (e) => openDoc(c ? collPath(c.id) : tagPath(tag), { pane, side: e.metaKey || e.ctrlKey || e.altKey }),
+    goTitle: c ? 'Open the collection’s own page: everything in it' : 'Open the tag’s own page: everything carrying it',
+    fill: (d) => {
+      // A tag's own items by path: the way out from under it, on a card put under it itself (not one carrying it through
+      // its folder, its front matter or a collection: there is nothing of it to take out there).
+      const at = new Map();
+      for (const it of own?.items || []) { let p; try { p = decodeURIComponent(it.target); } catch { continue; } at.set(p, it); }
+      if (c) d.dataset.inColl = c.id;   // each card's menu: "Remove from collection" (collectionOut), by its `data-item`
+      const grid = innerGrid(), most = Math.min(items.length, INBOX_MAX), first = Math.min(most, inboxCols(article) * INBOX_ROWS);
+      const cards = (from, to) => {
+        for (const x of items.slice(from, to)) {
+          const card = inboxCard(x, pane), p = x.book || x.path, it = at.get(p);
+          if (c) card.dataset.item = encPath(p);
+          else if (it) Object.assign(card.dataset, { target: it.target, tag: own.tag, label: it.label || '' });
+          grid.append(card);
+        }
+      };
+      cards(0, first);
+      panelRest(d, grid, items.length);
+      if (first < most) {   // the rest, at a press, in the same run of cards (what is past INBOX_MAX is on its own page)
+        const more = el('button', 'qlink kindMore inboxMore', `show ${most - first} more`);
+        more.type = 'button';
+        more.onclick = () => { cards(first, most); more.remove(); };
+        grid.after(more);
+      }
+    },
+  });
+  det.classList.add('inboxGroupOf');
+  if (fresh) det.classList.add('justAdded');
+  det.title = c ? `Collection: ${c.name}` : '#' + tag;
+  return det;
 }
 // A panel that opens where it is (the inbox's folders, 12 November 2026; the front page's folders and collections, 14
 // November 2026, asked): one line, closed, with a picture or a sign, a name, a line under it, an "open" button to the
@@ -16511,35 +16604,6 @@ function foldPanel({ key, opened, sign, cover, name, sub, go, goTitle, extras = 
   return det;
 }
 const FOLDER_SIGN = '<path d="M3 6h6l2 2h10v12H3z"/>';
-// A folder on the inbox's page: its picture (artOf) or sign, its name, how many of its files are listed and when the
-// latest came, and a button to its own page. Opened, its files as cards.
-function inboxGroup(folder, items, pane, when) {
-  const art = artOf(folder);
-  const latest = Math.max(...items.map((d) => (when(d) === Number.MAX_VALUE ? Date.now() / 1000 : when(d))));
-  const waiting = items.filter((d) => isPending(d.path)).length;
-  const page = pageOf(folder);
-  return foldPanel({
-    key: folder, opened: inboxOpen, sign: FOLDER_SIGN, data: { folder },
-    // The picture right in the folder (artOf), else whatever stands for the folder elsewhere (folderCoverUrl: a picture
-    // deeper in it, a song's artwork, a book's or PDF's cover, a document drawn small), so a folder that came with no
-    // picture at its top no longer shows only the sign.
-    cover: async () => {
-      if (thumbOff(folder + '/')) return '';
-      const u = art && !thumbOff(art) ? await (net.online ? mediaSrc(art) : keptUrl(art)).catch(() => '') : '';
-      return u || folderCoverUrl(folder);
-    },
-    name: folder.startsWith(INBOX + '/') ? givenName(folder) : lineName(folder),
-    sub: `${items.length} file${items.length === 1 ? '' : 's'}` + (waiting ? `, ${waiting} waiting to be sent` : latest > 0 ? ` · latest ${agoSaid(latest * 1000).replace(/ \(.*\)$/, '')}` : ''),
-    go: page ? (e) => openDoc(page, { pane, side: e.metaKey || e.ctrlKey || e.altKey }) : null,
-    goTitle: 'Open the folder’s own page: everything in it',
-    fill: (det) => {
-      const grid = innerGrid();   // inside the folder opened out: smaller than the page's own cards
-      for (const d of items.slice(0, INBOX_MAX)) grid.append(inboxCard(d, pane, folder));
-      det.append(grid);
-      if (items.length > INBOX_MAX) det.append(el('p', 'sub', `The ${INBOX_MAX} ${sortFor('inbox').desc ? 'latest' : 'oldest'} of ${items.length}; the rest are on the folder’s own page.`));
-    },
-  });
-}
 // ---- the front page's panels (14 November 2026, asked: "the expandable folder panels of the inbox, on the home page") --
 // Every folder at the top of the workspace and every collection is such a panel in the library: closed, one line; opened,
 // what is in it as cards smaller than a page's own (innerGrid): a folder's folders, then its own files and books; a
