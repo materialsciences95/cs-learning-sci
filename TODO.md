@@ -1,3 +1,13 @@
+## A Books gallery at the foot of the home page (30 November 2026, asked; `REVIEW.md` 233)
+
+Asked: "On main page add a Book kind gallery, cards in order of latest read/accessed, tags and collections get cards in the same grid as individual books"; then "Books gallery at the bottom of the home page".
+
+- [x] `homeBooks` at the end of `shortHome` (after the apps, before "Folders, as before…"): one grid (`.thumbs.shelf`, in rows so the order reads across) of every book of the Books Kind and a card for each tag and each collection holding any (`bookShelf`); ordered by `openedOf` on this device (a group by the latest of its books), never-opened last by when added, a group before its book on a tie. A group's card (`shelfCard`) is a book's card with a second edge behind it, its sign, "tag · N books" or "collection · N books", the picture of its book read last (`bookThumb`); it opens the tag's or collection's page, its menu the tag's (`data-chip`) or the collection's, and picked it is the tag (`data-target`). A tag holds the books under the tags under it, as its page does; a book folded with its copies of the same bytes is all of them (a collection holding any copy, any copy opened). Twelve at a time ("show more"); "the Books page" by the heading.
+- [x] `test:offline` part `kinds`: with the hub's process stopped the gallery is last on the front page with the book, its tag, the parent of that tag (holding nothing itself) and its collection, and the tag's card opens its page (as Chromium and as an iPhone).
+- [x] An independent review (read only): three findings confirmed and fixed (a parent tag left out what was under it; copies of the same bytes missed; a tag's card picked as a path), one refuted (a shut tag cannot reach the gallery: `kindItems` leaves its books out). The order after opening books checked by hand on a scratch hub (online), not in a suite.
+- [ ] Seen on the iPhone; with many books (only 1 to 3 tried).
+- [ ] "Opened" is this device's (as Organize's column): one order for every device would be kept on the hub (`ORGANIZATION.md`, Section 13, F7).
+
 ## Songs in two formats; the artist off the front of a name (29 November 2026, asked; `REVIEW.md` 232)
 
 

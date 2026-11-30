@@ -1635,6 +1635,16 @@
   .folderTiles .thumb.lying :is(.keepB, .playB) { position: static; flex: none; }
   .folderTiles .kindSign { display: inline-block; width: 14px; height: 14px; margin-right: 4px; vertical-align: -2px; }
   .folderTiles .kindSign svg { display: block; width: 100%; height: 100%; }
+  /* The Books gallery at the foot of the short home (shortHome → homeBooks): books, tags and collections in one grid;
+     a tag's or a collection's card is a book's card with a second edge behind it, a pile, and its sign by its count. */
+  .thumbs.shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(var(--card, 150px), 46%), 1fr)); gap: 8px; align-items: start; }   /* in rows, so the order reads across */
+  .thumbs.shelf > .thumb { margin: 0; }
+  .thumbs.shelf .kindSign { display: inline-block; width: 12px; height: 12px; margin-right: 4px; vertical-align: -2px; }
+  .thumbs.shelf .kindSign svg { display: block; width: 100%; height: 100%; }
+  .thumb.shelfGroup { box-shadow: 4px 4px 0 -1px var(--paper), 4px 4px 0 0 var(--rule); }
+  .thumb.shelfGroup b .nm { display: block; overflow: hidden; text-overflow: ellipsis; }
+  .thumb.shelfGroup b small { display: block; color: var(--muted); }
+  .library h5 .homeBooksAll { letter-spacing: 0; text-transform: none; }
   .md .panels.collTags { margin: 14px 0 0; }   /* a collection's tags, each a panel under its items */
   @media (max-width: 560px) { table.files .kind, table.files .when { display: none; } table.files .dlB, table.files .dl .keepB { width: 36px; height: 36px; padding: 8px; } }
   .library .cardSize { margin: 0 0 6px; }

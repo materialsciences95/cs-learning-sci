@@ -2181,8 +2181,10 @@ async function kindsOff(name, userAgent) {
     tags: [
       { tag: 'older', ts: 1000, items: [{ target: 'kept/paper.pdf', ts: 1000 }, { target: 'names/short.md', ts: 1000 }] },
       { tag: 'Newer', ts: now, items: [{ target: 'names/short.md', ts: now }, { target: 'kept/quiet.wav', ts: now }] },
+      { tag: 'Shelf', ts: 500, items: [] },   // holds nothing itself: the book is under the tag under it
+      { tag: 'Shelf:reading', ts: 500, items: [{ target: 'cs-learning.epub', ts: 500 }] },
     ],
-    collections: [{ id: 'cold', name: 'Made long ago', ts: 1000, items: [{ target: 'kept/paper.pdf', ts: 1000 }] }, { id: 'cnew', name: 'Added to now', ts: 2000, items: [{ target: 'README.md', ts: now }] }],
+    collections: [{ id: 'cold', name: 'Made long ago', ts: 1000, items: [{ target: 'kept/paper.pdf', ts: 1000 }] }, { id: 'cnew', name: 'Added to now', ts: 2000, items: [{ target: 'README.md', ts: now }] }, { id: 'cbook', name: 'Book pile', ts: 500, items: [{ target: 'cs-learning.epub', ts: 500 }] }],
   }) });
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
   ctx.setDefaultTimeout(15000);
@@ -2223,10 +2225,29 @@ async function kindsOff(name, userAgent) {
     const count = Object.fromEntries(home.tiles.map(([path, , n]) => [path, n]));
     check(home.tiles.length >= 6 && home.tiles.every(([path, nm, n]) => /^kind:[a-z]+\/$/.test(path) && nm && n > 0) && count['kind:recording/'] === 1 && count['kind:clip/'] === 1 && count['kind:book/'] >= 1,
       `with the hub off, the front page has a tile for each Kind with what is in it (${home.tiles.map(([, nm, n]) => nm + ' ' + n).join(', ')})`);
-    check(/Inbox/.test(home.inbox) && home.heads.join() === 'Collections,Kinds,Apps' && home.lately.join() === 'Added to now,Made long ago' && home.apps.includes('Page capture') && home.apps.at(-1).startsWith('+ Add'),
+    check(/Inbox/.test(home.inbox) && home.heads.join() === 'Collections,Kinds,Apps,Books' && home.lately.join() === 'Added to now,Made long ago,Book pile' && home.apps.includes('Page capture') && home.apps.at(-1).startsWith('+ Add'),
       `the inbox's line, then the collections last added to, the Kinds, the apps (${home.heads}; ${home.lately}; ${home.apps.length} apps)`);
     check(home.folders === 0 && /Folders, as before/.test(home.sw) && !home.wide, 'no folder is listed on it; "Folders, as before…" is one press away; nothing wider than the screen');
     await shot('home-server-off-phone.png');
+    // The Books gallery at the foot (30 November 2026, asked): books, tags and collections in one grid, the last read
+    // first; a tag's or a collection's card stands with the book read last in it, before it on a tie.
+    const shelf = await p.evaluate(() => {
+      const box = document.querySelector('.pane.active .homeBooks');
+      if (!box) return null;
+      const cards = [...box.querySelectorAll('.thumbs.shelf > .thumb')].map((t) => [t.dataset.holds || 'book', t.dataset.path, t.querySelector('b small')?.textContent || '', t.dataset.target || '']);
+      return { last: box === [...document.querySelectorAll('.pane.active article .library')].at(-1), cards, page: box.querySelector('.homeBooksAll')?.dataset.path };
+    });
+    const iBook = shelf?.cards.findIndex(([k, path]) => k === 'book' && /^cs-learning\.epub\//.test(path)) ?? -1;
+    const iTag = shelf?.cards.findIndex(([k, path]) => k === 'tag' && path === 'tag:Shelf/') ?? -1, iColl = shelf?.cards.findIndex(([k, path]) => k === 'collection' && path === 'collection:cbook/') ?? -1;
+    const iKid = shelf?.cards.findIndex(([k, path]) => k === 'tag' && path === 'tag:Shelf%3Areading/') ?? -1;
+    check(shelf && shelf.last && shelf.page === 'kind:book/' && iBook >= 0 && iTag >= 0 && iKid >= 0 && iColl >= 0 && iColl < iTag && iTag < iBook && iKid < iBook && /1 book/.test(shelf.cards[iTag][2]) && shelf.cards[iTag][3] === '#Shelf' && /collection/.test(shelf.cards[iColl][2]),
+      `with the hub off, the Books gallery is last on the front page, the book, its tags (a parent holding the book under the tag under it, picked as the tag) and its collection cards in one grid (${JSON.stringify(shelf)})`);
+    await p.evaluate(() => document.querySelector('.pane.active .homeBooks').scrollIntoView());
+    await shot('home-books-server-off-phone.png');
+    await p.tap('.pane.active .homeBooks .thumb[data-holds="tag"][data-path="tag:Shelf/"]');
+    await at('tag:Shelf/').then(() => check(true, 'a tag\'s card in the Books gallery opens its page, the hub off'), () => check(false, 'a tag\'s card in the Books gallery opens its page, the hub off'));
+    await p.goto(base + '/?doc=FRONTPAGE.md');
+    await until(() => document.querySelector('.pane.active .kindTile'), null, 20000);
     // A Kind's page.
     await p.tap('.pane.active .kindTile[data-path="kind:document/"]');
     await at('kind:document/');

@@ -16049,8 +16049,99 @@ function shortHome(article, pane) {
   sw.setAttribute('aria-expanded', !!state.homeFolders);
   sw.onclick = () => { state.homeFolders = !state.homeFolders; save(); showDoc(pane, null, true); };
   foot.append(sw);
+  homeBooks(article, pane);   // the Books gallery, last on the short home (30 November 2026, asked)
   article.append(foot);
   if (state.homeFolders) { addLibrary(article, pane, 'rest'); appendAlike(article, pane); appendBrowse(article, pane, '', frontTile('')); }
+}
+// The Books gallery at the foot of the short home (30 November 2026, asked: "On main page add a Book kind gallery, cards
+// in order of latest read/accessed, tags and collections get cards in the same grid as individual books"; "Books
+// gallery at the bottom of the home page"). One grid: every book of the Books Kind, and a card for each tag and each
+// collection holding any of them, in the order of when last opened on this device (`openedOf`, the book's file; a
+// tag's or a collection's, the latest of its books'), what was never opened after, the latest added first. A tag's or a
+// collection's card shows its book read last (or its newest) and opens its own page. Worked out from the list and this
+// device alone, so it is the same with the hub away; what is locked is in no Kind, tag or collection here.
+const HOME_BOOKS = 12;   // cards shown before "show more"
+function bookShelf() {
+  const books = kindItems().get('book') || [];
+  if (!books.length) return [];
+  // A book folded with its copies of the same bytes (step 8b) is every one of them: a collection holding any copy holds
+  // it, and opening any copy is reading it (as kindBody's pathsOf).
+  const pathsOf = (b) => (b.same ? b.same.map((m) => m.book || m.path) : [b.book || b.path]);
+  const added = (b) => Math.max(0, ...(b.pages || []).map((d) => d.changed || 0));
+  const when = (b) => Math.max(0, ...pathsOf(b).map(openedOf));
+  const byPath = new Map(books.flatMap((b) => pathsOf(b).map((p) => [p, b])));
+  const latestOf = (list) => list.reduce((best, b) => (!best || when(b) > when(best) || (when(b) === when(best) && added(b) > added(best)) ? b : best), null);
+  const group = (extra, list) => { const top = latestOf(list); return { ...extra, n: list.length, top, at: when(top), added: added(top) }; };
+  const out = books.map((b) => ({ kind: 'book', b, at: when(b), added: added(b) }));
+  // A tag holds the books under the tags under it too, as its page does (expandTarget): each book is counted up its
+  // tags' parents, once each. Only the tags there are as tags here (tagsShown: a locked one shut here holds nothing).
+  const shown = new Map(tagsShown().map((t) => [t.tag.toLowerCase(), t])), under = new Map();
+  for (const b of books) {
+    const up = new Set();
+    for (const t of itemTags(b)) for (let x = String(t).toLowerCase(); x; x = String(tagParent(x) || '').toLowerCase()) up.add(x);
+    for (const x of up) if (shown.has(x)) (under.get(x) || under.set(x, []).get(x)).push(b);
+  }
+  for (const [x, list] of under) out.push(group({ kind: 'tag', tag: shown.get(x).tag }, list));
+  for (const { c, held } of collsHolding([...byPath.keys()])) {
+    const list = [...new Set([...held].map((p) => byPath.get(p)).filter(Boolean))];
+    if (list.length) out.push(group({ kind: 'collection', c }, list));
+  }
+  const rank = { collection: 0, tag: 1, book: 2 };   // on a tie (the same book read last), the groups before the book
+  return out.sort((x, y) => y.at - x.at || y.added - x.added || rank[x.kind] - rank[y.kind]);
+}
+// A tag's or a collection's card in the gallery: its book's picture, its name, what it is and how many books.
+function shelfCard(e, pane) {
+  const card = el('div', 'thumb book shelfGroup'), sign = el('i'), label = el('b');
+  const tag = e.kind === 'tag', name = tag ? '#' + e.tag : e.c.name, to = tag ? tagPath(e.tag) : collPath(e.c.id);
+  sign.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">${tag ? HASH_SIGN : KIND_ICONS.coll}</svg>`;
+  const mark = el('span', 'kindSign');
+  mark.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">${tag ? HASH_SIGN : KIND_ICONS.coll}</svg>`;
+  const small = el('small', '', `${tag ? 'tag' : 'collection'} · ${countOf(e.n, 'book')}`);
+  small.prepend(mark);
+  label.append(el('span', 'nm', name), small);
+  card.dataset.path = to;
+  card.dataset.holds = e.kind;
+  if (tag) Object.assign(card.dataset, { chip: e.tag, target: '#' + e.tag });   // its menu is the tag's (itemOf); picked, it is the tag (refParts), not a path
+  card.tabIndex = 0;
+  card.setAttribute('role', 'button');
+  card.title = `${name} · ${tag ? 'tag' : 'collection'} · ${countOf(e.n, 'book')}`;
+  card.append(sign, label);
+  card.fill = async () => {   // the picture of its book read last, as the book's own card has it (bookThumb)
+    const u = e.top && !gateOf(e.top.book || e.top.path) && !thumbOff(e.top.book || e.top.path) ? await bookThumb(e.top.book || e.top.path).catch(() => '') : '';
+    if (!u || !card.isConnected || !sign.isConnected) return;
+    sign.replaceWith(thumbImg(e.top.book || e.top.path, u));
+  };
+  coverSeen.observe(card);
+  const go = (ev) => openDoc(to, { pane, side: aside(ev) });
+  card.onclick = go;
+  card.onkeydown = (ev) => { if (ev.key === 'Enter' && ev.target === card) go(ev); };
+  return card;
+}
+let homeBooksRoom = HOME_BOOKS;   // how many are shown, while the reader is open
+function homeBooks(article, pane) {
+  const all = bookShelf();
+  if (!all.length) return;
+  const box = el('div', 'library home homeBooks'), h = el('h5', '', 'Books'), grid = el('div', 'thumbs shelf');
+  const n = (k) => all.filter((e) => e.kind === k).length, says = [countOf(n('book'), 'book'), n('tag') ? countOf(n('tag'), 'tag') : '', n('collection') ? countOf(n('collection'), 'collection') : ''].filter(Boolean);
+  h.append(el('small', '', ` · ${says.join(', ')}, the last read first`));
+  const page = el('button', 'qlink homeBooksAll', 'the Books page');
+  page.type = 'button';
+  page.dataset.path = kindPath('book');
+  page.onclick = (ev) => openDoc(kindPath('book'), { pane, side: aside(ev) });
+  h.append(' ', page);
+  grid.style.setProperty('--card', cardSize() + 'px');
+  const more = el('button', 'qlink kindMore');
+  more.type = 'button';
+  const draw = () => {
+    grid.replaceChildren(...all.slice(0, homeBooksRoom).map((e) => (e.kind === 'book' ? inboxCard(e.b, pane) : shelfCard(e, pane))));
+    const left = all.length - homeBooksRoom;
+    if (left > 0) more.textContent = `show ${Math.min(HOME_BOOKS, left)} more (${left} left)`; else more.remove();
+  };
+  more.onclick = () => { homeBooksRoom += HOME_BOOKS; draw(); };
+  draw();
+  box.append(h, grid);
+  if (all.length > homeBooksRoom) box.append(more);
+  article.append(box);
 }
 // `part`: 'pins', what is pinned alone (the short home has it); 'rest', everything but that (the folders, as before).
 function addLibrary(article, pane, part = 'all') {
