@@ -2202,6 +2202,10 @@ async function kindsOff(name, userAgent) {
     await p.goto(base + '/');
     await until(() => document.querySelector('#tree .file, #tree summary') && document.querySelector('.pane.active .kindTile'), null, 20000);
     await p.evaluate(() => navigator.serviceWorker.ready);
+    // The Books gallery seen with the hub in reach: its covers drawn and kept on this device (keepBookArt), the book not kept.
+    await p.evaluate(() => document.querySelector('.pane.active .homeBooks')?.scrollIntoView());
+    const coverKept = await p.evaluate(async () => { const { idb } = await import('/local.js'); for (let i = 0; i < 80; i++) { if (((await idb.keys('docs')) || []).some((k) => String(k).startsWith('art ') && decodeURIComponent(String(k)).endsWith('cs-learning.epub'))) return true; await new Promise((ok) => setTimeout(ok, 250)); } return false; });
+    check(coverKept, 'the Books gallery keeps a book\'s cover on this device as it draws it, the book itself not kept');
     // One document kept from its card on a Kind's page, to open from there once the hub is off.
     await p.goto(base + '/?doc=' + encodeURIComponent('kind:document/'));
     await cardsOn();
@@ -2243,6 +2247,8 @@ async function kindsOff(name, userAgent) {
     check(shelf && shelf.last && shelf.page === 'kind:book/' && iBook >= 0 && iTag >= 0 && iKid >= 0 && iColl >= 0 && iColl < iTag && iTag < iBook && iKid < iBook && /1 book/.test(shelf.cards[iTag][2]) && shelf.cards[iTag][3] === '#Shelf' && /collection/.test(shelf.cards[iColl][2]),
       `with the hub off, the Books gallery is last on the front page, the book, its tags (a parent holding the book under the tag under it, picked as the tag) and its collection cards in one grid (${JSON.stringify(shelf)})`);
     await p.evaluate(() => document.querySelector('.pane.active .homeBooks').scrollIntoView());
+    const pics = await until(() => { const t = [...document.querySelectorAll('.pane.active .homeBooks .thumbs.shelf > .thumb')]; return t.length && t.every((x) => x.querySelector(':scope > img')) && t.length; }, null, 15000).then((h) => h.jsonValue(), () => 0);
+    check(pics >= 4, `with the hub off, every card of the Books gallery (the book, its tags, its collection) shows the book's cover kept here (${pics})`);
     await shot('home-books-server-off-phone.png');
     await p.tap('.pane.active .homeBooks .thumb[data-holds="tag"][data-path="tag:Shelf/"]');
     await at('tag:Shelf/').then(() => check(true, 'a tag\'s card in the Books gallery opens its page, the hub off'), () => check(false, 'a tag\'s card in the Books gallery opens its page, the hub off'));

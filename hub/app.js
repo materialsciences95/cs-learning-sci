@@ -13185,7 +13185,7 @@ async function catchUpArt() {
   const have = new Set(keys.filter((k) => k.startsWith(mine)));
   // Let go of with the record, not with what opens here: a track removed while another path reads its copy (shed) keeps
   // its artwork for that one (keptArt), and a held track's own is let go of with its hold (letGoHold).
-  for (const k of have) { let p = ''; try { p = decodeURIComponent(k.slice(4)).split('\n')[1] || ''; } catch {} if (!kept.has(p) && !records.has(p)) { await idb.del('docs', k).catch(() => {}); have.delete(k); } }
+  for (const k of have) { let p = ''; try { p = decodeURIComponent(k.slice(4)).split('\n')[1] || ''; } catch {} if (/\.epub$/i.test(p) && bookSet.has(p) && !thumbOff(p) && !gateOf(p)) continue; if (!kept.has(p) && !records.has(p)) { await idb.del('docs', k).catch(() => {}); have.delete(k); } }   // a book's cover is kept for the Books gallery whether or not the book is (keepBookArt: its own budget)
   let made = 0;
   for (const p of [...records]) {
     if (!isAudio(p) || !docOf(p) || gateOf(p) || thumbOff(p)) continue;
@@ -16060,6 +16060,54 @@ function shortHome(article, pane) {
 // tag's or a collection's, the latest of its books'), what was never opened after, the latest added first. A tag's or a
 // collection's card shows its book read last (or its newest) and opens its own page. Worked out from the list and this
 // device alone, so it is the same with the hub away; what is locked is in no Kind, tag or collection here.
+// A book's cover kept on this device for the Books gallery (30 November 2026, asked: "Thumbnails of books in the
+// collections/tags always"): as a track's artwork is (keepArt, the `art ` key, read back before it counts), but for any
+// book whose cover was drawn here with the hub in reach, kept or not, so the gallery shows it with the hub away. At
+// most BOOK_ARTS of them, the oldest let go first; let go of when the book's thumbnail is hidden (thumbOff) or the
+// book is gone from the list (catchUpArt keeps them only while the book is there). A small JPEG each, tens of KB.
+const BOOK_ARTS = 400;
+const bookArtTried = new Set();   // kept this visit already (or found kept): not drawn and stored again
+async function keepBookArt(book, url) {
+  if (bookArtTried.has(book) || thumbOff(book) || gateOf(book)) return;
+  bookArtTried.add(book);
+  try {
+    const pic = new Image();
+    pic.src = url;
+    await pic.decode();
+    const c = el('canvas'), w = Math.min(480, pic.naturalWidth || 1);
+    c.width = w;
+    c.height = Math.max(1, Math.round(((pic.naturalHeight || 1) * w) / (pic.naturalWidth || 1)));
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(pic, 0, 0, c.width, c.height);
+    const small = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.82));
+    c.width = c.height = 0;
+    if (!small || !(await keepArt(book, small))) return;
+    // Over the budget: the oldest book covers go (a track's artwork is not counted here: it goes with its track).
+    const mine = 'art ' + encodeURIComponent(config.root + '\n'), keys = ((await idb.keys('docs').catch(() => null)) || []).filter((k) => k.startsWith(mine) && /\.epub$/i.test(decodeURIComponent(k.slice(4))));
+    if (keys.length <= BOOK_ARTS) return;
+    const recs = (await Promise.all(keys.map(async (k) => [k, (await idb.get('docs', k).catch(() => null))?.ts || 0]))).sort((a, b) => a[1] - b[1]);
+    for (const [k] of recs.slice(0, recs.length - BOOK_ARTS)) await idb.del('docs', k).catch(() => {});
+  } catch { /* not drawn: its sign stays, and it is tried again next visit */ }
+}
+// A book's thumbnail for the gallery: the cover kept here first (so with the hub away too), else its own (bookThumb),
+// kept here as it is drawn. '' when it has none that can be had now.
+async function shelfThumb(book) {
+  if (!book || thumbOff(book) || gateOf(book)) return '';
+  const here = await keptArt(book);
+  if (here) { bookArtTried.add(book); return here; }
+  const u = await bookThumb(book).catch(() => '');
+  if (u && net.online) keepBookArt(book, u);
+  return u || '';
+}
+// The first of a group's books, the last read first, that has a thumbnail: a tag's or a collection's card always
+// shows a book's cover where any of its books has one that can be had (SHELF_TRIES at most).
+const SHELF_TRIES = 8;
+async function groupThumb(list) {
+  for (const b of list.slice(0, SHELF_TRIES)) { const u = await shelfThumb(b.book || b.path); if (u) return { b, u }; }
+  return null;
+}
 const HOME_BOOKS = 12;   // cards shown before "show more"
 function bookShelf() {
   const books = kindItems().get('book') || [];
@@ -16071,7 +16119,8 @@ function bookShelf() {
   const when = (b) => Math.max(0, ...pathsOf(b).map(openedOf));
   const byPath = new Map(books.flatMap((b) => pathsOf(b).map((p) => [p, b])));
   const latestOf = (list) => list.reduce((best, b) => (!best || when(b) > when(best) || (when(b) === when(best) && added(b) > added(best)) ? b : best), null);
-  const group = (extra, list) => { const top = latestOf(list); return { ...extra, n: list.length, top, at: when(top), added: added(top) }; };
+  const order = (x, y) => when(y) - when(x) || added(y) - added(x);
+  const group = (extra, list) => { const top = latestOf(list); return { ...extra, n: list.length, top, list: [...list].sort(order), at: when(top), added: added(top) }; };
   const out = books.map((b) => ({ kind: 'book', b, at: when(b), added: added(b) }));
   // A tag holds the books under the tags under it too, as its page does (expandTarget): each book is counted up its
   // tags' parents, once each. Only the tags there are as tags here (tagsShown: a locked one shut here holds nothing).
@@ -16106,15 +16155,27 @@ function shelfCard(e, pane) {
   card.setAttribute('role', 'button');
   card.title = `${name} · ${tag ? 'tag' : 'collection'} · ${countOf(e.n, 'book')}`;
   card.append(sign, label);
-  card.fill = async () => {   // the picture of its book read last, as the book's own card has it (bookThumb)
-    const u = e.top && !gateOf(e.top.book || e.top.path) && !thumbOff(e.top.book || e.top.path) ? await bookThumb(e.top.book || e.top.path).catch(() => '') : '';
-    if (!u || !card.isConnected || !sign.isConnected) return;
-    sign.replaceWith(thumbImg(e.top.book || e.top.path, u));
+  card.fill = async () => {   // the picture of its book read last that has one (groupThumb), kept here for the hub away
+    const got = await groupThumb(e.list || [e.top]);
+    if (!got || !card.isConnected || !sign.isConnected) return;
+    sign.replaceWith(thumbImg(got.b.book || got.b.path, got.u));
   };
   coverSeen.observe(card);
   const go = (ev) => openDoc(to, { pane, side: aside(ev) });
   card.onclick = go;
   card.onkeydown = (ev) => { if (ev.key === 'Enter' && ev.target === card) go(ev); };
+  return card;
+}
+// A book's own card in the gallery: the card every page has (inboxCard), its picture from shelfThumb (kept here, so
+// with the hub away too), the card's own way only if that finds none.
+function shelfBook(b, pane) {
+  const card = inboxCard(b, pane), theirs = card.fill;
+  if (!theirs) return card;
+  card.fill = async () => {
+    const book = b.book || b.path, u = await shelfThumb(book), sign = card.querySelector(':scope > i');
+    if (u && sign && card.isConnected) { sign.replaceWith(thumbImg(book, u)); return; }
+    if (!u) return theirs();
+  };
   return card;
 }
 let homeBooksRoom = HOME_BOOKS;   // how many are shown, while the reader is open
@@ -16133,7 +16194,7 @@ function homeBooks(article, pane) {
   const more = el('button', 'qlink kindMore');
   more.type = 'button';
   const draw = () => {
-    grid.replaceChildren(...all.slice(0, homeBooksRoom).map((e) => (e.kind === 'book' ? inboxCard(e.b, pane) : shelfCard(e, pane))));
+    grid.replaceChildren(...all.slice(0, homeBooksRoom).map((e) => (e.kind === 'book' ? shelfBook(e.b, pane) : shelfCard(e, pane))));
     const left = all.length - homeBooksRoom;
     if (left > 0) more.textContent = `show ${Math.min(HOME_BOOKS, left)} more (${left} left)`; else more.remove();
   };
