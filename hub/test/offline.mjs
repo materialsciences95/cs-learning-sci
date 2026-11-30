@@ -532,18 +532,17 @@ async function run(name, userAgent, roomToo) {
     check(o.includes('Timestamps and notes') && o.includes('Start') && o.includes('Near the end'), `the contents button lists the same moments (${o.slice(0, 5).join(', ')})`);
   }
   // A file does not take its folder's picture (14 November 2026): `kept/` has one picture among other things, and from
-  // the copies on this device its sound file, with no artwork of its own, keeps the sign of its kind; the folder's
-  // line keeps the picture.
+  // the copies on this device its sound file, with no artwork of its own, keeps the sign of its kind. On the inbox's
+  // page it is a card of its own, or under a collection's or a tag's line (two rows of it: "show N more" for the rest);
+  // the folder's own line is no longer there (30 November 2026, asked: "Loose ones can be loose, not nested together").
   await p.goto(base + '/?doc=' + encodeURIComponent('inbox/'));
-  await until(() => document.querySelector('.pane.active details.inboxFolder > summary[data-folder="kept"]'), null, 15000).catch(() => {});
-  await p.evaluate(() => { const d = document.querySelector('.pane.active summary[data-folder="kept"]')?.parentElement; if (d && !d.open) d.querySelector('summary .fwords').click(); });
-  await until(() => document.querySelector('.pane.active summary[data-folder="kept"] ~ .thumbs .thumb[data-path="kept/quiet.wav"]'), null, 15000).catch(() => {});
-  await p.evaluate(() => document.querySelector('.pane.active summary[data-folder="kept"]')?.scrollIntoView());
-  await until(() => document.querySelector('.pane.active summary[data-folder="kept"] .fpic img')?.naturalWidth > 0, null, 15000).catch(() => {});
+  await until(() => document.querySelector('.pane.active article .thumb[data-path], .pane.active article .inboxMore'), null, 15000).catch(() => {});
+  await p.evaluate(() => { for (const b of document.querySelectorAll('.pane.active .inboxMore')) b.click(); });
+  await until(() => document.querySelector('.pane.active .thumb[data-path="kept/quiet.wav"]'), null, 15000).catch(() => {});
   await p.evaluate(() => document.querySelector('.pane.active .thumb[data-path="kept/quiet.wav"]')?.scrollIntoView());
   await p.waitForTimeout(1500);   // time for a borrowed picture to arrive, were one still asked for
-  const borrowed = await p.evaluate(() => { const c = document.querySelector('.pane.active .thumb[data-path="kept/quiet.wav"]'); return { card: !!c, sign: !!c?.querySelector('svg'), img: !!c?.querySelector('img'), folder: document.querySelector('.pane.active summary[data-folder="kept"] .fpic img')?.naturalWidth > 0 }; });
-  check(borrowed.card && borrowed.sign && !borrowed.img && borrowed.folder, `a sound file beside a picture keeps the sign of its kind, and the folder its picture (${JSON.stringify(borrowed)})`);
+  const borrowed = await p.evaluate(() => { const c = document.querySelector('.pane.active .thumb[data-path="kept/quiet.wav"]'); return { card: !!c, sign: !!c?.querySelector('svg'), img: !!c?.querySelector('img') }; });
+  check(borrowed.card && borrowed.sign && !borrowed.img, `a sound file beside a picture keeps the sign of its kind (${JSON.stringify(borrowed)})`);
   // The hub back: the timestamps made while it was off reach it, as timestamps.
   await startHub();
   await p.goto(base + '/?doc=' + encodeURIComponent('kept/quiet.wav'));
@@ -1798,19 +1797,21 @@ async function namesOff(name, userAgent) {
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
 // The inbox's page groups what carries a tag or is in a collection (30 November 2026, asked: "Group by tags and
-// collections cards expandable in Inbox for tagged items, not showing each individual"), with the hub's process
-// stopped: one closed line for each collection or tag, opened to its cards; only what has neither is a card of its own
-// (or under its folder, as before).
+// collections cards expandable in Inbox for tagged items, not showing each individual"; then "Loose ones can be loose,
+// not nested together, but collected ones should be collected, auto default expanded collection/tag up to a certain
+// amount of items, enough to fit two rows on the page"), with the hub's process stopped: one line for each collection or
+// tag, open to begin with, two rows of its cards and "show N more"; what has neither is a card of its own, a folder or not.
 async function inboxGroupsOff(name, userAgent) {
   label = name;
   rmSync(join(work, 'state'), { recursive: true, force: true });
   rmSync(join(ws, 'inbox'), { recursive: true, force: true });
   mkdirSync(join(ws, 'inbox', 'pack'), { recursive: true });
-  for (const [f, t] of [['trip-a', 'Trip A'], ['trip-b', 'Trip B'], ['read-me', 'Read me'], ['loose', 'Loose'], ['pack/one', 'One'], ['pack/two', 'Two']]) writeFileSync(join(ws, 'inbox', f + '.md'), `# ${t}\n\nIn the inbox.\n`);
+  const TRIP = Array.from({ length: 12 }, (_, i) => `trip-${String(i + 1).padStart(2, '0')}`);
+  for (const [f, t] of [...TRIP.map((x) => [x, x]), ['read-me', 'Read me'], ['loose', 'Loose'], ['pack/one', 'One'], ['pack/two', 'Two']]) writeFileSync(join(ws, 'inbox', f + '.md'), `# ${t}\n\nIn the inbox.\n`);
   await startHub();
   const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
   const was = await fetch(base + '/api/config').then((r) => r.json());
-  await json('/api/config', 'PUT', { tags: [...(was.tags || []).filter((g) => g.tag !== 'trip'), { tag: 'trip', ts: Date.now(), items: [{ label: 'Trip A', target: 'inbox/trip-a.md' }, { label: 'Trip B', target: 'inbox/trip-b.md' }] }] });
+  await json('/api/config', 'PUT', { tags: [...(was.tags || []).filter((g) => g.tag !== 'trip'), { tag: 'trip', ts: Date.now(), items: TRIP.map((x) => ({ label: x, target: `inbox/${x}.md` })) }] });
   await json('/api/config', 'PUT', { collections: [...(was.collections || []).filter((c) => c.id !== 'cInbox'), { id: 'cInbox', name: 'To read', ts: Date.now(), items: [{ target: 'inbox/read-me.md' }] }] });
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
   ctx.setDefaultTimeout(15000);
@@ -1821,10 +1822,17 @@ async function inboxGroupsOff(name, userAgent) {
   const shot = async (file) => { if (shots) await p.screenshot({ path: join(shots, file) }); };
   const page = () => p.evaluate(() => {
     const a = document.querySelector('#panes .pane.active article');
-    const line = (q) => { const s = a?.querySelector(q); return s ? { sub: s.querySelector('.fwords small')?.textContent || '', name: s.querySelector('.fwords b')?.textContent || '', open: s.parentElement.open, cards: [...s.parentElement.querySelectorAll('.thumb[data-path]')].map((t) => t.dataset.path) } : null; };
+    const line = (q) => {
+      const s = a?.querySelector(q), d = s?.parentElement;
+      if (!s) return null;
+      const cards = [...d.querySelectorAll('.thumb[data-path]')], cols = new Map();
+      for (const c of cards) { const x = Math.round(c.getBoundingClientRect().left); cols.set(x, (cols.get(x) || 0) + 1); }
+      return { sub: s.querySelector('.fwords small')?.textContent || '', name: s.querySelector('.fwords b')?.textContent || '', open: d.open, cards: cards.map((t) => t.dataset.path), perCol: [...cols.values()], more: d.querySelector('.inboxMore')?.textContent || '' };
+    };
     return {
-      trip: line('details.inboxFolder > summary[data-chip="trip"]'), coll: line('details.inboxFolder > summary[data-path="collection:cInbox/"]'), pack: line('details.inboxFolder > summary[data-folder="inbox/pack"]'),
-      alone: [...(a?.querySelectorAll(':scope > .thumbs > .thumb[data-path]') || [])].map((t) => t.dataset.path).filter((x) => x.startsWith('inbox/')),
+      trip: line('details.inboxFolder > summary[data-chip="trip"]'), coll: line('details.inboxFolder > summary[data-path="collection:cInbox/"]'),
+      folders: a?.querySelectorAll('details.inboxFolder > summary[data-folder]').length ?? -1,
+      alone: [...(a?.querySelectorAll(':scope > .thumbs > .thumb[data-path]') || [])].map((t) => t.dataset.path).filter((x) => x.startsWith('inbox/')).sort(),
     };
   });
   try {
@@ -1836,36 +1844,36 @@ async function inboxGroupsOff(name, userAgent) {
     await stopHub();
     // The hub's process stopped: the page from what this device holds.
     await start('inbox/');
-    await until(() => document.querySelector('#panes .pane.active details.inboxFolder > summary[data-chip="trip"]'), null, 20000).catch(() => {});
+    await until(() => document.querySelector('#panes .pane.active summary[data-chip="trip"] ~ .thumbs .thumb[data-path]'), null, 20000).catch(() => {});
     let o = await page();
-    check(o.trip && o.trip.name === '#trip' && /^2 things/.test(o.trip.sub) && !o.trip.open && !o.trip.cards.length, `the two things under #trip are one closed line, its cards not drawn (${JSON.stringify(o.trip)})`);
-    check(o.coll && o.coll.name === 'To read' && /^Collection · 1 thing/.test(o.coll.sub) && !o.coll.open, `what is in a collection is under the collection's line, a line even for one (${JSON.stringify(o.coll)})`);
-    check(o.pack && /^2 files/.test(o.pack.sub), `what came in a folder with no tag is still under the folder (${JSON.stringify(o.pack)})`);
-    check(o.alone.join('|') === 'inbox/loose.md', `only what has no tag, no collection and no folder is a card of its own (${o.alone.join(', ')})`);
-    await shot('inbox-groups-closed-server-off-phone.png');
-    await p.evaluate(() => document.querySelector('#panes .pane.active summary[data-chip="trip"] .fwords').click());
-    await until(() => document.querySelectorAll('#panes .pane.active summary[data-chip="trip"] ~ .thumbs .thumb[data-path]').length === 2, null, 10000).catch(() => {});
-    await p.evaluate(() => document.querySelector('#panes .pane.active summary[data-path="collection:cInbox/"] .fwords').click());
-    await until(() => document.querySelector('#panes .pane.active summary[data-path="collection:cInbox/"] ~ .thumbs .thumb[data-path]'), null, 10000).catch(() => {});
+    const shown = o.trip?.cards.length || 0, left = Number(/^show (\d+) more$/.exec(o.trip?.more || '')?.[1] || 0);
+    check(o.trip && o.trip.name === '#trip' && /^12 things/.test(o.trip.sub) && o.trip.open, `the twelve things under #trip are one line, open to begin with (${JSON.stringify(o.trip && { sub: o.trip.sub, open: o.trip.open })})`);
+    check(shown > 0 && shown < 12 && Math.max(...o.trip.perCol) === 2 && shown === 2 * o.trip.perCol.length && shown + left === 12, `opened, two rows of its cards, as many as the width holds, and "show N more" for the rest (${shown} shown in columns ${JSON.stringify(o.trip.perCol)}, "${o.trip.more}")`);
+    check(o.coll && o.coll.name === 'To read' && /^Collection · 1 thing/.test(o.coll.sub) && o.coll.open && o.coll.cards.join('|') === 'inbox/read-me.md' && !o.coll.more, `what is in a collection is under its line, open, a line even for one (${JSON.stringify(o.coll)})`);
+    check(o.folders === 0 && o.alone.join('|') === 'inbox/loose.md|inbox/pack/one.md|inbox/pack/two.md', `what has no tag and no collection is loose, a card each, its folder or not (${o.folders} folder lines; ${o.alone.join(', ')})`);
+    await p.evaluate(() => document.querySelector('#panes .pane.active summary[data-path="collection:cInbox/"]')?.scrollIntoView());
+    await shot('inbox-groups-two-rows-server-off-phone.png');
+    await p.evaluate(() => document.querySelector('#panes .pane.active summary[data-chip="trip"] ~ .inboxMore').click());
     o = await page();
-    check(o.trip.open && o.trip.cards.sort().join('|') === 'inbox/trip-a.md|inbox/trip-b.md', `pressed, #trip opens where it is to its two cards (${o.trip.cards.join(', ')})`);
-    check(o.coll.open && o.coll.cards.join('|') === 'inbox/read-me.md', `and the collection to its one (${o.coll.cards.join(', ')})`);
+    check(o.trip.cards.length === 12 && !o.trip.more && new Set(o.trip.cards).size === 12, `"show N more" brings the rest into the same run of cards (${o.trip.cards.length})`);
     const marks = await p.evaluate(() => ({
-      tag: document.querySelector('#panes .pane.active summary[data-chip="trip"] ~ .thumbs .thumb[data-path="inbox/trip-a.md"]')?.dataset.tag,
+      tag: document.querySelector('#panes .pane.active summary[data-chip="trip"] ~ .thumbs .thumb[data-path="inbox/trip-01.md"]')?.dataset.tag,
       inColl: document.querySelector('#panes .pane.active summary[data-path="collection:cInbox/"]')?.parentElement.dataset.inColl,
       item: document.querySelector('#panes .pane.active summary[data-path="collection:cInbox/"] ~ .thumbs .thumb')?.dataset.item,
     }));
     check(marks.tag === 'trip' && marks.inColl === 'cInbox' && marks.item === 'inbox/read-me.md', `a card under the tag can be taken out from under it, one in the collection removed from it, from its menu (${JSON.stringify(marks)})`);
     await p.evaluate(() => document.querySelector('#panes .pane.active summary[data-path="collection:cInbox/"] ~ .thumbs .thumb').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 100, clientY: 400 })));
     const menu = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
-    check(menu[0] === 'Open' && menu.at(-1) === 'Remove from collection “To read”', `its menu begins with "Open" and ends with the way out of the collection (${menu.join(', ')})`);
+    check(menu[0] === 'Open' && menu.at(-1) === 'Remove from collection “To read”', `its menu begins with "Open" and ends with the way out of the collection (${menu[0]} … ${menu.at(-1)})`);
     await p.keyboard.press('Escape');
-    await shot('inbox-groups-opened-server-off-phone.png');
-    // Drawn again (the reader opened anew), what was opened is as it was left while the reader is open; a reload starts closed.
-    await start('inbox/');
-    await until(() => document.querySelector('#panes .pane.active details.inboxFolder > summary[data-chip="trip"]'), null, 20000).catch(() => {});
+    await p.evaluate(() => document.querySelector('#panes .pane.active summary[data-chip="trip"] .fwords').click());
     o = await page();
-    check(o.trip && !o.trip.open && o.alone.join('|') === 'inbox/loose.md', `after a reload with the hub off it is one closed line again (${JSON.stringify(o.trip)})`);
+    check(!o.trip.open, 'pressed, its line closes');
+    // A reload opens the reader anew: every line is open again, two rows each.
+    await start('inbox/');
+    await until(() => document.querySelector('#panes .pane.active summary[data-chip="trip"] ~ .thumbs .thumb[data-path]'), null, 20000).catch(() => {});
+    o = await page();
+    check(o.trip?.open && o.trip.cards.length === shown, `after a reload with the hub off it is open again, two rows (${o.trip?.cards.length})`);
   } finally {
     await ctx.close();
     await startHub();

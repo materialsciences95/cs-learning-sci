@@ -9,6 +9,7 @@ Asked: "Group by tags and collections cards expandable in Inbox for tagged items
 - [x] `npm run test:offline` part `inboxgroups` (the hub's process stopped; a phone's size and as an iPhone).
 - [ ] Not seen on the iPhone or in WebKit; no computer-sized picture taken.
 - [ ] Open question for Klyle: one line per thing (chosen) or the same thing shown under each of its tags.
+- [x] Then (asked: "Loose ones can be loose, not nested together, but collected ones should be collected, auto default expanded collection/tag up to a certain amount of items, enough to fit two rows on the page"): what has no tag and no collection is a card of its own, its folder or not (the inbox's folder lines, `inboxGroup`, taken out); each collection's or tag's line is open to begin with (`inboxShut`, `inboxGroupOpen`), showing two rows of its cards, as many as the page's width holds at the slider's size (`INBOX_ROWS`, `inboxCols`), and "show N more" for the rest (`.inboxMore`). Browser checks "inbox groups and loose files" (was "inbox folders") and "a file does not take its folder’s picture" (the folder's picture now seen as its tile on a collection's page) and `test:offline` part `kept` follow it.
 
 ## Songs in two formats; the artist off the front of a name (29 November 2026, asked; `REVIEW.md` 232)
 
