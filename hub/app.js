@@ -16444,7 +16444,9 @@ function inboxTagGroup(g, pane, when, article) {
       const at = new Map();
       for (const it of own?.items || []) { let p; try { p = decodeURIComponent(it.target); } catch { continue; } at.set(p, it); }
       if (c) d.dataset.inColl = c.id;   // each card's menu: "Remove from collection" (collectionOut), by its `data-item`
-      const grid = innerGrid(), most = Math.min(items.length, INBOX_MAX), first = Math.min(most, inboxCols(article) * INBOX_ROWS);
+      // Past the two rows as far as the last thing just added, so every one is in the page (the uploads' ring and scroll find it).
+      const lastFresh = fresh ? items.findLastIndex(inboxJustAdded) + 1 : 0;
+      const grid = innerGrid(), most = Math.min(items.length, INBOX_MAX), first = Math.min(most, Math.max(inboxCols(article) * INBOX_ROWS, lastFresh));
       const cards = (from, to) => {
         for (const x of items.slice(from, to)) {
           const card = inboxCard(x, pane), p = x.book || x.path, it = at.get(p);
