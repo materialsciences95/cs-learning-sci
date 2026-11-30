@@ -171,7 +171,7 @@ Threads are given as `cmsg_…` ids (use `read_thread`). Screenshot folders are 
 | Area | Current shape, in one line | Docs and screenshots | Thread(s) |
 |---|---|---|---|
 | Short home and Kinds | Front page's top, Inbox, Kinds, Lately, Where you were | `short-home-and-kinds/`, `home-panels/`, REVIEW 153 | `…LzoVX1XCiqSzdBQ6PqDPsB`, `…KEwGp5ckotce8XqLSUCwj8` |
-| Search modal | Fits the screen; player pinned at its foot; panels open in place | `search-modal/`, `search-panels/`, `search-inbox/`, `search-tags-first/`, REVIEW 149, 151, 219, 233 (tags under the inbox) | `…2vu7zvLyQ2c5VxiHU4ag23`, `…F3PWxAjuKHR5rFLvGTfHkc`, `…3btgQ6UpZWtE1vnbjRYTUp`, `…HPt7HPgET7nz66e7bLYAxQ`, `…2kbsEafP` |
+| Search modal | Fits the screen; player pinned at its foot; panels open in place | `search-modal/`, `search-panels/`, `search-inbox/`, `search-tags-first/`, REVIEW 149, 151, 219, 235 (tags under the inbox) | `…2vu7zvLyQ2c5VxiHU4ag23`, `…F3PWxAjuKHR5rFLvGTfHkc`, `…3btgQ6UpZWtE1vnbjRYTUp`, `…HPt7HPgET7nz66e7bLYAxQ`, `…2kbsEafP` |
 | Look (⌘8) and themes | Sticky header; Your colour, ripples, high contrast, soft edges | `look-menu/`, `your-colour-theme/`, `yt-shelf-panel-themes/`, `soft-edges/`, `outline-panel/` | `…TY54csMkM9jYKHGvHqFu46`, `…C8ZsKzkC1KCh1SmT9GFCAj`, `…UJ1zgrhMPqPofdj4GFP47G` |
 | Panes, tabs, focus | Deliberate focus; ⌥⇧ arrows; ring and greyed tab | `pane-focus/`, REVIEW 104 | `cmsg_01JbvCH188BCmrBb8iggyJTTRGTWpRB23nq5J7SETCu2w3`, `…UUFkdnXmPZzyizR7x4MM7C` |
 | Keyboard shortcuts | One list, "?", quick-row twins, ⌘V/⌘I, Escape closes overlays | `keyboard-shortcuts/`, `phone-header/`, REVIEW 172 | `…5i2KAatznvkRZ3SFFtX1cg`, `…2vu7zvLyQ2c5VxiHU4ag23`, `…EHLuKCSfphPtJH8GgeGp1y` |

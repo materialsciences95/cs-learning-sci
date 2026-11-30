@@ -1,4 +1,4 @@
-## The tags first under the inbox in the search (30 November 2026, asked; `REVIEW.md` 233)
+## The tags first under the inbox in the search (30 November 2026, asked; `REVIEW.md` 235)
 
 - [x] The search's empty panels: Inbox, Tags, Where you were · Lately, Kinds, Apps, Collections (`drawNow` in `app.js`); the browser check "search to get around" and `test:offline` part `seek` expect that order.
 - [ ] Seen on the iPhone.
