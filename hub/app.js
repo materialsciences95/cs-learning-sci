@@ -16842,7 +16842,7 @@ itemDots.setAttribute('aria-label', itemDots.title);
 document.body.append(itemDots);
 itemDots.addEventListener('mouseleave', peekOff);
 let dotsFor = null;   // the element the ⋯ is over
-function closeItemMenu() { itemMenu.hidden = true; itemMenu.replaceChildren(); if (!document.querySelector('#side:hover, #itemDots:hover')) document.body.classList.remove('side-peek'); }   // a peek kept for the menu (peekOff) goes with it
+function closeItemMenu() { itemMenu.hidden = true; itemMenu.replaceChildren(); menuSource(null); if (!document.querySelector('#side:hover, #itemDots:hover')) document.body.classList.remove('side-peek'); }   // a peek kept for the menu (peekOff) goes with it
 // "Open" (14 November 2026, asked: "open (its page) should be one of the first most prominent options"): what opening an
 // item does, its own page in the pane where the reader is, as a tap on its line would. Every menu of an item that has a
 // page begins with it (itemActions), drawn as the menu's main line (showMenu), and a phone's selecting bar offers it as
@@ -17101,6 +17101,7 @@ function collectionOut(it) {
 function showMenu(acts, x, y) {
   if (!acts.length) return;
   menuAt = { x, y };
+  menuSource(null);
   itemMenu.replaceChildren(...acts.map(([label, go, ask, why], i) => {
     const b = el('button', i === 0 && label === OPEN ? 'main' : '', label);   // "Open", first, stands out
     b.type = 'button';
@@ -17116,6 +17117,30 @@ function showMenu(acts, x, y) {
   itemMenu.style.top = Math.max(8, Math.min(y, innerHeight - h - 8)) + 'px';
   itemMenu.querySelector('button:not(:disabled)')?.focus();
 }
+// Where a menu came from, marked while it is up (30 November 2026, asked: "put the + sign glowing behind/at the source
+// point of the context menu to make it clear what it is"): the button it came from glows (`.menuSrc`); with that button
+// out of sight (⌘I with the list shut: the menu in the middle) the menu carries a glowing "+" at its corner (`.fromAdd`).
+function menuSource(btn, off) {
+  document.querySelectorAll('.menuSrc').forEach((b) => b.classList.remove('menuSrc'));
+  itemMenu.classList.remove('fromAdd');
+  if (!btn || itemMenu.hidden) return;
+  if (off) itemMenu.classList.add('fromAdd'); else btn.classList.add('menuSrc');
+}
+// Its lines by the keys (30 November 2026, asked: "after Cmd I, arrow keys should navigate the upload context menu"):
+// ↑ ↓ (and ← →) from line to line, round at the ends, Home and End; greyed lines are passed over; Enter and Space are
+// the focused button's own.
+itemMenu.addEventListener('keydown', (e) => {
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key], end = { Home: 'first', End: 'last' }[e.key];
+  if (!step && !end) return;
+  const btns = [...itemMenu.querySelectorAll('button:not(:disabled)')];
+  if (!btns.length) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const at = btns.indexOf(document.activeElement);
+  const to = end === 'first' ? 0 : end === 'last' ? btns.length - 1 : at < 0 ? (step > 0 ? 0 : btns.length - 1) : (at + step + btns.length) % btns.length;
+  btns[to].focus();
+});
 // The context menu on a computer; the ⋯ that follows the pointer; a long press on a touch screen.
 document.addEventListener('contextmenu', (e) => {
   if (e.target.closest('input, textarea, [contenteditable]')) return;   // a box of text has the browser's own menu
@@ -23693,6 +23718,7 @@ newBtn.onclick = () => {
   const b = newBtn.getBoundingClientRect(), r = b.width && b.right > 0 && b.left < innerWidth && b.bottom > 0 && b.top < innerHeight ? b : { left: innerWidth / 2 - 110, top: innerHeight / 3, bottom: innerHeight / 3 };   // out of sight (the list shut; ⌘I): the middle
   showMenu([['Add files…', () => pickFiles()], ['Scan pages…', () => openScan()], ['Record a voice memo…', () => openMemo()], ['Write a clip…', () => openClip()], ['Upload a folder…', () => $('uploadBtn').click()], ['Make a tag…', () => startPick()],
     ['Capture a page…', () => goOutside(captureAddress())]], r.left, r.bottom > innerHeight - 320 ? r.top - 290 : r.bottom + 4);
+  menuSource(newBtn, r !== b);   // the "+" glows while its menu is up; out of sight, the menu carries the "+"
 };
 groupBtn.before(newBtn);
 // The quick memo (ORGANIZATION.md, step 6): one press records at once, in the same recorder as the menu's.
@@ -27090,6 +27116,15 @@ function runKey(id) {
     case 'closeRight': return closeRightPane();
     case 'memo': return openMemo({ now: true });   // as the quick memo's microphone (#quickMemoBtn)
     case 'add': if (!pick.on) newBtn.click(); return;   // the "+" menu, where the "+" is, or in the middle when it is out of sight
+    // ⌘⇧I and ⌘⇧H (30 November 2026, asked): the Inbox's page and the front page, in the pane in focus, as the inbox's
+    // line and the hub's name open them; the search put away first when it is up (as its own "Inbox" line does).
+    case 'inbox': case 'home': {
+      const to = id === 'inbox' ? (docOf(INBOX + '/') ? INBOX + '/' : '') : config.front || '';
+      if (!to) return sayHere(id === 'inbox' ? 'No inbox here: nothing has been added yet, or it is locked.' : 'This workspace has no front page.');
+      if (seekOn() && !seekEl.hidden) closeSeek();
+      if (phone.matches) drawer(null);
+      return openDoc(to, { pane: state.active });
+    }
     case 'focusMain': return focusPane(0);
     case 'focusRight': return focusPane(1);
     case 'help': if (keysShown()) return closeGate(); if (!gateOpen()) showKeys(); return;

@@ -1886,6 +1886,12 @@
   .linksAsk .fly small { display: inline-block; width: 3.6em; color: var(--muted); }
   #itemMenu { position: fixed; z-index: 40; display: flex; flex-direction: column; min-width: 220px; max-width: min(320px, calc(100vw - 16px)); padding: 4px; border: 1px solid var(--rule); border-radius: var(--r-card); background: var(--paper); box-shadow: 0 6px 24px rgba(0, 0, 0, .18); }
   #itemMenu[hidden] { display: none; }
+  /* Where a menu came from (30 November 2026, asked; menuSource in app.js): the "+" glows while its menu is up, or, out of
+     sight, the menu carries a glowing "+" at its corner. The accent marks where one is, as it does elsewhere. */
+  .menuSrc { position: relative; z-index: 41; color: var(--accent); box-shadow: 0 0 0 2px var(--accent), 0 0 14px 2px color-mix(in srgb, var(--accent) 60%, transparent); border-radius: 50%; }
+  #itemMenu.fromAdd::before { content: '+'; position: absolute; top: -14px; left: -14px; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; background: var(--paper); color: var(--accent); font: 700 20px/1 var(--head); box-shadow: 0 0 0 2px var(--accent), 0 0 14px 2px color-mix(in srgb, var(--accent) 60%, transparent); pointer-events: none; }
+  @media (prefers-reduced-motion: no-preference) { .menuSrc, #itemMenu.fromAdd::before { animation: srcGlow 1.6s ease-in-out infinite alternate; } }
+  @keyframes srcGlow { from { box-shadow: 0 0 0 2px var(--accent), 0 0 6px 0 color-mix(in srgb, var(--accent) 40%, transparent); } to { box-shadow: 0 0 0 2px var(--accent), 0 0 16px 4px color-mix(in srgb, var(--accent) 70%, transparent); } }
   #linkFly { position: fixed; z-index: 41; display: flex; gap: 2px; padding: 4px; border: 1px solid var(--rule); border-radius: var(--r-ctl); background: var(--paper); color: var(--ink); box-shadow: 0 6px 24px rgba(0, 0, 0, .18); }
   #linkFly[hidden] { display: none; }
   #linkFly button { padding: 8px 10px; border: 0; border-radius: var(--r-ctl); background: none; color: inherit; font: 14px var(--head); cursor: pointer; }

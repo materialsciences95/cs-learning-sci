@@ -3899,6 +3899,8 @@ async function keysOff(name) {
   label = name;
   rmSync(join(work, 'state'), { recursive: true, force: true });
   writeFileSync(join(ws, 'kept', 'reading.md'), '# Reading with keys\n\nThe first paragraph has enough words in it to be selected for a highlight here.\n\nThe second paragraph also has enough words in it to be selected for a note.\n');
+  mkdirSync(join(ws, 'inbox'), { recursive: true });
+  writeFileSync(join(ws, 'inbox', 'dropped in.md'), '# Dropped in\n\nSomething added, waiting in the inbox.\n');
   await startHub();
   const ctx = await browser.newContext({ viewport: { width: 1300, height: 860 }, deviceScaleFactor: 2, serviceWorkers: 'allow' });
   ctx.setDefaultTimeout(15000);
@@ -4014,6 +4016,37 @@ async function keysOff(name) {
       await p.keyboard.press('Escape');
       await settle(200);
       check(/^Add files/.test(addMenu) && focused === addMenu && !(await menuUp()), `Ctrl+I opens the "+" menu, its first line in focus, with the server off; Escape puts it away (${JSON.stringify([addMenu, focused])})`);
+      // The arrows through it, and the "+" glowing where it came from (30 November 2026, asked).
+      await p.keyboard.press('Control+i');
+      await settle(200);
+      const marked = await p.evaluate(() => document.getElementById('newBtn').classList.contains('menuSrc') || document.getElementById('itemMenu').classList.contains('fromAdd'));
+      await shot('add-menu-source-desktop.png');
+      await p.keyboard.press('ArrowDown');
+      await p.keyboard.press('ArrowDown');
+      const third = await p.evaluate(() => document.activeElement?.textContent || '');
+      await p.keyboard.press('ArrowUp');
+      const second = await p.evaluate(() => document.activeElement?.textContent || '');
+      await p.keyboard.press('End');
+      const last = await p.evaluate(() => document.activeElement?.textContent || '');
+      await p.keyboard.press('ArrowDown');
+      const round = await p.evaluate(() => document.activeElement?.textContent || '');
+      await p.keyboard.press('Escape');
+      await settle(200);
+      const unmarked = await p.evaluate(() => !document.querySelector('.menuSrc') && !document.getElementById('itemMenu').classList.contains('fromAdd'));
+      check(marked && /^Record/.test(third) && /^Scan/.test(second) && /^Capture/.test(last) && /^Add files/.test(round) && unmarked, `in the "+" menu ↓ ↑ End go from line to line, round at the end; the "+" is marked while it is up, and not after (${JSON.stringify([marked, third, second, last, round, unmarked])})`);
+      // Ctrl+Shift+I and Ctrl+Shift+H: the Inbox's page and the front page, in the pane in focus, the hub stopped.
+      await p.keyboard.press('Control+Shift+I');
+      await until(() => document.querySelector('#panes .pane.active .tab.active')?.title?.startsWith('inbox/'), null, 5000).catch(() => {});
+      const atInbox = await front();
+      await p.keyboard.press('Control+Shift+H');
+      await until(() => /FRONTPAGE/.test(document.querySelector('#panes .pane.active .tab.active')?.title || ''), null, 5000).catch(() => {});
+      const atHome = await front();
+      await p.keyboard.press('Alt+Shift+I');
+      await until(() => document.querySelector('#panes .pane.active .tab.active')?.title?.startsWith('inbox/'), null, 5000).catch(() => {});
+      const altInbox = await front();
+      check(atInbox.startsWith('inbox/') && /FRONTPAGE/.test(atHome) && altInbox.startsWith('inbox/'), `Ctrl+Shift+I opens the Inbox, Ctrl+Shift+H Home, Alt+Shift+I the Inbox too, with the server off (${JSON.stringify([atInbox, atHome, altInbox])})`);
+      await p.keyboard.press('Control+Shift+H');
+      await settle(300);
       await p.focus('#input');
       await p.keyboard.type('some words');
       await p.keyboard.press('Control+i');
