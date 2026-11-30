@@ -1,3 +1,13 @@
+## Inbox and Home by keys; the "+" menu by the arrows (30 November 2026, asked; `REVIEW.md` 234)
+
+Asked: "Cmd shift I to jump to Inbox page, cmd shift H to jump to home page"; "after Cmd I, arrow keys should navigate the upload context menu, and put the + sign glowing behind/at the source point of the context menu to make it clear what it is".
+
+- [x] `inbox` ⌘⇧I (Ctrl+Shift+I), beside it ⌥⇧I (Alt+Shift+I); `home` ⌘⇧H (Ctrl+Shift+H), beside it ⌥⇧H, in `SHORTCUTS` (`hub/js/keys.js`), scope `pane` (they open in the pane in focus), their phone way in `TOUCH`, why a browser may keep them in `GONE` (`devtools`: Ctrl+Shift+I is the developer tools in Chrome, Edge and Firefox away from a Mac, never given to a page; Safari may keep ⌘⇧I for Email This Page; `homeKey`: ⌘⇧H is Chrome's and Safari's Home on a Mac, Firefox's history elsewhere). "?" lists them by itself. `runKey`'s `inbox`/`home`: the search put away, a phone's drawer shut, then `openDoc` of `inbox/` or `config.front`; with no inbox (nothing added, or locked) or no front page it says so. They count while typing (no box has them); an app's frame may hand them over (`hubKey`).
+- [x] Any item menu (`#itemMenu`, `showMenu`) is walked by ↑ ↓ (← → too), round at the ends, Home and End, greyed lines passed over; Enter and Space are the button's own. ⌘I already put its first line in focus.
+- [x] Where a menu came from is marked while it is up (`menuSource` in `app.js`): the "+" glows in the accent (`.menuSrc`, a slow pulse without reduced motion); with the "+" out of sight (the list shut: the menu in the middle) the menu carries a glowing "+" at its top left corner (`#itemMenu.fromAdd::before`). Let go of in `closeItemMenu` and at every `showMenu`.
+- [x] Checked: `npm run test:keys` (179); `HUB_TEST_ONLY=keys node test/offline.mjs` with the hub stopped: the arrows, the mark and Ctrl+Shift+I / Ctrl+Shift+H / Alt+Shift+I pass (the part's three known failures, the yt-shelf frame, are the base's); `test:scale`.
+- [ ] Not tried on a Mac (whether Chrome and Safari give ⌘⇧H and ⌘⇧I to the page), in an installed window, or on the iPhone (no keys there; the menu's glow not seen in WebKit).
+
 ## Songs in two formats; the artist off the front of a name (29 November 2026, asked; `REVIEW.md` 232)
 
 

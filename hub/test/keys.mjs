@@ -118,5 +118,14 @@ check(!missing.length && !stray.length, `every shortcut says its way on a phone,
   check(shortcutOf(ev('KeyI', meta, 'c'), true) === null && shortcutOf(ev('KeyI', ctrl, 'c'), false) === null, 'on a layout with C at I\'s place, ⌘C is copy, never the "+" menu');
   check(shortcutOf(ev('KeyV', meta, 'k'), true) !== 'memo' && shortcutOf(ev('KeyV', ctrl, 'k'), false) !== 'memo', 'on a layout with K at V\'s place, ⌘K is never the memo');
   check(shortcutOf(ev('KeyV', alt, '√'), true) === 'memo' && shortcutOf(ev('KeyI', alt, 'ˆ'), true) === 'add' && shortcutOf(ev('KeyV', meta, 'м'), true) === 'memo', '⌥V types √ on a Mac and is still the memo; a layout with no Latin letter there goes by the key\'s place'); }
+// The Inbox and Home (30 November 2026, asked: "Cmd shift I to jump to Inbox page, cmd shift H to jump to home page"):
+// ⌘⇧I ⌘⇧H (Ctrl+Shift elsewhere), with ⌥⇧I ⌥⇧H beside them where the browser keeps the first (its developer tools).
+{ const I = (m) => ev('KeyI', { ...m, shiftKey: true }, 'I'), H = (m) => ev('KeyH', { ...m, shiftKey: true }, 'H');
+  check(shortcutOf(I(meta), true) === 'inbox' && shortcutOf(I(ctrl), false) === 'inbox' && shortcutOf(H(meta), true) === 'home' && shortcutOf(H(ctrl), false) === 'home', '⌘⇧I (Ctrl+Shift+I) the Inbox, ⌘⇧H (Ctrl+Shift+H) Home');
+  check(shortcutOf(I(alt), true) === 'inbox' && shortcutOf(H(alt), false) === 'home' && shortcutOf(I(alt), false, true) === 'inbox' && shortcutOf(H(alt), true, true) === null, '⌥⇧I and ⌥⇧H, in a box too away from a Mac (⌥ types on one)');
+  check(shortcutOf(I(meta), true, true) === 'inbox' && shortcutOf(H(ctrl), false, true) === 'home', 'they count while typing: ⌘⇧I is no box\'s key');
+  check(shortcutOf(ev('KeyI', meta, 'i'), true) === 'add' && shortcutOf(ev('KeyH', meta, 'h'), true) === null && shortcutOf(I(ctrl), true) === null, '⌘I alone is still "+", ⌘H nothing (the Mac hides the window), not the Mac\'s Control');
+  check(scopeOf('inbox') === 'pane' && scopeOf('home') === 'pane' && TOUCH.inbox && TOUCH.home && goneSays('devtools', false) && goneSays('homeKey', true), 'both open in the pane in focus, have a phone way and say why the browser may keep them');
+  check(keyLabel('mod+shift+i', true) === '⌘⇧I' && keyLabel('mod+shift+h', false) === 'Ctrl+Shift+H', 'written ⌘⇧I and Ctrl+Shift+H'); }
 console.log(bad ? `${bad} of ${n} failed` : `all ${n} passed`);
 process.exitCode = bad ? 1 : 0;
