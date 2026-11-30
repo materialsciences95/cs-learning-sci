@@ -707,6 +707,11 @@ async function addedOffline(name, userAgent) {
   const waiting = () => p.evaluate(async () => { const { store } = await import('/local.js'); return (store.get('pending:' + store.get('hub:config')?.root) || []).map((f) => f.path).sort(); });
   for (let i = 0; i < 60 && (await waiting()).length < 5; i++) await p.waitForTimeout(250);
   check((await waiting()).length === 5, `five files added with the hub off are held to be sent (${(await waiting()).join(', ')})`);
+  // Added, the inbox's page is in front with them marked (30 November 2026, asked: "On upload, always jump to the inbox
+  // and highlight the uploaded files"; showUploaded in app.js), held as they are.
+  const marked = await until(() => document.querySelectorAll('#panes .thumb.justAdded').length === 5, null, 10000).then(() => true, () => false);
+  const front = await p.evaluate(async () => { const { store } = await import('/local.js'); return { active: document.querySelector('#panes .pane .tab.on, #panes .tab.active')?.textContent || '', marked: [...document.querySelectorAll('#panes .thumb.justAdded')].map((t) => t.dataset.path).sort(), inSight: (() => { const t = document.querySelector('#panes .thumb.justAdded'); if (!t) return false; const r = t.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; })() }; });
+  check(marked && front.inSight, `with the hub off, the inbox's page comes up with the five added marked, the first in sight (${JSON.stringify(front)})`);
   const opens = async (path, test, what) => {
     try { await p.goto(base + '/?doc=' + encodeURIComponent(path)); await until(test, null, 20000); check(true, what); }
     catch { check(false, what + '  [' + ((await p.evaluate(() => document.getElementById('panes')?.innerText.slice(0, 160)).catch(() => '')) || '').replace(/\s+/g, ' ') + ']'); }
@@ -791,6 +796,11 @@ async function heldUploadOff(name) {
   const waiting = () => p.evaluate(async () => { const { store } = await import('/local.js'); const root = store.get('hub:config')?.root; return { pending: (store.get('pending:' + root) || []).map((f) => f.path).sort(), outbox: (store.get('outbox:' + root) || []).map((o) => o.kind) }; });
   let w = await waiting();
   check(w.pending.join() === 'Held trip/day 1/a.md,Held trip/day 2/b.md,Held trip/dup.md,Held trip/readme.md' && w.outbox.join() === 'file,file,file,file,upload', `the four files are held, and after them what follows the upload (${w.pending.join(', ')} | ${w.outbox.join(',')})`);
+  // Behind the dialog, the inbox's page: the folder's line marked and opened, its four held files marked (showUploaded;
+  // 30 November 2026, asked: "On upload, always jump to the inbox and highlight the uploaded files").
+  const inbox = await until(() => document.querySelector('#panes details.inboxFolder.justAdded[open]') && document.querySelectorAll('#panes .thumb.justAdded').length === 4, null, 10000).then(() => true, () => false);
+  const inboxSays = await p.evaluate(() => ({ line: document.querySelector('#panes details.inboxFolder.justAdded summary')?.innerText.replace(/\s+/g, ' ') || '', marked: [...document.querySelectorAll('#panes .thumb.justAdded')].map((t) => t.dataset.path).sort().join(', ') }));
+  check(inbox && /just added/.test(inboxSays.line), `with the hub off, the inbox's page comes up with the folder held opened and its four files marked (${JSON.stringify(inboxSays)})`);
 
   // A file updated from its menu with the hub off.
   await start('updates/plan.md');

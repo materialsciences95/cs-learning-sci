@@ -2228,6 +2228,7 @@ async function sendUpload(files, workspace, folder, front, lock, more, tagging =
   const merged = [];        // { rel, same }: the same bytes were on the hub already, at `same` (ORGANIZATION.md, step 4)
   const from = tagging.from ? '&from=' + encodeURIComponent(tagging.from) : '';
   let holdFrom = -1;   // the hub out of reach: the files from here on are held on this device (holdUpload), not lost
+  const landed = [];   // where each file sent was saved: marked on the inbox's page afterwards (showUploaded)
   for (const [i, { rel, file }] of files.entries()) {
     if (!workspace && !net.online) { holdFrom = i; break; }
     line.textContent = `Uploading ${i + 1} of ${files.length}…`;
@@ -2243,7 +2244,7 @@ async function sendUpload(files, workspace, folder, front, lock, more, tagging =
       const res = await call('/api/upload' + q, { method: 'POST', body: file });
       const r = await res.json().catch(() => ({}));
       if (r.same) merged.push({ rel, same: r.same });
-      else if (r.saved) { saved++; root = r.root; } else if (r.skipped) skipped++; else why = r.error || 'error ' + res.status;
+      else if (r.saved) { saved++; root = r.root; landed.push(r.path || path); } else if (r.skipped) skipped++; else why = r.error || 'error ' + res.status;
       if (r.shortened && (r.saved || r.skipped)) shortened++;
       stop = res.status === 401 || res.status === 403 || res.status === 507; // the rest would fail the same way
     } catch {
@@ -2281,6 +2282,8 @@ async function sendUpload(files, workspace, folder, front, lock, more, tagging =
     for (const one of [{ folder }, ...more]) if (picked.has(one.folder)) { await folderHandles.set(one.folder, picked.get(one.folder)); picked.delete(one.folder); }
     const put = tagFolders(tagging.plans || [], merged);
     if (put) done.before(el('p', 'sub', put));
+    // What was sent, what the hub had already, and what waits here: the inbox's page behind the dialog, marked.
+    showUploaded([...landed, ...merged.map((x) => x.same), ...files.slice(holdFrom).map((f) => f.rel)]);
     done.focus();
     return;
   }
@@ -2300,7 +2303,9 @@ async function sendUpload(files, workspace, folder, front, lock, more, tagging =
     }
     const put = tagFolders(tagging.plans || [], merged);
     if (put) done.before(el('p', 'sub', put));
-    if (docOf(folder + '/FRONTPAGE.md')) openDoc(folder + '/FRONTPAGE.md');
+    // The inbox's page behind the dialog, what was sent and what the hub had already marked (showUploaded; before 30
+    // November 2026 the folder's front page was opened here).
+    showUploaded([...landed, ...merged.map((x) => x.same)]);
     done.focus();
   }
 }
@@ -5015,7 +5020,7 @@ setInterval(() => { if (stuck && net.online && !gateOpen()) flush(); }, 30000);
 // Each is kept on this device until sent, so files larger than this device
 // should be asked to hold (200 MB) go by "Upload a folder" (the folder button), which sends straight
 // from the disk. Whatever is left out is listed with the reason, not dropped.
-async function addFiles(fileList, tags = [], dir = 'inbox', { wait = true } = {}) {   // `tags`: the dialog's "Tags"; `dir`: the folder they go to (a voice memo's is "Voice memos"); `wait: false`: back as soon as they are kept on this device, the sending left to go on (a clip: addClip)
+async function addFiles(fileList, tags = [], dir = 'inbox', { wait = true, kept = null } = {}) {   // `tags`: the dialog's "Tags"; `dir`: the folder they go to (a voice memo's is "Voice memos"); `wait: false`: back as soon as they are kept on this device, the sending left to go on (a clip: addClip)
   const left = [], added = [];   // what was not taken, and why: said, not dropped quietly; and where each taken one went
   const limit = Math.min(uploadLimit, 200 * 1024 * 1024);   // what the server takes, and at most what this device is asked to hold
   for (const file of fileList) {
@@ -5053,6 +5058,7 @@ async function addFiles(fileList, tags = [], dir = 'inbox', { wait = true } = {}
   saveLocal();
   renderTree();
   renderNet();
+  if (kept && added.length) kept([...added]);   // kept on this device and listed: the upload dialog's jump to the inbox (showUploaded), before the sending
   // Not waited for (a clip): kept here and read back, it is listed at once; on a slow link the sending took half a
   // minute before the line was drawn (28 November 2026).
   if (!wait) { flush().then(renderTree, () => {}); return added; }
@@ -5313,7 +5319,7 @@ function addOrScan(files, tags = []) {
     photoSays.textContent = `${one ? 'A photo: it can be added as a picture, or made' : 'Photos: they can be added as pictures, or made'} into a PDF, as a scanner would, with the words in ${one ? 'it' : 'them'} recognised so they can be selected, highlighted and noted.`;
     if (photos) add.textContent = one ? 'Add as a picture' : 'Add as pictures';
   };
-  add.onclick = () => { const fits = ok(), t = tagged.tags(); closeGate(); addFiles(fits, t); };
+  add.onclick = () => { const fits = ok(), t = tagged.tags(); closeGate(); addFiles(fits, t, 'inbox', { kept: showUploaded }).then(uploadedWent, () => {}); };
   scan.onclick = () => openScan(ok(), null, tagged.tags());
   more.title = 'Choose more files to add together with these';
   more.onclick = () => pickFiles(tagged.tags(), list);
@@ -16333,6 +16339,34 @@ function actsTop(article, acts) {
 const LATELY = 14 * 86400;   // seconds: what changed on the hub since then is new
 const INBOX_MAX = 150;
 const inboxOpen = new Set();   // the folders opened on the inbox's page, while the reader is open (kept over a re-draw)
+// After an upload, the inbox with what was added marked (30 November 2026, asked: "On upload, always jump to the inbox
+// and highlight the uploaded files"). Files from the "Add files" dialog and folders from "Upload a folder" (one or
+// several), sent, merged into a file the hub had (marked where it is), or held on this device until the hub answers:
+// the main pane goes to the inbox's page (`showUploaded`), a folder they came in is opened there, and their cards and
+// folder lines are marked (`.justAdded`) for ten minutes or until the next upload, the first scrolled into sight once.
+// What is marked is on the page whatever its age (a merged file is the hub's older one) and a held file is too,
+// though it is not in the inbox folder (a folder's files waiting to be sent). A scan, a memo, a clip, a pasted picture
+// and an app's own files are not uploads: they go on as before.
+const UPLOAD_MARK_MS = 10 * 60 * 1000;
+let justAdded = { paths: new Set(), at: 0, scrolled: true };
+const wasJustAdded = (p) => Date.now() - justAdded.at < UPLOAD_MARK_MS && justAdded.paths.has(p);
+async function showUploaded(paths) {
+  paths = paths.filter(Boolean);
+  if (!paths.length) return;
+  justAdded = { paths: new Set(paths), at: Date.now(), scrolled: false };
+  for (const p of paths) { const f = inboxFolderOf(p); if (f) inboxOpen.add(f); }
+  if (!docOf(INBOX + '/')) return;   // a locked inbox, or none: nowhere to go
+  const already = state.panes[0]?.active === INBOX + '/';
+  await openDoc(INBOX + '/', { pane: 0 });
+  if (already) showDoc(0, null, true);
+}
+// Where files marked went on their way (renamed, or merged into the hub's copy): marked there too, and the inbox drawn again.
+function uploadedWent(paths) {
+  const more = paths.filter((p) => p && !justAdded.paths.has(p));
+  if (!more.length || Date.now() - justAdded.at >= UPLOAD_MARK_MS) return;
+  for (const p of more) { justAdded.paths.add(p); const f = inboxFolderOf(p); if (f) inboxOpen.add(f); }
+  for (const [i, p] of state.panes.entries()) if (p.active === INBOX + '/') showDoc(i, null, true);
+}
 // The folder a file in the inbox's list came in: under inbox/, the folder at its first level; elsewhere, the folder
 // at the top of the workspace. '' for a file on its own (at the top of the inbox, or of the workspace).
 function inboxFolderOf(p) {
@@ -16344,7 +16378,7 @@ function inboxBody(article, pane, folder) {
   const when = (d) => (d.book ? Math.max(...d.pages.map((p) => p.changed || 0)) : isPending(d.path) ? Number.MAX_VALUE : d.changed || 0);
   const since = Date.now() / 1000 - LATELY;
   const newest = sortFor('inbox').desc;
-  const all = asItems(docs.filter((d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since) && !isFront(d.path) && !d.front && !d.made && !d.gallery && inView(d)))
+  const all = asItems(docs.filter((d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since || isPending(d.path) || wasJustAdded(d.path)) && !isFront(d.path) && !d.front && !d.made && !d.gallery && inView(d)))
     .sort((a, b) => when(b) - when(a));
   // Into entries: a file on its own, or a folder with two or more of the files in it (one alone stays a card).
   const byFolder = new Map();
@@ -16358,7 +16392,7 @@ function inboxBody(article, pane, folder) {
   entries.splice(INBOX_MAX);   // the 150 latest, shown either way round
   if (!newest) { entries.reverse(); for (const e of entries) if (e.items) e.items = [...e.items].reverse(); }
   article.append(el('p', 'sub', `What is in the inbox, and whatever reached the hub in the last two weeks, from any device: ${newest ? 'the latest' : 'the oldest'} first. What came in a folder is under the folder.`));
-  const away = asideShown.on ? 0 : asItems(docs.filter((d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since) && !isFront(d.path) && !d.front && !d.made && !d.gallery && putAway(d.path))).length;
+  const away = asideShown.on ? 0 : asItems(docs.filter((d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since || isPending(d.path) || wasJustAdded(d.path)) && !isFront(d.path) && !d.front && !d.made && !d.gallery && putAway(d.path))).length;
   if (away) article.append(asideNote(away, () => showDoc(pane, null, true)));
   if (!entries.length) { article.append(el('p', 'empty', 'Nothing here yet. What is added with “add files”, or anywhere from any device, shows here.')); return; }
   // One bar over it all, staying in sight as it scrolls: the order, and the size of the cards (marked as the page's own
@@ -16373,6 +16407,11 @@ function inboxBody(article, pane, folder) {
     if (e.folder) { grid = null; article.append(inboxGroup(e.folder, e.items, pane, when)); continue; }
     if (!grid) { grid = el('div', 'thumbs'); grid.style.setProperty('--card', cardSize() + 'px'); article.append(grid); }
     grid.append(inboxCard(e.item, pane));
+  }
+  // The first of what was just added brought into sight, once (showUploaded); a redraw after leaves the scroll as it is.
+  if (!justAdded.scrolled && justAdded.paths.size) {
+    justAdded.scrolled = true;
+    requestAnimationFrame(() => article.querySelector('.justAdded')?.scrollIntoView({ block: 'center' }));
   }
 }
 // A panel that opens where it is (the inbox's folders, 12 November 2026; the front page's folders and collections, 14
@@ -16425,7 +16464,7 @@ function inboxGroup(folder, items, pane, when) {
   const latest = Math.max(...items.map((d) => (when(d) === Number.MAX_VALUE ? Date.now() / 1000 : when(d))));
   const waiting = items.filter((d) => isPending(d.path)).length;
   const page = pageOf(folder);
-  return foldPanel({
+  const panel = foldPanel({
     key: folder, opened: inboxOpen, sign: FOLDER_SIGN, data: { folder },
     // The picture right in the folder (artOf), else whatever stands for the folder elsewhere (folderCoverUrl: a picture
     // deeper in it, a song's artwork, a book's or PDF's cover, a document drawn small), so a folder that came with no
@@ -16446,6 +16485,9 @@ function inboxGroup(folder, items, pane, when) {
       if (items.length > INBOX_MAX) det.append(el('p', 'sub', `The ${INBOX_MAX} ${sortFor('inbox').desc ? 'latest' : 'oldest'} of ${items.length}; the rest are on the folder’s own page.`));
     },
   });
+  const marked = items.filter((d) => wasJustAdded(d.path)).length;   // what was just uploaded into it (showUploaded)
+  if (marked) { panel.classList.add('justAdded'); panel.querySelector('summary small').textContent += ` · ${marked} just added`; }
+  return panel;
 }
 // ---- the front page's panels (14 November 2026, asked: "the expandable folder panels of the inbox, on the home page") --
 // Every folder at the top of the workspace and every collection is such a panel in the library: closed, one line; opened,
@@ -16535,6 +16577,7 @@ function inboxCard(d, pane, within = '') {
   t.tabIndex = 0;
   t.setAttribute('role', 'button');
   t.title = p + (isPending(p) ? '\nwaiting to be sent' : '');
+  if (wasJustAdded(p) || (d.book && d.pages?.some((x) => wasJustAdded(x.path)))) { t.classList.add('justAdded'); t.title += '\njust added'; }   // showUploaded
   const off = thumbOff(d.book || p);   // its thumbnail hidden: the sign of its kind, and nothing fetched for it
   if (isImage(p) && !off) { const img = el('img'); img.loading = 'lazy'; img.alt = ''; img.onload = () => shapeCard(img); mediaSrc(p).then((src) => { img.src = src; }); t.append(img); }
   else if (isVideo(p) && playable(p) && !off) { const still = videoThumb(p); still.addEventListener('loadedmetadata', () => shapeCard(still)); t.append(still); }

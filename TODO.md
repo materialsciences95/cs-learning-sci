@@ -1,3 +1,14 @@
+## After an upload, the inbox with what was added marked (30 November 2026, asked; `REVIEW.md` 234)
+
+"On upload, always jump to the inbox and highlight the uploaded files."
+
+- [x] Files from the "Add files" dialog and folders from "Upload a folder" bring the main pane to the inbox's page (`showUploaded`), marking what was added (`.justAdded`, `wasJustAdded`; ten minutes or the next upload), its folder opened, the first scrolled into sight once.
+- [x] Held uploads too: files kept on this device for the hub (`addFiles` before sending, `holdUpload`) are marked at once; the inbox's page now shows a folder's held files and a merged file whatever their age.
+- [x] Where sending moved a file (renamed, merged) is marked when it ends (`uploadedWent`).
+- [x] `test:offline` parts `added` and `heldup`, hub stopped.
+- [ ] Seen on the iPhone.
+- [ ] Joins the Inbox grouping thread's tag and collection panels (`claude/project-thread-xl19rs`): a panel holding a `wasJustAdded` path opens and is marked as `inboxGroup` does; checked once the two are merged.
+
 ## Songs in two formats; the artist off the front of a name (29 November 2026, asked; `REVIEW.md` 232)
 
 
