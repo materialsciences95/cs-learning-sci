@@ -1521,6 +1521,9 @@
   details.inboxFolder > summary::after { content: '\203A'; flex: none; margin-left: 2px; font: 600 22px/1 var(--head); color: var(--muted); transition: transform .15s; }
   details.inboxFolder[open] > summary::after { transform: rotate(90deg); }
   details.inboxFolder > summary:hover, details.inboxFolder > summary:focus-visible { background: var(--shade); border-radius: var(--r-box); }
+  /* What was just uploaded, on the inbox's page (showUploaded in app.js): ringed in the accent, where one is. */
+  .thumb.justAdded { outline: 2px solid var(--accent); outline-offset: 2px; }
+  details.inboxFolder.justAdded { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
   details.inboxFolder .fpic { flex: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border-radius: var(--r-ctl); background: var(--shade); color: var(--accent); overflow: hidden; }
   details.inboxFolder .fpic svg { width: 26px; height: 26px; }
   details.inboxFolder .fpic img { width: 100%; height: 100%; object-fit: cover; display: block; }
