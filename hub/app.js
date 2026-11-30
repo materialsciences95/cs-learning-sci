@@ -16064,23 +16064,27 @@ const HOME_BOOKS = 12;   // cards shown before "show more"
 function bookShelf() {
   const books = kindItems().get('book') || [];
   if (!books.length) return [];
+  // A book folded with its copies of the same bytes (step 8b) is every one of them: a collection holding any copy holds
+  // it, and opening any copy is reading it (as kindBody's pathsOf).
+  const pathsOf = (b) => (b.same ? b.same.map((m) => m.book || m.path) : [b.book || b.path]);
   const added = (b) => Math.max(0, ...(b.pages || []).map((d) => d.changed || 0));
-  const keyOf = (b) => b.book || b.path, when = (b) => openedOf(keyOf(b));
-  const byKey = new Map(books.map((b) => [keyOf(b), b]));
+  const when = (b) => Math.max(0, ...pathsOf(b).map(openedOf));
+  const byPath = new Map(books.flatMap((b) => pathsOf(b).map((p) => [p, b])));
   const latestOf = (list) => list.reduce((best, b) => (!best || when(b) > when(best) || (when(b) === when(best) && added(b) > added(best)) ? b : best), null);
+  const group = (extra, list) => { const top = latestOf(list); return { ...extra, n: list.length, top, at: when(top), added: added(top) }; };
   const out = books.map((b) => ({ kind: 'book', b, at: when(b), added: added(b) }));
-  const shown = new Map(tagsShown().map((t) => [t.tag.toLowerCase(), t]));
-  for (const t of kindGroups(books).tags) {
-    const tg = shown.get(t.tag.toLowerCase());
-    if (!tg || !t.items.length) continue;
-    const top = latestOf(t.items);
-    out.push({ kind: 'tag', tag: tg.tag, n: t.items.length, top, at: when(top), added: added(top) });
+  // A tag holds the books under the tags under it too, as its page does (expandTarget): each book is counted up its
+  // tags' parents, once each. Only the tags there are as tags here (tagsShown: a locked one shut here holds nothing).
+  const shown = new Map(tagsShown().map((t) => [t.tag.toLowerCase(), t])), under = new Map();
+  for (const b of books) {
+    const up = new Set();
+    for (const t of itemTags(b)) for (let x = String(t).toLowerCase(); x; x = String(tagParent(x) || '').toLowerCase()) up.add(x);
+    for (const x of up) if (shown.has(x)) (under.get(x) || under.set(x, []).get(x)).push(b);
   }
-  for (const { c, held } of collsHolding(books.map(keyOf))) {
-    const list = [...held].map((p) => byKey.get(p)).filter(Boolean);
-    if (!list.length) continue;
-    const top = latestOf(list);
-    out.push({ kind: 'collection', c, n: list.length, top, at: when(top), added: added(top) });
+  for (const [x, list] of under) out.push(group({ kind: 'tag', tag: shown.get(x).tag }, list));
+  for (const { c, held } of collsHolding([...byPath.keys()])) {
+    const list = [...new Set([...held].map((p) => byPath.get(p)).filter(Boolean))];
+    if (list.length) out.push(group({ kind: 'collection', c }, list));
   }
   const rank = { collection: 0, tag: 1, book: 2 };   // on a tie (the same book read last), the groups before the book
   return out.sort((x, y) => y.at - x.at || y.added - x.added || rank[x.kind] - rank[y.kind]);
@@ -16097,7 +16101,7 @@ function shelfCard(e, pane) {
   label.append(el('span', 'nm', name), small);
   card.dataset.path = to;
   card.dataset.holds = e.kind;
-  if (tag) card.dataset.chip = e.tag;   // its menu is the tag's (itemOf)
+  if (tag) Object.assign(card.dataset, { chip: e.tag, target: '#' + e.tag });   // its menu is the tag's (itemOf); picked, it is the tag (refParts), not a path
   card.tabIndex = 0;
   card.setAttribute('role', 'button');
   card.title = `${name} · ${tag ? 'tag' : 'collection'} · ${countOf(e.n, 'book')}`;

@@ -2181,7 +2181,8 @@ async function kindsOff(name, userAgent) {
     tags: [
       { tag: 'older', ts: 1000, items: [{ target: 'kept/paper.pdf', ts: 1000 }, { target: 'names/short.md', ts: 1000 }] },
       { tag: 'Newer', ts: now, items: [{ target: 'names/short.md', ts: now }, { target: 'kept/quiet.wav', ts: now }] },
-      { tag: 'Shelf', ts: 500, items: [{ target: 'cs-learning.epub', ts: 500 }] },
+      { tag: 'Shelf', ts: 500, items: [] },   // holds nothing itself: the book is under the tag under it
+      { tag: 'Shelf:reading', ts: 500, items: [{ target: 'cs-learning.epub', ts: 500 }] },
     ],
     collections: [{ id: 'cold', name: 'Made long ago', ts: 1000, items: [{ target: 'kept/paper.pdf', ts: 1000 }] }, { id: 'cnew', name: 'Added to now', ts: 2000, items: [{ target: 'README.md', ts: now }] }, { id: 'cbook', name: 'Book pile', ts: 500, items: [{ target: 'cs-learning.epub', ts: 500 }] }],
   }) });
@@ -2233,13 +2234,14 @@ async function kindsOff(name, userAgent) {
     const shelf = await p.evaluate(() => {
       const box = document.querySelector('.pane.active .homeBooks');
       if (!box) return null;
-      const cards = [...box.querySelectorAll('.thumbs.shelf > .thumb')].map((t) => [t.dataset.holds || 'book', t.dataset.path, t.querySelector('b small')?.textContent || '']);
+      const cards = [...box.querySelectorAll('.thumbs.shelf > .thumb')].map((t) => [t.dataset.holds || 'book', t.dataset.path, t.querySelector('b small')?.textContent || '', t.dataset.target || '']);
       return { last: box === [...document.querySelectorAll('.pane.active article .library')].at(-1), cards, page: box.querySelector('.homeBooksAll')?.dataset.path };
     });
     const iBook = shelf?.cards.findIndex(([k, path]) => k === 'book' && /^cs-learning\.epub\//.test(path)) ?? -1;
     const iTag = shelf?.cards.findIndex(([k, path]) => k === 'tag' && path === 'tag:Shelf/') ?? -1, iColl = shelf?.cards.findIndex(([k, path]) => k === 'collection' && path === 'collection:cbook/') ?? -1;
-    check(shelf && shelf.last && shelf.page === 'kind:book/' && iBook >= 0 && iTag >= 0 && iColl >= 0 && iColl < iTag && iTag < iBook && /1 book/.test(shelf.cards[iTag][2]) && /collection/.test(shelf.cards[iColl][2]),
-      `with the hub off, the Books gallery is last on the front page, the book, its tag and its collection cards in one grid (${JSON.stringify(shelf)})`);
+    const iKid = shelf?.cards.findIndex(([k, path]) => k === 'tag' && path === 'tag:Shelf%3Areading/') ?? -1;
+    check(shelf && shelf.last && shelf.page === 'kind:book/' && iBook >= 0 && iTag >= 0 && iKid >= 0 && iColl >= 0 && iColl < iTag && iTag < iBook && iKid < iBook && /1 book/.test(shelf.cards[iTag][2]) && shelf.cards[iTag][3] === '#Shelf' && /collection/.test(shelf.cards[iColl][2]),
+      `with the hub off, the Books gallery is last on the front page, the book, its tags (a parent holding the book under the tag under it, picked as the tag) and its collection cards in one grid (${JSON.stringify(shelf)})`);
     await p.evaluate(() => document.querySelector('.pane.active .homeBooks').scrollIntoView());
     await shot('home-books-server-off-phone.png');
     await p.tap('.pane.active .homeBooks .thumb[data-holds="tag"][data-path="tag:Shelf/"]');
