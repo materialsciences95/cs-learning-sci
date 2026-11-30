@@ -56,6 +56,13 @@
       "since": "2026-11-29",
       "seen": "page.waitForFunction: Timeout 8000ms exceeded (line 248 < 2056)",
       "where": "test/browser.mjs"
+    },
+    {
+      "suite": "offline",
+      "check": "kept",
+      "since": "2026-11-30",
+      "seen": "'a note is copied with the server off, its picture inside the copy from this device' (the computer's run on the base, the iPhone's with the inbox groups): page.waitForFunction: Timeout 15000ms exceeded. The UX index lists it as failing on claude/new-system already",
+      "where": "test/offline.mjs, run (part kept)"
     }
   ]
 }

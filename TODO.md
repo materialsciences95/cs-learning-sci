@@ -1,3 +1,15 @@
+## The inbox's page grouped by collection and tag (30 November 2026, asked; `REVIEW.md` 233)
+
+Asked: "Group by tags and collections cards expandable in Inbox for tagged items, not showing each individual".
+
+- [x] What on the inbox's page is in a collection or carries a tag is one closed line for that collection or tag (`foldPanel`, as the inbox's folders are), opened in place to its cards; only what has neither is a card of its own, or under its folder as before (`inboxSorted`, `inboxTagGroup` in `app.js`).
+- [x] Each thing under one line only: a collection before a tag, the one holding most of the page's things first; else the tag most of them carry, the deeper among equals. A group of one is still a line. A locked collection, or a tag shut on this device, groups nothing.
+- [x] A card keeps its way out: "Remove from collection" (`data-in-coll`, `data-item`) and "Take out of #tag" where it was put under the tag itself.
+- [x] Something just added opens its line by itself and says "N just added", through the uploads' thread's `wasJustAdded` (read only when that is in the reader; joined in the same joint pull request).
+- [x] `npm run test:offline` part `inboxgroups` (the hub's process stopped; a phone's size and as an iPhone).
+- [ ] Not seen on the iPhone or in WebKit; no computer-sized picture taken.
+- [ ] Open question for Klyle: one line per thing (chosen) or the same thing shown under each of its tags.
+
 ## Songs in two formats; the artist off the front of a name (29 November 2026, asked; `REVIEW.md` 232)
 
 
