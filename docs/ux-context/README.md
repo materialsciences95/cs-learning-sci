@@ -34,7 +34,7 @@ The hub is a local-first reader and library: one C++ server (`hubd`) on Klyle's 
 - Documents and books open **full screen** by default, with small transparent controls at the top left (`#bareBar`: the full-screen toggle first, then ⚡).
 
 **Ways of getting around.**
-- **Search (⌘K).** Opened empty, it shows panels that open in place: an "Inbox" line, then "Where you were · Lately", Tags, Collections and the Kinds. Terms are separated by ", ". Results show a Kind badge, and tags and collections come up as results. The box fits the screen with no page scroll, and the player is pinned at its foot (`seekDock`). In the Search view mode the hub opens straight onto the search box.
+- **Search (⌘K).** Opened empty, it shows panels that open in place: an "Inbox" line, then Tags (right under it since 30 November 2026, asked), "Where you were · Lately", the Kinds, Apps and Collections. Terms are separated by ", ". Results show a Kind badge, and tags and collections come up as results. The box fits the screen with no page scroll, and the player is pinned at its foot (`seekDock`). In the Search view mode the hub opens straight onto the search box.
 - **The short home.** The top of `FRONTPAGE.md`, the Inbox line, the Kinds, Lately, Where you were, and Pinned as one line. It is always kept on the device.
 - **The contents dial.** `#tocBtn` on every page, built from `pageOutline`. A phone's title opens it.
 - **The way back over the title.** `crumbsNav` follows the pane's back trail. Ctrl/⌘← goes back.
@@ -171,7 +171,7 @@ Threads are given as `cmsg_…` ids (use `read_thread`). Screenshot folders are 
 | Area | Current shape, in one line | Docs and screenshots | Thread(s) |
 |---|---|---|---|
 | Short home and Kinds | Front page's top, Inbox, Kinds, Lately, Where you were | `short-home-and-kinds/`, `home-panels/`, REVIEW 153 | `…LzoVX1XCiqSzdBQ6PqDPsB`, `…KEwGp5ckotce8XqLSUCwj8` |
-| Search modal | Fits the screen; player pinned at its foot; panels open in place | `search-modal/`, `search-panels/`, `search-inbox/`, REVIEW 149, 151, 219 | `…2vu7zvLyQ2c5VxiHU4ag23`, `…F3PWxAjuKHR5rFLvGTfHkc`, `…3btgQ6UpZWtE1vnbjRYTUp`, `…HPt7HPgET7nz66e7bLYAxQ` |
+| Search modal | Fits the screen; player pinned at its foot; panels open in place | `search-modal/`, `search-panels/`, `search-inbox/`, `search-tags-first/`, REVIEW 149, 151, 219, 233 (tags under the inbox) | `…2vu7zvLyQ2c5VxiHU4ag23`, `…F3PWxAjuKHR5rFLvGTfHkc`, `…3btgQ6UpZWtE1vnbjRYTUp`, `…HPt7HPgET7nz66e7bLYAxQ`, `…2kbsEafP` |
 | Look (⌘8) and themes | Sticky header; Your colour, ripples, high contrast, soft edges | `look-menu/`, `your-colour-theme/`, `yt-shelf-panel-themes/`, `soft-edges/`, `outline-panel/` | `…TY54csMkM9jYKHGvHqFu46`, `…C8ZsKzkC1KCh1SmT9GFCAj`, `…UJ1zgrhMPqPofdj4GFP47G` |
 | Panes, tabs, focus | Deliberate focus; ⌥⇧ arrows; ring and greyed tab | `pane-focus/`, REVIEW 104 | `cmsg_01JbvCH188BCmrBb8iggyJTTRGTWpRB23nq5J7SETCu2w3`, `…UUFkdnXmPZzyizR7x4MM7C` |
 | Keyboard shortcuts | One list, "?", quick-row twins, ⌘V/⌘I, Escape closes overlays | `keyboard-shortcuts/`, `phone-header/`, REVIEW 172 | `…5i2KAatznvkRZ3SFFtX1cg`, `…2vu7zvLyQ2c5VxiHU4ag23`, `…EHLuKCSfphPtJH8GgeGp1y` |

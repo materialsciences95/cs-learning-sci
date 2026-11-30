@@ -1,3 +1,9 @@
+## The tags first under the inbox in the search (30 November 2026, asked; `REVIEW.md` 233)
+
+- [x] The search's empty panels: Inbox, Tags, Where you were · Lately, Kinds, Apps, Collections (`drawNow` in `app.js`); the browser check "search to get around" and `test:offline` part `seek` expect that order.
+- [ ] Seen on the iPhone.
+- [ ] The front page's row (`.latestRow`: where, recent, collections, tags) left as it is; to follow only if asked.
+
 ## Songs in two formats; the artist off the front of a name (29 November 2026, asked; `REVIEW.md` 232)
 
 
