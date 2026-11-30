@@ -22,6 +22,7 @@ import { asTag, innerFolders, mostlySound, innerTag, freeFolder, existingTag, fo
 import { moveReport, reviewed, moveWrites, withTags, locksDue, lockedAway, STARTER_TAG, INNER_TICKED_MOST, SKIP_TOPS } from './js/moveover.js';
 import { validDraft, keepable as orgKeepable, draftCount as orgCount, addTags, dropTags, setFields, renameInDraft, through as orgThrough, newCollection, addToNew, sayAlike, markRemove, keepOne, matchSet, pickLines, keepHash, hashFresh, rowOf, rowSets, filterRows, sortRows, sameSize, setNames, keepPattern, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, editCollection, collectionsEdited, changeLines, dropChange, forgetPath, afterApply, topOf, overLimits, SELECTED_MOST, PATHS_MOST, COLLS_MOST } from './js/organize.js';
 import { CODEC_FIELD, audioMeta, detailsOf, applyEdit, cleanField, shared as sharedDetails, SEVERAL, FIELDS, NUMBER_FIELDS, FIELD_MOST, EDITS_AT_ONCE, albumsOf, trackOrder, STUDIO, studioPanels, valueOf, NAME_FIELD, LENGTH_FIELD } from './js/meta.js';
+import { findableNames, authorsKey } from './js/names.js';
 import { parse as parseFind, found as foundFind, where as whereFind, markupAway, said as saidFind, fold as foldFind, QUERY_MOST } from './js/find.js';
 const FIND_HEAD = 2 << 20;   // how much of a kept copy is searched with the hub out of reach: the hub's own 2 MB
 import { compile as compileName, partsOf as nameParts, plan as namePlan, format as formatName, templateNames, detailsFrom, cleanName as cleanFileName, placeOf as namePlace, tailOf as nameTail, artistOff } from './js/rename.js';
@@ -6953,9 +6954,28 @@ const findAny = () => state.findAny !== false;
 let findTag = null;   // what "#name" in the box asks for (tagQuery), or null for words
 let inside = null;   // what was last found inside the documents and notes, and for which words: { q, hits, mine }
 const findBox = $('find'), findClear = $('findClear'), foundEl = $('found');
+// Who a thing is by, as the search looks for it (30 November 2026, asked: "Hickel, Jason" found as "Jason Hickel" too,
+// and the other way about; js/names.js): a book's author (`bookInfoOf`, for the book and each of its pages), else a
+// file's `artist` and `albumArtist` details (the reader's Author for what is not sound), every way of writing each.
+// From what this device holds (the list, the details), so it finds the same with the hub away. Nothing of a locked
+// path. What is written is never changed: this is only what is searched. Made once for each path while the list and
+// the details are the same (`byMemo`), since the find box asks for every document at each key.
+let byMemo = { docs: null, n: 0, meta: -1, root: null, map: new Map() };
+function findableBy(path) {
+  if (!path || gateOf(path)) return '';
+  if (byMemo.docs !== docs || byMemo.n !== docs.length || byMemo.meta !== metaVer || byMemo.root !== config.root) byMemo = { docs, n: docs.length, meta: metaVer, root: config.root, map: new Map() };
+  let v = byMemo.map.get(path);
+  if (v === undefined) {
+    const at = path.search(/\.epub(\/|$)/i);
+    const who = at >= 0 ? [bookInfoOf(path.slice(0, at + 5)).author] : (({ artist, albumArtist }) => [artist, albumArtist])(detailsFor(path));
+    v = [...new Set(who.filter(Boolean))].map(findableNames).join(' · ');
+    byMemo.map.set(path, v);
+  }
+  return v;
+}
 const matchesFind = (d) => !finding || (findTag
   ? !gateOf(d.path) && hasTag(docTags(d.path, true), findTag.tags) && (d.title + ' ' + d.path).toLowerCase().includes(findTag.words)   // nothing in a locked folder is named for its tags
-  : findTerms.length ? foundFind(findTerms, (gateOf(d.path) ? '' : d.title + ' ' + givenName(d.path) + ' ') + d.path, findAny()) > 0
+  : findTerms.length ? foundFind(findTerms, (gateOf(d.path) ? '' : d.title + ' ' + givenName(d.path) + ' ') + d.path + ' · ' + findableBy(d.path), findAny()) > 0
     : ((gateOf(d.path) ? '' : d.title + ' ') + d.path).toLowerCase().includes(finding));   // a locked folder's title (and a name given it in the hub) is not matched
 findBox.addEventListener('input', () => {
   finding = findBox.value.trim().toLowerCase();
@@ -7116,13 +7136,13 @@ function drawFound() {
     for (const c of collsFound.slice(0, 6)) row(c.name, 'collection', collLocks()[c.id] ? 'locked' : isGroup(c) ? `a group of ${countOf((c.tags || []).length, 'tag')}` : countOf((c.items || []).length, 'item'), (e) => openDoc(collPath(c.id), { side: aside(e) }), { path: collPath(c.id) });
     if (tagsFound.length > 8 || collsFound.length > 6) foundEl.append(el('div', 'sub', `and ${[tagsFound.length > 8 ? countOf(tagsFound.length - 8, 'tag') : '', collsFound.length > 6 ? countOf(collsFound.length - 6, 'collection') : ''].filter(Boolean).join(' and ')} more: type more of the name`));
   }
-  const nameScore = (d) => (findTag || !findTerms.length ? 0 : foundFind(findTerms, (d.book ? d.title : d.title + ' ' + givenName(d.path)) + ' ' + d.path, findAny()));
+  const nameScore = (d) => (findTag || !findTerms.length ? 0 : foundFind(findTerms, (d.book ? d.title : d.title + ' ' + givenName(d.path)) + ' ' + d.path + ' · ' + findableBy(d.book || d.path), findAny()));
   // One line for each set of the same bytes (step 8b), shown at the path picked for it; locked paths were left out already.
   const names = foldSame(asItems(docs.filter((d) => matchesFind(d) && inView(d))), (d) => setOf(d.book || d.path), shownPicker()).sort((a, b) => nameScore(b) - nameScore(a) || byFresh(a.path, b.path)), most = findTag ? 50 : 20;   // the closer finds first, then the latest
   for (const d of names.slice(0, most)) {
     // A book is one line: found by its own name, it opens where it was last read; found by a page's name, at that page.
     if (d.book) {
-      const page = (findTerms.length ? foundFind(findTerms, d.book + ' ' + d.title, findAny()) : d.book.toLowerCase().includes(finding)) ? null : d.pages[0], to = page ? page.path : bookTarget({ book: d.book, pages: docs.filter((x) => inBook(d.book, x.path) && inView(x)) });
+      const page = (findTerms.length ? foundFind(findTerms, d.book + ' ' + d.title + ' · ' + findableBy(d.book), findAny()) : d.book.toLowerCase().includes(finding)) ? null : d.pages[0], to = page ? page.path : bookTarget({ book: d.book, pages: docs.filter((x) => inBook(d.book, x.path) && inView(x)) });
       row(d.title, shortPath(folderOf(d.path)), page ? page.title : 'Book', (e) => openDoc(to, { side: e.metaKey || e.ctrlKey || e.altKey }), { path: to }, to);
       continue;
     }
@@ -14840,9 +14860,16 @@ function bookPart(article, pane, items, cards) {
   const latest = (b) => Math.max(0, ...b.pages.map((d) => d.changed || 0));
   const recent = [...books].sort((a, b) => latest(b) - latest(a)).slice(0, BOOKS_RECENT);
   if (recent.length > 1) run.append(panel('added', 'Recently added', countOf(recent.length, 'book') + ', the latest first', recent));
+  // One panel for each author however written ("Hickel, Jason" and "Jason Hickel" together: `authorsKey`, js/names.js),
+  // named as the first of its books writes it; what is written on each book is left as it is.
   const byAuthor = new Map();
-  for (const b of books) { const a = bookInfoOf(b.book).author || ''; if (a) (byAuthor.get(a) || byAuthor.set(a, []).get(a)).push(b); }
-  const authors = [...byAuthor.entries()].sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  for (const b of books) {
+    const a = bookInfoOf(b.book).author || '', k = authorsKey(a);
+    if (!a || !k) continue;
+    const g = byAuthor.get(k) || byAuthor.set(k, { name: a, list: [] }).get(k);
+    g.list.push(b);
+  }
+  const authors = [...byAuthor.values()].map((g) => [g.name, g.list]).sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
   if (authors.length) {
     run.append(foldPanel({
       key: 'books:authors', opened: kindOpen, sign: KIND_ICONS.docs, name: 'Authors', sub: countOf(authors.length, 'author'),
