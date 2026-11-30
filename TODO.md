@@ -1,4 +1,4 @@
-## The inbox's page grouped by collection and tag (30 November 2026, asked; `REVIEW.md` 233)
+## The inbox's page grouped by collection and tag (30 November 2026, asked; `REVIEW.md` 236)
 
 Asked: "Group by tags and collections cards expandable in Inbox for tagged items, not showing each individual".
 
