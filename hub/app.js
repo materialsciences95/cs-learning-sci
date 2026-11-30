@@ -5020,7 +5020,7 @@ setInterval(() => { if (stuck && net.online && !gateOpen()) flush(); }, 30000);
 // Each is kept on this device until sent, so files larger than this device
 // should be asked to hold (200 MB) go by "Upload a folder" (the folder button), which sends straight
 // from the disk. Whatever is left out is listed with the reason, not dropped.
-async function addFiles(fileList, tags = [], dir = 'inbox', { wait = true, kept = null } = {}) {   // `tags`: the dialog's "Tags"; `dir`: the folder they go to (a voice memo's is "Voice memos"); `wait: false`: back as soon as they are kept on this device, the sending left to go on (a clip: addClip)
+async function addFiles(fileList, tags = [], dir = 'inbox', { wait = true, onKept = null } = {}) {   // `tags`: the dialog's "Tags"; `dir`: the folder they go to (a voice memo's is "Voice memos"); `wait: false`: back as soon as they are kept on this device, the sending left to go on (a clip: addClip)
   const left = [], added = [];   // what was not taken, and why: said, not dropped quietly; and where each taken one went
   const limit = Math.min(uploadLimit, 200 * 1024 * 1024);   // what the server takes, and at most what this device is asked to hold
   for (const file of fileList) {
@@ -5058,7 +5058,7 @@ async function addFiles(fileList, tags = [], dir = 'inbox', { wait = true, kept 
   saveLocal();
   renderTree();
   renderNet();
-  if (kept && added.length) kept([...added]);   // kept on this device and listed: the upload dialog's jump to the inbox (showUploaded), before the sending
+  if (onKept && added.length) onKept([...added]);   // kept on this device and listed: the upload dialog's jump to the inbox (showUploaded), before the sending
   // Not waited for (a clip): kept here and read back, it is listed at once; on a slow link the sending took half a
   // minute before the line was drawn (28 November 2026).
   if (!wait) { flush().then(renderTree, () => {}); return added; }
@@ -5319,7 +5319,7 @@ function addOrScan(files, tags = []) {
     photoSays.textContent = `${one ? 'A photo: it can be added as a picture, or made' : 'Photos: they can be added as pictures, or made'} into a PDF, as a scanner would, with the words in ${one ? 'it' : 'them'} recognised so they can be selected, highlighted and noted.`;
     if (photos) add.textContent = one ? 'Add as a picture' : 'Add as pictures';
   };
-  add.onclick = () => { const fits = ok(), t = tagged.tags(); closeGate(); addFiles(fits, t, 'inbox', { kept: showUploaded }).then(uploadedWent, () => {}); };
+  add.onclick = () => { const fits = ok(), t = tagged.tags(); closeGate(); addFiles(fits, t, 'inbox', { onKept: showUploaded }).then(uploadedWent, () => {}); };
   scan.onclick = () => openScan(ok(), null, tagged.tags());
   more.title = 'Choose more files to add together with these';
   more.onclick = () => pickFiles(tagged.tags(), list);
