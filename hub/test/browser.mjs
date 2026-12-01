@@ -2753,6 +2753,50 @@ const checks = [
     const c3 = await api('/api/config');
     await api('/api/config', 'PUT', { base: c3.rev, tags: [...(c3.tags || []).filter((g) => !['inboxlocked', 'viafolder', 'fav'].includes(g.tag)), ...(c0.tags || []).filter((g) => g.tag === 'fav')] });
   }],
+  ['picture reel and locks', async (t) => {
+    // 1 December 2026, asked: "Items under locked folders shouldnt show in the photo gallery lightbox reels either". A
+    // picture's reel (its folder's pictures) leaves out what a lock holds, open or shut; one behind a lock steps only
+    // through its lock's own.
+    const salt = Buffer.from('saltsaltsaltsalt').toString('base64'), hash = pbkdf2Sync('open sesame', Buffer.from(salt, 'base64'), 100000, 32, 'sha256').toString('base64');
+    for (const n of ['a', 'b', 'c', 'd']) await fetch(base + '/api/upload?path=' + encodeURIComponent(`reel lock/${n}.png`), { method: 'POST', body: Buffer.from(PNG, 'base64') });
+    const c0 = await api('/api/config');
+    await api('/api/config', 'PUT', { base: c0.rev, tags: [...(c0.tags || []).filter((g) => g.tag !== 'reellocked'), { tag: 'reellocked', ts: 1, items: [{ label: 'b', target: 'reel%20lock/b.png', ts: 1 }, { label: 'd', target: 'reel%20lock/d.png', ts: 1 }] }] });
+    await api('/api/config', 'PUT', { tagLocks: { ...(c0.tagLocks || {}), reellocked: { salt, hash } } });
+    await api('/api/lock', 'POST', {});
+    const reel = (p) => p.evaluate(() => ({ reel: [...document.querySelectorAll('.pane.active .reel .thumb')].map((x) => x.dataset.path.split('/').pop()), n: document.querySelector('.pane.active .viewer .viewbar small')?.textContent || '' }));
+    const p = await page(t);
+    await open(p, 'reel lock/a.png');
+    await until(p, () => document.querySelector('.pane.active .reel .thumb'));
+    const shut = await reel(p);
+    check(t, shut.reel.join() === 'a.png,c.png', `shut: the reel has only what no lock holds (${JSON.stringify(shut)})`);
+    await open(p, 'tag:reellocked/');
+    await until(p, () => document.querySelector('.pane.active .lockbox input[type=password]'));
+    await p.fill('.pane.active .lockbox input[type=password]', 'open sesame');
+    await p.click('.pane.active .lockbox button.main');
+    await until(p, () => !document.querySelector('.pane.active .lockbox') && [...document.querySelectorAll('.pane.active [data-path], .pane.active tr')].some((e) => /b\.png/.test((e.dataset.path || '') + e.textContent)), undefined, 10000);
+    // Opened from inside the tag (no reload: what is open lives in this page): its own pictures only.
+    await p.click('.pane.active [data-path="reel lock/b.png"]');
+    await until(p, () => document.querySelector('.pane.active .reel .thumb[data-path$="b.png"].cur'));
+    const inside = await reel(p);
+    check(t, inside.reel.join() === 'b.png,d.png' && /of 2/.test(inside.n), `a picture behind the lock steps only through its lock's own (${JSON.stringify(inside)})`);
+    // Still open here, a picture of the same folder behind no lock: the locked ones are not in its reel.
+    // The folder's page from the file list, in the same page.
+    for (let i = 0; i < 3; i++) await p.evaluate(() => { for (const d of document.querySelectorAll('#tree details:not([open])')) d.open = true; });
+    await until(p, () => document.querySelector('#tree summary[data-path="reel lock/"]'));
+    await p.evaluate(() => document.querySelector('#tree summary[data-path="reel lock/"]').click());
+    await until(p, () => document.querySelector('.pane.active [data-path="reel lock/a.png"]'), undefined, 10000);
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active [data-path]')].find((e) => e.dataset.path === 'reel lock/a.png')?.click());
+    await until(p, () => document.querySelector('.pane.active .reel .thumb[data-path$="a.png"].cur'));
+    const open1 = await reel(p);
+    check(t, open1.reel.join() === 'a.png,c.png' && /of 2/.test(open1.n), `open on this device: not in the reel of a picture behind no lock (${JSON.stringify(open1)})`);
+    await api('/api/unlock', 'POST', { target: '#reellocked', password: 'open sesame' });
+    const c1 = await api('/api/config');
+    const tl = { ...(c1.tagLocks || {}) }; delete tl.reellocked;
+    await api('/api/config', 'PUT', { tagLocks: tl });
+    const c2 = await api('/api/config');
+    await api('/api/config', 'PUT', { base: c2.rev, tags: (c2.tags || []).filter((g) => g.tag !== 'reellocked') });
+    for (const n of ['a', 'b', 'c', 'd']) await fetch(base + '/api/file?path=' + encodeURIComponent(`reel lock/${n}.png`), { method: 'DELETE' });
+  }],
   ['reading comfort', async (t) => {
     // The themes for reading comfort (29 October 2026; REVIEW.md 97): in the menu, and each meets EVALUATION.md's bars.
     const p = await page(t);

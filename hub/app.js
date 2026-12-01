@@ -11809,7 +11809,13 @@ function showMedia(pane, path) {
   bar.append(...lightboxBtns(pane));
   // The other pictures and videos in the same folder: arrows to the one before
   // and the one after, and a reel of the few on either side to jump to.
-  const around = isImage(path) || isVideo(path) ? docs.filter((d) => (isImage(d.path) || isVideo(d.path)) && folderOf(d.path) === folderOf(path) && inView(d) && !gateOf(d.path)) : [];
+  // What a lock holds (a locked tag, collection or folder) is in no reel but its own, open or shut (1 December 2026, asked:
+  // "Items under locked folders shouldnt show in the photo gallery lightbox reels either"; as on the inbox's page,
+  // inboxBody): a picture behind no lock steps only through others behind none, one behind a lock (opened from inside it)
+  // only through those behind the same lock. Shut ones are left out by gateOf as before.
+  const media = isImage(path) || isVideo(path) ? docs.filter((d) => (isImage(d.path) || isVideo(d.path)) && folderOf(d.path) === folderOf(path) && inView(d) && !gateOf(d.path)) : [];
+  const lockOfPic = media.length && anyLock() ? lockKeysOf(media) : new Map(), mine = lockOfPic.get(path) || null;
+  const around = media.filter((d) => (lockOfPic.get(d.path) || null) === mine);
   const at = around.findIndex((d) => d.path === path);
   const wrap = el('div', 'stagewrap');
   wrap.append(stage);
