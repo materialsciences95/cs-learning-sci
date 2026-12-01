@@ -16,7 +16,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url)), hubDir = resolve(here, '..'), repo = resolve(hubDir, '..');
-const SUITES = ['browser', 'offline', 'playback', 'versions', 'clips', 'apps'];
+const SUITES = ['browser', 'offline', 'playback', 'video', 'versions', 'clips', 'apps'];
 const args = process.argv.slice(2), only = args.filter((a) => !a.startsWith('--'));
 const mapFile = join(here, 'coverage-map.json'), dir = join(repo, 'server-cpp', 'build', 'cover');
 const git = (...a) => { const r = spawnSync('git', a, { cwd: repo, encoding: 'utf8' }); return r.status === 0 ? r.stdout.trim() : ''; };

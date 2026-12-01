@@ -420,7 +420,43 @@ function frameHere(v, node) {
   v.bookHere = top;
   top.classList.add('hub-here');
 }
-const dressBooks = () => { views.forEach((v) => { dressBook(v); dressGauntlet(v); }); for (const f of document.querySelectorAll('.viewer .pdf')) f.paint?.(); };   // a PDF's pages follow the theme too
+const dressBooks = () => { paintPlainBtn(); views.forEach((v) => { paintPlain(v); dressBook(v); dressGauntlet(v); }); for (const f of document.querySelectorAll('.viewer .pdf')) f.paint?.(); };   // a PDF's pages follow the theme too
+
+// Plain pages (1 December 2026, asked: "if pages in theme isn't checked, then markdown docs and the like should be in
+// white or black background (like dim theme) with user toggle for light or night theme"). With "pages in theme" off
+// (view.pages), a document the reader draws as text (markdown, a Word document, plain text and source, a book's
+// pages) is on plain paper, whatever the theme around it: white with a near-black ink ("page-light"), or Dim's dark
+// grey with its off-white ink ("page-night"; index.html). Web pages keep their own look as before, and the front
+// pages, the galleries (tags, collections, Kinds, the inbox), PDFs and the apps their theme. Light or night follows the
+// pane's theme until chosen (`view.plainNight`, this device's: "night pages" beside "pages in theme", or ◐ over a
+// computer's full screen with such a page in front). The theme is on the pane's body (`v.plain`, set by drawDoc), so
+// the strip under the note box is the page's too; high contrast is laid over it as over any part with a theme of its
+// own; Your colour's cloth leaves it out (drapeRegion); a book's page takes its colours by the probe in dressBook.
+let plainReady = false;   // `view` is made after the first theme is set (setTheme runs dressBooks before it)
+const plainOf = (v) => (v?.plain && !view.pages ? (view.plainNight ?? themeIsDark(v.body.parentElement)) ? 'page-night' : 'page-light' : '');
+function paintPlain(v) {
+  if (!plainReady || !v?.body) return;
+  const t = plainOf(v), was = v.body.dataset.theme || '';
+  if (!t && !was) return;
+  if (t) v.body.dataset.theme = t; else delete v.body.dataset.theme;
+  for (const k of HC_SET) v.body.style.removeProperty('--' + k);
+  if (t) hcDress(v.body);   // high contrast over it, or its values taken off
+  if (t !== was) queueMicrotask(drapeFrame);   // the cloth cut away over it, or laid back
+}
+// The switch beside "pages in theme", "night pages": there only while that is off, ticked while the plain pages are night.
+function paintPlainBtn() {
+  const b = document.getElementById('plainToggle');
+  if (!b || !plainReady) return;
+  const night = view.plainNight ?? themeIsDark($('work'));
+  b.hidden = view.pages;
+  b.setAttribute('aria-pressed', night);
+}
+const plainFront = () => !!plainOf(views[state.active]);   // the pane in use shows a plain page (◐ turns it, not the reader)
+function setPlainNight(night) {
+  view.plainNight = night;
+  applyView();
+  themePainted?.();
+}
 
 // Gauntlet pages (3 November 2026): the modules of the Gauntlet workbook (klyle-11/gauntlet-html-reader), either as
 // its site writes them (`assets/app.css`, `assets/dots.css` and a script beside them) or as its "Export HTML" saves
@@ -900,7 +936,8 @@ function drapeRegion(parts) {
   const base = whole ? [{ left: 0, top: 0, width: innerWidth, height: innerHeight }]
     : parts.filter((e) => themeOf(e) === 'custom' && !e.parentElement?.closest('[data-theme="custom"]')).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
   // "ripple over inner documents" off: the pages in frames (HTML files, the apps) are left out of the cloth, as holes in it.
-  const holes = ownHow.inner ? [] : [...document.querySelectorAll('iframe')].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 4 && r.height > 4 && r.bottom > 0 && r.top < innerHeight);
+  // A plain page (paintPlain) is left out too: it is plain paper, whatever the theme around it.
+  const holes = [...document.querySelectorAll(ownHow.inner ? '.body[data-theme^="page-"]' : 'iframe, .body[data-theme^="page-"]')].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 4 && r.height > 4 && r.bottom > 0 && r.top < innerHeight);
   if (whole && !holes.length) { drapeCanvas.style.clipPath = ''; return; }
   drapeCanvas.style.clipPath = base.length ? `path(evenodd, '${[...base, ...holes].map(rectOf).join('')}')` : 'inset(100%)';
 }
@@ -1037,6 +1074,7 @@ applyPaneThemes();
 // everything except the block being read. And the reader's edges: square, or soft (rounded, and shaded where parts
 // meet instead of lined), with any theme.
 const view = { fs: 18, roomy: false, focus: false, scrollTurn: true, soft: false, pages: false, phoneFull: true, quickBar: true, ...(store.get('view') || {}) };
+plainReady = true;
 var barHook = null;   // placeBar, once the quick row is made (applyView runs before it)
 function applyView() {
   document.documentElement.style.setProperty('--fs', view.fs + 'px');
@@ -1062,6 +1100,7 @@ function applyView() {
 }
 $('roomyToggle').onclick = () => { view.roomy = !view.roomy; applyView(); };
 $('pagesToggle').onclick = () => { view.pages = !view.pages; applyView(); };
+$('plainToggle').onclick = () => setPlainNight(!(view.plainNight ?? themeIsDark($('work'))));   // light or night, for the plain pages (paintPlain)
 $('softToggle').onclick = () => { view.soft = !view.soft; applyView(); };
 $('focusToggle').onclick = () => { view.focus = !view.focus; applyView(); };
 $('turnToggle').onclick = () => { view.scrollTurn = !view.scrollTurn; applyView(); };
@@ -1385,8 +1424,9 @@ bareTheme.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor
 // On a phone full screen it is the themes instead (24 November 2026, asked: "back, nav, themes, settings, -, +"): the
 // Look (showLook), as ◐ in the quick row; light and dark are among its themes.
 const themesHere = () => document.body.classList.contains('fullable');   // `fullable` only on a phone (readingKey); `phone` is not made yet here
-const paintBareTheme = () => { const dark = themeIsDark(); bareTheme.title = themesHere() ? 'Themes: the look, light or dark, the text size' : dark ? 'Light: the reader in a light theme' : 'Dark: the reader in a dark theme'; bareTheme.setAttribute('aria-label', bareTheme.title); bareTheme.setAttribute('aria-pressed', !themesHere() && dark); };
-bareTheme.onclick = () => { if (themesHere()) return showLook(); toggleTheme(); paintBareTheme(); };
+const paintBareTheme = () => { if (!themesHere() && plainFront()) { const night = plainOf(views[state.active]) === 'page-night'; bareTheme.title = night ? 'Light: this page on white (pages in theme is off)' : 'Night: this page on dark grey (pages in theme is off)'; bareTheme.setAttribute('aria-label', bareTheme.title); bareTheme.setAttribute('aria-pressed', night); return; } const dark = themeIsDark(); bareTheme.title = themesHere() ? 'Themes: the look, light or dark, the text size' : dark ? 'Light: the reader in a light theme' : 'Dark: the reader in a dark theme'; bareTheme.setAttribute('aria-label', bareTheme.title); bareTheme.setAttribute('aria-pressed', !themesHere() && dark); };
+bareTheme.onclick = () => { if (themesHere()) return showLook(); if (plainFront()) return setPlainNight(plainOf(views[state.active]) !== 'page-night');   // a plain page in front: it turns, not the reader (paintPlain)
+  toggleTheme(); paintBareTheme(); };
 paintBareTheme();
 themePainted = paintBareTheme;
 bareBar.append(bareBack, bareFull, bareQuick, bareTheme, bareGear, bareNav, bareFind, bareLess, bareMore, bareWhere);
@@ -6655,6 +6695,7 @@ function removeFolder(folder) {
       queue = queue.filter((p) => !p.startsWith(folder + '/'));
       unshuffled = unshuffled.filter((p) => !p.startsWith(folder + '/'));
       saveQueue();
+      vforget((p) => p.startsWith(folder + '/'));
       closeGate();
       await loadConfig();
       await loadDocs();
@@ -8122,7 +8163,25 @@ seekSettings.setAttribute('aria-controls', 'settings');
 seekSettings.setAttribute('aria-expanded', 'false');
 seekSettings.append($('settingsBtn').querySelector('svg').cloneNode(true));
 seekSettings.onclick = () => { setSettingsOpen($('settings').hidden); if (!$('settings').hidden) seekBody.scrollTop = 0; };
-seekHead.append(seekSettings, seekX);
+// Refresh (1 December 2026, asked: "Button on the search mode modal to refresh icon, that reloads any uploads/updates to
+// the server files any other device has made etc, without doing an app reload"): the hub's view of things fetched
+// again and drawn in place (refreshHub). The hub tells an open page of each change as it is made (listen), but a page
+// asleep on a phone misses what was said meanwhile; this is the press that catches up, not a reload of the reader.
+const seekRefresh = el('button', 'ic seekGear seekRefresh');
+seekRefresh.id = 'seekRefresh';
+seekRefresh.type = 'button';
+seekRefresh.title = 'Refresh: fetch what other devices added or changed on the hub';
+seekRefresh.setAttribute('aria-label', seekRefresh.title);
+seekRefresh.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
+seekRefresh.onclick = () => refreshHub();
+// What the last refresh found, under the box (`.wait` while the hub is out of reach); taken away as the search closes.
+const seekSaid = el('div', 'seekSaid');
+seekSaid.id = 'seekSaid';
+seekSaid.setAttribute('role', 'status');
+seekSaid.hidden = true;
+let refreshing = false, refreshSaidTimer = 0;
+seekHead.append(seekRefresh, seekSettings, seekX);
+seekHead.after(seekSaid);
 const seekBtn = (label, title, onclick) => { const b = el('button', '', label); b.type = 'button'; b.title = title; b.onclick = onclick; return b; };
 const seekBrowse = seekBtn('browse', 'The front page: the folders, opened one level at a time', () => { const f = docs.find((d) => d.front); if (f) openDoc(f.path); });
 const seekNotes = seekBtn('notes', 'Show or hide the notes beside the page', () => { setNotesOpen(!state.notesOpen); save(); });
@@ -8201,6 +8260,7 @@ function closeSeek() {
   seekNoticesIn(false);
   seekEl.classList.remove('full');
   paintSeekFull();
+  if (!refreshing) sayRefresh('');
   if (!$('settings').hidden) setSettingsOpen(false);   // asked for each time: the search opens on what is found
   if (findBox.value) clearFind();   // and opens empty next time, on where you were, lately and the groups (past searches are on the front page)
   document.body.classList.remove('seeking', 'm-add');
@@ -8868,7 +8928,7 @@ addEventListener('blur', () => setTimeout(() => {
 }, 0));
 
 async function buildPanes() {
-  for (const v of views) parkVideo(v.body);
+  for (const [i, v] of views.entries()) parkVideo(v.body, state.panes[i]?.active);
   panesEl.innerHTML = '';
   $('rightDoc').innerHTML = '';
   views.length = 0;
@@ -9160,7 +9220,7 @@ function scrollTurns(frame, d) {
 }
 // A document that fails to draw says so in its own pane; the rest of the reader carries on.
 async function showDoc(pane, hash, keepScroll) {
-  parkVideo(views[pane]?.body);
+  parkVideo(views[pane]?.body, state.panes[pane]?.active);
   const root = views[pane]?.root;
   root?.classList.add('loading');   // a spinner, if this takes more than a moment (see .pane.loading)
   try { await drawDoc(pane, hash, keepScroll); refind(pane); }
@@ -9172,7 +9232,8 @@ async function drawDoc(pane, hash, keepScroll) {
   const y = v.scroller ? v.scroller.scrollTop : 0;
   for (const u of v.urls || []) URL.revokeObjectURL(u);   // the pictures of a book's page drawn from the engine
   v.held?.();   // the pictures written into a markdown document (heldPictures)
-  Object.assign(v, { held: null, heads: [], cur: null, article: null, surface: null, scroller: null, frame: null, dress: null, bookHere: null, place: null, pdfMarks: null, pdfNav: null, zoom: null, urls: null, gauntlet: null });
+  Object.assign(v, { held: null, heads: [], cur: null, article: null, surface: null, scroller: null, frame: null, dress: null, bookHere: null, place: null, pdfMarks: null, pdfNav: null, zoom: null, urls: null, gauntlet: null, plain: false });
+  paintPlain(v);   // plain paper only for what is drawn as text, below (Plain pages)
   sweepBooks();
   if (pane === 1) applyLayout();   // an app in front on the right takes half the window (applyLayout)
   if (!path) { v.body.replaceChildren(el('p', 'empty', 'Nothing open. Pick a file on the left.')); return; }
@@ -9215,6 +9276,7 @@ async function drawDoc(pane, hash, keepScroll) {
     if (app) { frame.dataset.runs = path; frame.dataset.pane = String(pane); }   // its links come back as hubOpen messages (below)
     frame.referrerPolicy = 'no-referrer';
     let bounced = false;
+    if (isBookPage(path)) { v.plain = true; paintPlain(v); }   // a book's page is text: plain paper, with pages in theme off
     // A page of a book: drawn from the engine where it can be (see bookChapter), else as the server sends it.
     const chapter = isBookPage(path) && net.online && !isPending(path) && !hub.url ? await bookChapter(path) : null;
     if (views[pane] !== v || state.panes[pane].active !== path) { for (const u of chapter?.urls || []) URL.revokeObjectURL(u); return; }   // changed while loading
@@ -9444,6 +9506,8 @@ async function drawDoc(pane, hash, keepScroll) {
 
   const md = await fetchDoc(path);
   if (views[pane] !== v || state.panes[pane].active !== path) return; // changed while loading
+  v.plain = !isFront(path) && !docOf(path)?.front;   // a document drawn as text, not a front page (Plain pages)
+  paintPlain(v);
   const scroller = el('div', 'scroller'), article = el('article', 'md');
   // Pictures written into the document itself (data: addresses: a transcript's frames, 15 MB of them) are taken out of
   // the text before it is drawn, and shown only while near the screen (js/pictures.js; heldPictures).
@@ -9644,9 +9708,18 @@ function loadQueue() {
   shuffled = q?.shuffled === true;
   unshuffled = shuffled && Array.isArray(q?.unshuffled) ? q.unshuffled : [];
   cleared = null;
+  // Videos have a queue of their own (1 December 2026): one queued with the music before then is moved to it.
+  const moved = queue.filter((p) => isVideo(p));
+  queue = queue.filter((p) => !isVideo(p));
+  unshuffled = unshuffled.filter((p) => !isVideo(p));
+  loadVideoQueue(moved);
+  if (moved.length) saveQueue();
 }
-// Paths put in the queue: at its end, or with shuffle on, each somewhere random after what is playing.
+// Paths put in the queue: at its end, or with shuffle on, each somewhere random after what is playing. A video goes
+// to the videos' own queue (`venqueue`), never this one.
 function enqueue(paths) {
+  const vids = paths.filter((p) => isVideo(p));
+  if (vids.length) { venqueue(vids); paths = paths.filter((p) => !isVideo(p)); }
   const add = paths.filter((p, i) => !queue.includes(p) && paths.indexOf(p) === i);
   if (!add.length) return;
   cleared = null;
@@ -9663,6 +9736,7 @@ function replaceQueue(list) {
 }
 const mix = (list) => { for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; } return list; };
 function toggleQueue(path) {
+  if (isVideo(path)) return vtoggle(path);
   if (queue.includes(path)) { queue = queue.filter((p) => p !== path); unshuffled = unshuffled.filter((p) => p !== path); } else enqueue([path]);
   saveQueue();
   renderPlayers();
@@ -9700,8 +9774,9 @@ function goesOn(path) {
   const after = [...all.slice(at + 1), ...all.slice(0, Math.max(0, at))].filter((p) => p !== path && p !== now);
   return after.filter((p) => folderOf(p) === folderOf(after[0]));
 }
-const isNext = (path) => queue[nextAt()] === path && queue.indexOf(path) === nextAt();
+const isNext = (path) => (isVideo(path) ? visNext(path) : queue[nextAt()] === path && queue.indexOf(path) === nextAt());
 function playNext(path) {
+  if (isVideo(path)) return vplayNext(path);
   const now = nowPath();
   if (path === now) return;
   cleared = null;
@@ -9741,6 +9816,7 @@ function queueRest() {
 const restLabel = () => { const n = restOf().length, f = folderOf(nowPath() || '').split('/').pop(); return n ? `add the rest of ${f ? '“' + f + '”' : 'the top level'} · ${n}` : ''; };
 // Move a line of the queue: one place up or down (-1, 1), or to its top or its bottom. What is playing goes on playing.
 function moveQueue(path, to) {
+  if (isVideo(path)) return vmove(path, to);
   const at = queue.indexOf(path), end = queue.length - 1;
   const put = to === 'top' ? 0 : to === 'bottom' ? end : Math.min(end, Math.max(0, at + to));
   if (at < 0 || put === at) return;
@@ -9864,44 +9940,190 @@ function setOneAtATime(on) {
 // A video that is playing is not stopped by opening something else: its
 // element is set aside, still playing, so the sound carries on, and put back
 // in the viewer when you return to it. Music and a video never play at once.
+//
+// Videos have a queue of their own (1 December 2026, asked: "Video queuing in separate, allow PIP with seamless
+// transition, and allow looping vids individually and looping the queue by default"): `vqueue`, kept on the device
+// under `vqueue:<root>` with `loopQueue` (on unless turned off: at its end the queue goes round again) and `loops`
+// (the videos that repeat by themselves whenever they play: the element's own `loop`, so nothing is reloaded and
+// there is no gap). The music's queue never holds a video (`enqueue` hands them here; `loadQueue` moves any it had).
+// There is still one video element (`bg.el`), whatever plays: the next video in the queue is given to it, so a
+// picture-in-picture window stays open from one video to the next, and moving between pages never makes another.
 let bg = null;                 // { el, path }: the one video element kept alive
 let lastMedia = 'music';       // which of the two the sidebar controls act on
-function parkVideo(body) {
-  if (!bg || !body || !body.contains(bg.el)) return;
-  if (bg.el.paused || bg.el.ended) { bg = null; return renderPlayers(); }
-  $('park').append(bg.el);
-  bg.el.play().catch(() => {});   // moving an element pauses it in some browsers
+let vqueue = [], vloopQueue = true, vloops = new Set();
+function loadVideoQueue(moved = []) {
+  const q = store.get('vqueue:' + config.root);
+  vqueue = Array.isArray(q?.list) ? q.list.filter((p) => typeof p === 'string' && isVideo(p)) : [];
+  for (const p of moved) if (!vqueue.includes(p)) vqueue.push(p);
+  vloopQueue = q?.loopQueue !== false;
+  vloops = new Set(Array.isArray(q?.loops) ? q.loops.filter((p) => typeof p === 'string') : []);
+  if (moved.length) saveVideoQueue();
+}
+function saveVideoQueue() { store.set('vqueue:' + config.root, { list: vqueue, loopQueue: vloopQueue, loops: [...vloops] }); }
+function venqueue(paths) {
+  const add = paths.filter((p, i) => isVideo(p) && !vqueue.includes(p) && paths.indexOf(p) === i);
+  if (!add.length) return;
+  vqueue = [...vqueue, ...add];
+  saveVideoQueue();
+}
+function vtoggle(path) {
+  if (vqueue.includes(path)) vqueue = vqueue.filter((p) => p !== path); else vqueue = [...vqueue, path];
+  saveVideoQueue();
   renderPlayers();
+}
+const vnextAt = () => vqueue.indexOf(bg?.path) + 1;   // 0 when nothing queued is playing
+const visNext = (path) => vqueue.indexOf(path) === vnextAt();
+// "Play next" for a video: straight after the video playing, which is put in the queue first if it was not in it,
+// so the queue goes on from there.
+function vplayNext(path) {
+  const now = bg?.path;
+  if (path === now) return;
+  vqueue = vqueue.filter((p) => p !== path);
+  if (now && docOf(now) && !vqueue.includes(now)) vqueue.unshift(now);
+  vqueue.splice(vnextAt(), 0, path);
+  saveVideoQueue();
+  renderPlayers();
+}
+function vmove(path, to) {
+  const at = vqueue.indexOf(path), end = vqueue.length - 1;
+  const put = to === 'top' ? 0 : to === 'bottom' ? end : Math.min(end, Math.max(0, at + to));
+  if (at < 0 || put === at) return;
+  const list = vqueue.filter((p) => p !== path);
+  list.splice(put, 0, path);
+  vqueue = list;
+  saveVideoQueue();
+  renderPlayers();
+}
+function vclear() { if (!vqueue.length) return; vqueue = []; saveVideoQueue(); renderPlayers(); }
+// What was taken off the hub (a file, a folder) leaves the video queue and the loops.
+function vforget(gone) {
+  const was = vqueue.length + vloops.size;
+  vqueue = vqueue.filter((p) => !gone(p));
+  vloops = new Set([...vloops].filter((p) => !gone(p)));
+  if (vqueue.length + vloops.size !== was) saveVideoQueue();
+}
+// Looping one video, by itself: whenever it plays, it starts again at its end, on the same element (`loop`).
+const vloopsNow = (path) => vloops.has(path);
+function setVideoLoop(path, on) {
+  if (on) vloops.add(path); else vloops.delete(path);
+  saveVideoQueue();
+  if (bg?.path === path) bg.el.loop = on;
+  renderPlayers();
+}
+function setQueueLoop(on) { vloopQueue = !!on; saveVideoQueue(); renderPlayers(); }
+// Next or previous in the video queue. "Previous" first goes back to the video's start, as the music's does. `auto`:
+// the video ended by itself, so with the queue's loop off its end is the end.
+const vlist = () => vqueue.filter((p) => docOf(p) && playable(p) && !gateOf(p));
+function stepVideo(dir, auto) {
+  const v = bg?.el;
+  if (!v) return;
+  if (dir < 0 && v.currentTime > 3) { v.currentTime = 0; return; }
+  const list = vlist();
+  if (!list.length) return;
+  const at = list.indexOf(bg.path), to = at < 0 ? (dir > 0 ? 0 : list.length - 1) : at + dir;
+  if (auto && !vloopQueue && (to >= list.length || to < 0)) return;
+  const next = list[(to + list.length) % list.length];
+  if (next === bg.path) { v.currentTime = 0; v.play().catch(() => {}); return; }   // a queue of one, going round
+  playVideo(next);
+}
+// A video reached its end (one looped by itself never does: its element starts again). With something queued, the
+// next one plays; with nothing queued it stays at its end, as before.
+function videoEnded(video) {
+  if (bg?.el !== video || video.loop) return;
+  if (vlist().length) stepVideo(1, true);
+}
+
+// Picture in picture (1 December 2026, asked). The standard way where there is one (Chromium; Safari on a Mac), else
+// WebKit's own presentation mode (Safari and every browser on an iPhone or iPad). It is the same element the page
+// shows, so going into the small window and out of it again carries on where it was, with no reload and no gap;
+// leaving the video's page while it plays (`view.videoPip`, on unless turned off: "Leaving a playing video" in the
+// video queue) puts it in the small window rather than only its sound, and the element is set `autopictureinpicture`
+// so a system that does so by itself (an iPhone going to the home screen) may too. Back from the small window while it
+// plays, with its page closed meanwhile: its page opens again on the same element (`pipBack`). Not seen on an iPhone.
+const pipKind = (v) => (!v ? '' : document.pictureInPictureEnabled && !v.disablePictureInPicture && v.requestPictureInPicture ? 'std' : typeof v.webkitSupportsPresentationMode === 'function' && v.webkitSupportsPresentationMode('picture-in-picture') ? 'webkit' : '');
+const inPip = (v) => !!v && (document.pictureInPictureElement === v || v.webkitPresentationMode === 'picture-in-picture');
+const pipOnLeave = () => view.videoPip !== false;
+let pipAsked = false;   // our own request under way: its leaving is not a person's
+async function togglePip(v = bg?.el, quiet = false) {
+  if (!v) return false;
+  try {
+    if (inPip(v)) {
+      if (document.pictureInPictureElement === v) await document.exitPictureInPicture(); else v.webkitSetPresentationMode('inline');
+      return true;
+    }
+    const k = pipKind(v);
+    if (!k) throw new Error('this browser has no picture in picture');
+    if (v.readyState < 1) await new Promise((ok, no) => { v.addEventListener('loadedmetadata', ok, { once: true }); v.addEventListener('error', no, { once: true }); setTimeout(no, 8000); });
+    pipAsked = true;
+    if (k === 'std') await v.requestPictureInPicture(); else v.webkitSetPresentationMode('picture-in-picture');
+    return true;
+  } catch (e) {
+    if (!quiet) { net.said = `Picture in picture could not be opened: ${e?.message || e?.name || 'the browser refused'}.`; renderNet(); setTimeout(() => { net.said = ''; renderNet(); }, 12000); }
+    return false;
+  } finally { pipAsked = false; }
+}
+function pipBack(video) {
+  if (bg?.el !== video) return;
+  renderPlayers();
+  if (inPip(video) || video.paused || video.ended) return;   // closed with its ×, which pauses it: left where it is
+  if (!views.some((v) => v.body?.contains(video))) openDoc(bg.path);   // back to the page: the same element, still playing
+}
+// Moved from a page to the park and back without being taken out of the page (`moveBefore`, where there is one), so
+// nothing about it is reset; elsewhere an ordinary move, which the browsers tried keep playing and in its window.
+function moveVideo(host, v) {
+  if (host.moveBefore && host.isConnected && v.isConnected) { try { host.moveBefore(v, null); return; } catch { /* an ordinary move */ } }
+  host.append(v);
+}
+// `next`: what the pane shows next. The same video drawn again (the next in its queue, a redraw) is not left: it is
+// not put in the small window for it.
+function parkVideo(body, next) {
+  if (!bg || !body || !body.contains(bg.el)) return;
+  if ((bg.el.paused || bg.el.ended) && !inPip(bg.el)) { bg = null; return renderPlayers(); }
+  moveVideo($('park'), bg.el);
+  if (!bg.el.paused) bg.el.play().catch(() => {});   // moving an element pauses it in some browsers
+  if (next !== bg.path && !bg.el.paused && pipOnLeave() && !inPip(bg.el) && pipKind(bg.el)) togglePip(bg.el, true);   // refused without a press: its sound carries on, as before
+  renderPlayers();
+}
+function sayVideo(path) {
+  if (!('mediaSession' in navigator)) return;
+  try { navigator.mediaSession.metadata = new MediaMetadata({ title: showName(path), artist: '', album: path.split('/').slice(0, -1).join(' / ') }); } catch {}
 }
 function makeVideo() {
   const video = el('video');
   video.controls = true;
   video.playsInline = true;
   video.preload = 'metadata';
-  video.addEventListener('play', () => { const was = lastMedia; lastMedia = 'video'; hush(); if (was !== 'video') renderPlayers(); else tickPlayers(); });
+  if (pipOnLeave()) { video.autoPictureInPicture = true; video.setAttribute('autopictureinpicture', ''); }
+  video.addEventListener('play', () => { const was = lastMedia; lastMedia = 'video'; hush(); if (bg?.el === video) sayVideo(bg.path); if (was !== 'video') renderPlayers(); else tickPlayers(); sayPlace(); });
   for (const ev of ['pause', 'timeupdate', 'ended', 'loadedmetadata', 'durationchange']) video.addEventListener(ev, tickPlayers);
-  // A video moves on to the next thing only when there is a queue to move through.
-  video.addEventListener('ended', () => { if (bg?.el === video && queue.length) ended(video); });
+  video.addEventListener('pause', sayPlace);
+  video.addEventListener('ended', () => videoEnded(video));
+  video.addEventListener('enterpictureinpicture', () => renderPlayers());
+  video.addEventListener('leavepictureinpicture', () => { if (!pipAsked) setTimeout(() => pipBack(video), 0); });
+  video.addEventListener('webkitpresentationmodechanged', () => { if (video.webkitPresentationMode === 'inline') setTimeout(() => pipBack(video), 0); else renderPlayers(); });
   return video;
 }
-// Play a video from the queue. The one video element is reused. If a video
-// is on show in a pane, the new one takes its place there; otherwise it plays
-// out of sight (sound only), like a video left playing in the background.
+// Play a video: from the queue, or pressed in a list. The one video element is reused (so a picture-in-picture window
+// stays open). If a video is on show in a pane, the new one takes its place there; otherwise it plays out of sight, in
+// the small window where the browser lets it (`view.videoPip`) and as sound only where it does not.
 function playVideo(path) {
   hush();
   if (!bg) { bg = { el: makeVideo(), path }; $('park').append(bg.el); }
   bg.path = path;
   lastMedia = 'video';
   const video = bg.el;
+  video.loop = vloopsNow(path);
   mediaSrc(path).then((src) => {
     if (bg?.el !== video || bg.path !== path) return;
     video.src = src;
+    video.loop = vloopsNow(path);
     video.play().catch(() => {});
     const pane = views.findIndex((v) => v.body?.contains(video));
-    if (pane >= 0) openDoc(path, { pane }); else renderPlayers();
+    if (pane >= 0) openDoc(path, { pane });
+    else { renderPlayers(); if (pipOnLeave() && !inPip(video) && pipKind(video)) togglePip(video, true); }
   });
 }
-function stopVideo() { if (bg) { bg.el.pause(); bg.el.remove(); bg = null; } }
+function stopVideo() { if (bg) { const v = bg.el; bg = null; v.pause(); if (inPip(v)) togglePip(v, true); v.remove(); } }
 const nowEl = () => (bg && (lastMedia === 'video' || !music.path) ? bg.el : player);
 const nowPath = () => (nowEl() === player ? music.path : bg.path);
 const skip = (media, seconds) => { if (isFinite(media.duration)) media.currentTime = Math.max(0, Math.min(media.duration, media.currentTime + seconds)); };
@@ -9930,6 +10152,7 @@ const PLAY_ICONS = {
   shuffle: line('M3 7h3l9 10h4M3 17h3l3-3.3M12.5 10.3 15 7h4M17 4.5 19.5 7 17 9.5M17 14.5 19.5 17 17 19.5'),
   repeat: line(loop),
   repeat1: line(loop) + '<text x="12" y="14.8" text-anchor="middle" font-size="8" font-weight="700" font-family="Helvetica, Arial, sans-serif">1</text>',
+  pip: line('M3 6.5A1.5 1.5 0 0 1 4.5 5h15A1.5 1.5 0 0 1 21 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z') + '<path d="M12.5 12h6v5h-6z"/>',   // picture in picture: a small picture in the big one's corner
   back10: round10 + ten,
   on10: '<g transform="translate(24 0) scale(-1 1)">' + round10 + '</g>' + ten,
 };
@@ -10014,8 +10237,8 @@ addEventListener('keydown', (e) => { if (e.key === 'Escape' && !trackFly.hidden)
 // "Add last"; for a file in the queue already, "Play next" or "Take out of the queue".
 // Every one on the page is kept in step with the queue by paintQueueBtns().
 function paintQueueBtn(b) {
-  const inQ = queue.includes(b.dataset.q);
-  setIcon(b, inQ ? 'queued' : 'queue', inQ ? 'In the queue. Press to play it next, or to take it out.' : 'Add to the queue: next, or last');
+  const v = isVideo(b.dataset.q), inQ = (v ? vqueue : queue).includes(b.dataset.q);
+  setIcon(b, inQ ? 'queued' : 'queue', v ? (inQ ? 'In the video queue. Press to play it next, or to take it out.' : 'Add to the video queue: next, or last') : inQ ? 'In the queue. Press to play it next, or to take it out.' : 'Add to the queue: next, or last');
   b.classList.toggle('on', inQ);
 }
 const paintQueueBtns = () => document.querySelectorAll('button[data-q]').forEach(paintQueueBtn);
@@ -10059,7 +10282,8 @@ function queueBtn(path) {
   b.setAttribute('aria-haspopup', 'menu');
   b.onclick = (e) => {
     e.stopPropagation();
-    showTrackFly(b, () => [['Play next', () => playNext(path), nowPath() === path || isNext(path)], queue.includes(path) ? ['Take out of the queue', () => toggleQueue(path)] : ['Add last', () => toggleQueue(path)]]);
+    const inQ = () => (isVideo(path) ? vqueue : queue).includes(path), playingNow = () => (isVideo(path) ? bg?.path === path : nowPath() === path);
+    showTrackFly(b, () => [['Play next', () => playNext(path), playingNow() || isNext(path)], inQ() ? ['Take out of the queue', () => toggleQueue(path)] : ['Add last', () => toggleQueue(path)]]);
   };
   return b;
 }
@@ -10199,6 +10423,7 @@ function askPlay(path) {
 }
 // `auto`: the track ended by itself, so with repeat off the end of the list is the end.
 function stepTrack(dir, auto) {
+  if (bg && nowEl() === bg.el) return stepVideo(dir, auto);   // a video in front: its own queue
   const list = playList();
   if (!list.length) return;
   if (dir < 0 && nowEl().currentTime > 3) { nowEl().currentTime = 0; return; }
@@ -10678,6 +10903,112 @@ function queueRows(where) {
   }
   return rows;
 }
+// The video queue, wherever it is shown: under a video on its page and, while a video is kept alive or something is
+// queued, under the music's queue in every player (the phone's sheet among them). One function draws it, called by
+// renderPlayers for every `.vq`, so the places never differ. What is playing first (in a player only: on its page it
+// is the video), then the queue's head with the loop of the whole queue (on to begin with), then its lines, each with
+// up, down and ⋯ as the music's, then where a video goes when its page is left.
+// Both buttons are painted again wherever they are (the video's bar too, which renderPlayers does not draw): paintVideoBtns.
+function paintLoopBtn(b) {
+  const on = vloopsNow(b.dataset.v);
+  setIcon(b, 'repeat1', on ? 'Looping this video: it starts again at its end. Press to stop looping it.' : 'Loop this video, by itself, whenever it plays');
+  b.setAttribute('aria-pressed', String(on));
+}
+function paintPipBtn(b) {
+  const v = bg?.el, on = inPip(v);
+  setIcon(b, 'pip', on ? 'In picture in picture. Press to bring it back into the page.' : v && !pipKind(v) ? 'This browser has no picture in picture' : 'Picture in picture: the video in a small window of its own, over other pages and apps');
+  b.setAttribute('aria-pressed', String(on));
+  b.disabled = !v || (!on && !pipKind(v));
+}
+const paintVideoBtns = () => { document.querySelectorAll('.vq-one[data-v]').forEach(paintLoopBtn); document.querySelectorAll('.vq-pip').forEach(paintPipBtn); };
+function loopBtn(path) {
+  const b = el('button', 'ic vq-one');
+  b.dataset.v = path;
+  paintLoopBtn(b);
+  b.onclick = (e) => { e.stopPropagation(); setVideoLoop(path, !vloopsNow(path)); };
+  return b;
+}
+function pipBtn() {
+  const b = el('button', 'ic vq-pip');
+  paintPipBtn(b);
+  b.onclick = (e) => { e.stopPropagation(); togglePip(bg?.el); };
+  return b;
+}
+const pipHere = () => typeof document !== 'undefined' && (document.pictureInPictureEnabled || typeof HTMLVideoElement.prototype.webkitSupportsPresentationMode === 'function');
+function drawVideoQueue(box) {
+  if (!box) return;
+  const parts = [];
+  if (box.closest('.player') && bg) {   // what is playing, a press back to its page
+    const now = el('div', 'track cur vnow'), name = el('span', '', (inPip(bg.el) ? 'In picture in picture: ' : bg.el.paused ? '' : '▶ ') + showName(bg.path));
+    now.dataset.path = bg.path;
+    now.tabIndex = 0;
+    now.setAttribute('role', 'button');
+    now.title = 'Go to the video';
+    now.onclick = () => { if (box.closest('#playSheet')) closePlaySheet(); openDoc(bg.path); };
+    now.append(name, loopBtn(bg.path));
+    if (pipKind(bg.el) || inPip(bg.el)) now.append(pipBtn());
+    parts.push(el('h5', 'qhead', 'Video'), now);
+  }
+  const head = el('h5', 'qhead', 'Video queue' + (vqueue.length ? ' · ' + vqueue.length : '') + (vloopQueue ? ' · looping' : ''));
+  const loopQ = iconBtn('repeat', vloopQueue ? 'Looping the video queue: at its end it starts again from the top. Press to stop at its end.' : 'The video queue stops at its end. Press to loop it.', 'vq-loop');
+  loopQ.setAttribute('aria-pressed', String(vloopQueue));
+  loopQ.onclick = () => setQueueLoop(!vloopQueue);
+  head.append(loopQ);
+  if (vqueue.length) {
+    const clear = el('button', 'qclear', 'clear');
+    clear.title = 'Take every video out of the video queue';
+    clear.onclick = vclear;
+    head.append(clear);
+  }
+  parts.push(head);
+  if (!vqueue.length) parts.push(el('p', 'qnone', 'No videos queued. The queue button on a video lines it up here, apart from the music; at its end the queue starts again from the top.'));
+  for (const p of vqueue) {
+    if (gateOf(p)) continue;   // in a locked folder: not named until it is opened
+    const ok = !!docOf(p) && playable(p), first = p === vqueue[0], last = p === vqueue[vqueue.length - 1];
+    const row = el('div', 'track' + (p === bg?.path ? ' cur' : '') + (ok ? '' : ' gone'));
+    row.dataset.path = p;
+    row.tabIndex = 0;
+    row.setAttribute('role', 'button');
+    row.append(el('span', '', showName(p)));
+    if (vloopsNow(p)) row.append(el('small', '', 'loops'));
+    if (!ok) row.append(el('small', '', 'not available offline'));
+    const moves = el('div', 'mvs');
+    for (const [icon, label, to, off] of [['up', 'One place up', -1, first], ['down', 'One place down', 1, last]]) {
+      const b = iconBtn(icon, label, 'q mv');
+      b.disabled = off;
+      b.onclick = (e) => { e.stopPropagation(); vmove(p, to); };
+      moves.append(b);
+    }
+    const more = iconBtn('more', 'Play next, loop it, to the top, to the bottom', 'q mv more');
+    more.setAttribute('aria-haspopup', 'menu');
+    more.onclick = (e) => { e.stopPropagation(); showTrackFly(more, () => [['Play next', () => vplayNext(p), p === bg?.path || visNext(p)], [vloopsNow(p) ? 'Stop looping it' : 'Loop it by itself', () => setVideoLoop(p, !vloopsNow(p))], ['To the top of the queue', () => vmove(p, 'top'), p === vqueue[0]], ['To the bottom of the queue', () => vmove(p, 'bottom'), p === vqueue[vqueue.length - 1]]]); };
+    moves.append(more);
+    row.append(moves);
+    if (docOf(p) && canKeep(p)) row.append(keepBtn(p));
+    const out = iconBtn('remove', 'Take out of the video queue', 'q');
+    out.onclick = (e) => { e.stopPropagation(); vtoggle(p); };
+    row.append(out);
+    row.onclick = () => ok && askPlay(p);
+    parts.push(row);
+  }
+  if (pipHere()) {   // where a video playing goes when its page is left: this device's
+    const sw = el('div', 'seg'), pip = el('button', '', 'Picture in picture'), sound = el('button', '', 'Sound only');
+    sw.setAttribute('role', 'group');
+    sw.setAttribute('aria-label', 'Leaving a playing video');
+    pip.setAttribute('aria-pressed', String(pipOnLeave()));
+    sound.setAttribute('aria-pressed', String(!pipOnLeave()));
+    pip.title = 'Leaving its page, a playing video goes on in a small window of its own';
+    sound.title = 'Leaving its page, a playing video goes on out of sight: its sound only';
+    const set = (on) => { view.videoPip = on; store.set('view', view); if (bg) { bg.el.autoPictureInPicture = on; bg.el.toggleAttribute('autopictureinpicture', on); } renderPlayers(); };
+    pip.onclick = () => set(true);
+    sound.onclick = () => set(false);
+    sw.append(pip, sound);
+    const row = el('div', 'vleave');
+    row.append(el('span', 'what', 'Leaving a playing video'), sw);
+    parts.push(row);
+  }
+  box.replaceChildren(...parts);
+}
 // The player on a phone, as a sheet from the foot of the screen (14 November 2026, asked): the same page as the one
 // showPlayer puts in a pane (what is playing, the controls, the queue, every track), drawn by renderPlayers into a
 // `.player` like any other, over whatever is open, so the page being read is not left. Opened from the name of what
@@ -10732,7 +11063,7 @@ musicBtn.setAttribute('aria-expanded', 'false');
 musicBtn.onclick = () => openPlaySheet();
 $('send').before(musicBtn);
 function paintMusicBtn() {
-  musicBtn.hidden = !music.path && !tracks().length;
+  musicBtn.hidden = !music.path && !tracks().length && !bg && !vqueue.length;
   const on = !!music.path && !player.paused;
   musicBtn.classList.toggle('on', on);
   musicBtn.title = on ? 'Playing: ' + showName(music.path) + '. Press for the player and the queue.' : 'The player and the queue';
@@ -10742,6 +11073,8 @@ const miniQ = { now: null, top: 0 };   // the sidebar's queue: what was playing 
 function renderPlayers() {
   const name = music.path ? music.path.split('/').pop() : 'Nothing playing';
   for (const box of document.querySelectorAll('.player')) drawPlayer(box);
+  for (const box of document.querySelectorAll('.vq')) if (!box.closest('.player')) drawVideoQueue(box);   // a video's page (a player draws its own)
+  paintVideoBtns();
   for (const st of document.querySelectorAll('.musicStick')) { fillStick(st.firstChild); st.check?.(); }
   playersRest(name);
 }
@@ -10761,7 +11094,7 @@ function drawPlayer(box) {
     if (queue.length) qHead.append(clearQBtn());
     box.append(qHead);
     if (!queue.length) {
-      const none = el('p', 'qnone', 'Nothing queued, so the player goes through every track. Press the queue button on a track or a video to line it up.');
+      const none = el('p', 'qnone', 'Nothing queued, so the player goes through every track. Press the queue button on a track to line it up (videos have a queue of their own).');
       if (cleared) none.prepend('Queue cleared. ', undoQBtn(), ' ');
       box.append(none);
     }
@@ -10777,6 +11110,7 @@ function drawPlayer(box) {
       keep.onclick = () => startPick(queue.filter((p) => !gateOf(p)).map((p) => ({ label: p.split('/').pop(), target: encPath(p) })));
       box.append(keep);
     }
+    if (vqueue.length || bg) { const vq = el('div', 'vq'); box.append(vq); drawVideoQueue(vq); }   // the videos' own queue, under the music's
     if (box.classList.contains('inPage')) return;
     if (box === playBox) {   // the phone's sheet: the Music page, with every track as tables or cards, is a press away
       const page = el('button', 'qlink', 'the Music page →');
@@ -10828,7 +11162,8 @@ function playersRest(name) {
     play.onclick = () => (bg.el.paused ? bg.el.play().catch(() => {}) : bg.el.pause());
     stop.onclick = () => { const here = views.some((v) => v.body.contains(bg.el)); if (here) bg.el.pause(); else stopVideo(); renderPlayers(); };
     row.append(back, play, on, stop);
-    if (queue.length) { const next = iconBtn('next', 'Next in the queue'); next.onclick = () => stepTrack(1); row.append(next); }
+    if (vlist().length) { const next = iconBtn('next', 'Next in the video queue'); next.onclick = () => stepVideo(1); row.append(next); }
+    if (pipKind(bg.el) || inPip(bg.el)) row.append(pipBtn());
     row.append(el('span', 'pl-time v-time', ''));
     mini.replaceChildren(title, row);
   } else if (music.path) {
@@ -11452,6 +11787,7 @@ function showMedia(pane, path) {
       mediaSrc(path).then((src) => { video.src = src; });
       bg = { el: video, path };
     }
+    video.loop = vloopsNow(path);
     const playing = !video.paused;
     queueMicrotask(() => { if (playing) video.play().catch(() => {}); });
     const full = el('button', '', 'full screen');
@@ -11460,7 +11796,7 @@ function showMedia(pane, path) {
     const unzoom = el('button', 'immOnly', 'fit to window');
     unzoom.onclick = box.unzoom = () => setImmersive(false);
     stage.append(video);
-    bar.append(queueBtn(path), full, unzoom);
+    bar.append(queueBtn(path), loopBtn(path), pipBtn(), full, unzoom);
   } else {
     const audio = el('audio');
     audio.controls = true;
@@ -11490,7 +11826,8 @@ function showMedia(pane, path) {
       requestAnimationFrame(() => requestAnimationFrame(() => { m.style.transition = 'transform 200ms ease-out, opacity 200ms ease-out'; m.style.transform = ''; m.style.opacity = ''; }));
     }
   }
-  if (isVideo(path)) box.append(marksRail(path));   // the notes on it, along its length
+  if (isVideo(path)) box.append(marksRail(path), el('div', 'vq'));   // the notes on it, along its length; then the video queue
+  if (isVideo(path)) drawVideoQueue(box.querySelector('.vq'));
   if (at >= 0 && around.length > 1) {
     const go = (i) => around[i] && openDoc(around[i].path, { pane });
     box.step = (dir) => go(at + dir);   // for the arrow keys
@@ -14151,6 +14488,8 @@ let bulkRead = null, bulkEnded = false;   // { root, done, total }; the reading 
 const bulkSays = () => `reading… ${bulkRead.done} of ${bulkRead.total}`;
 // `whileOpen`: started by the Music page itself (asked 22 November 2026: "Both"): it stops once no pane shows the Music
 // page, and the page starts it again for what is left when it is opened. Pressed, it goes on to the end.
+// The inbox's page starts it too for its own tracks not read yet (1 December 2026: inboxReadTracks), handing a
+// function that says whether a pane still shows it.
 const musicPageOpen = () => views.some((_, i) => { const p = state.panes[i]?.active; return p === kindPath('music') || (!!p && isAudio(p)); });   // a track's page is the Music page
 async function readAllDetails(paths, { whileOpen = false } = {}) {
   if (bulkRead) return;
@@ -14159,7 +14498,7 @@ async function readAllDetails(paths, { whileOpen = false } = {}) {
   try {
     for (const p of paths) {
       if (config.root !== run.root) break;   // another workspace now
-      if (whileOpen && !musicPageOpen()) break;   // the Music page left: what is left waits for it
+      if (whileOpen && !(typeof whileOpen === 'function' ? whileOpen() : musicPageOpen())) break;   // the Music page (or the inbox's, which hands its own test) left: what is left waits for it
       if (whileOpen) triedRead.add(p);
       if (net.online || onDevice(p)) await fillDetails(p, { quiet: true });
       run.done++;
@@ -14177,7 +14516,7 @@ function detailsChanged() {
     bulkEnded = false;
     for (let i = 0; i < views.length; i++) {
       const p = state.panes[i]?.active;
-      if (p === kindPath('music') || (p && isAudio(p)) || p === kindPath('book') || p === STUDIO_PATH || isTagPath(p) || isCollPath(p)) showDoc(i, null, true);   // a track's page is the Music page   // a table's details (infoOf) too
+      if (p === kindPath('music') || (p && isAudio(p)) || p === kindPath('book') || p === STUDIO_PATH || isTagPath(p) || isCollPath(p) || p === INBOX + '/') showDoc(i, null, true);   // a track's page is the Music page   // a table's details (infoOf) too
       // The Move over page holds fields being typed in: while every track is read only its count moves, in place; it is
       // drawn again once, when the reading ends.
       else if (p === MOVEOVER) { if (ended) showDoc(i, null, true); else if (bulkRead) for (const b of views[i].body.querySelectorAll('.moveOnce .readAll')) b.textContent = bulkSays(); }
@@ -16620,12 +16959,104 @@ function inboxFolderOf(p) {
   if (parts[0] === INBOX) return parts.length > 2 ? INBOX + '/' + parts[1] : '';
   return parts.length > 1 ? parts[0] : '';
 }
+// Albums and artists on the inbox's page (1 December 2026, asked: "Albums shown in inbox if their metadata says they're
+// an album or an artist, can be grouped together, not all individual tracks - if its adding to an already existing
+// artist/album artist/album, then pull it up to be its latest palce in the inbox"). A track on the page whose details
+// (as this device has them: detailsFor) name an album is one item with every track of that album the hub lists (its
+// album artist, else its artist, and its album, as the Music page's albums are told apart: albumsOf), in the album's
+// order; one with an artist and no album, with every track of that artist that names no album, the latest first. The
+// item stands where its latest track came (a track added to an album already here pulls the album up there), counts
+// as one upload under Latest, and is drawn as a line of its own (`inboxMusic`); a group of one track stays a card.
+// A track not read yet names nothing, so it stays a card until it is. → the page's things with such tracks folded
+// into { music: { key, name, by, album, tracks (one a song, drawn and played), every (all its files), last, t } }, the latest first.
+const foldName = (s) => String(s).normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+function musicKeyOf(path) {
+  if (!isAudio(path) || gateOf(path)) return '';
+  const d = detailsFor(path), by = d.albumArtist || d.artist || '';
+  return d.album ? 'album:' + foldName(by) + '\u0000' + foldName(d.album) : by ? 'artist:' + foldName(by) : '';
+}
+function inboxFolded(all, when) {
+  const keys = new Map();
+  for (const d of all) if (!d.book && !d.lock) { const k = musicKeyOf(d.path); if (k) keys.set(d, k); }
+  if (!keys.size) return all;
+  const wanted = new Set(keys.values()), tracks = new Map();
+  for (const x of docs) {
+    if (!isAudio(x.path) || !inView(x)) continue;
+    const k = musicKeyOf(x.path);
+    if (!wanted.has(k)) continue;
+    if (!tracks.has(k)) tracks.set(k, []);
+    tracks.get(k).push(x);
+  }
+  const out = [], made = new Map();
+  // A song in two formats (FLAC beside MP3: songOf) is one track of its album, the file this device keeps or plays,
+  const full = new Map([...tracks].map(([k, list]) => [k, list]));   // every file, for the time and what is new
+  for (const [k, list] of tracks) {
+    // and the same bytes at two paths (the hub's sets: sameKey) one track: the first, by path.
+    const seen = new Set();
+    const one = list.filter((x) => { const s = songOf(x.path); if (!s) return true; const f = songFile(s); return list.some((y) => y.path === f) ? x.path === f : x === list.find((y) => songOf(y.path) === s); })
+      .filter((x) => { const b = sameKey(x.path); if (seen.has(b)) return false; seen.add(b); return true; });
+    tracks.set(k, one);
+  }
+  for (const d of all) {
+    const k = keys.get(d), list = k && tracks.get(k);
+    if (!list || list.length < 2) { out.push(d); continue; }
+    let g = made.get(k);
+    if (!g) {
+      const first = detailsFor(list[0].path), album = k.startsWith('album:');
+      const ordered = album ? trackOrder(list, { detailsFor: (it) => detailsFor(it.path), nameOf: kindNameOf }) : [...list].sort((a, b) => when(b) - when(a));
+      // Its time and what came with the latest (what pulled it up here) from every file of it, a second format of a
+      // song too (folded out of `list`, it may be what was just sent).
+      const every = full.get(k), t = Math.max(...every.map(when));
+      const last = list.filter((x) => { const fs = songOf(x.path)?.items.map((it) => it.path) || [x.path]; return every.some((y) => fs.includes(y.path) || y === x ? (t === Number.MAX_VALUE ? when(y) === t : t - when(y) <= UPLOAD_GAP) : false); }).length || 1;
+      g = { key: k, album, name: album ? first.album : first.albumArtist || first.artist, by: album ? first.albumArtist || first.artist || '' : '', tracks: ordered, every, last, t };
+      made.set(k, g);
+      out.push({ music: g, path: 'music:' + k });
+    }
+  }
+  return out.sort((a, b) => (a.music ? a.music.t : when(a)) - (b.music ? b.music.t : when(b))).reverse();
+}
+// The inbox's tracks whose details are not read yet are read while its page is open (as the Music page reads its own:
+// readAllDetails with whileOpen), so what came in finds its album: only what came in the last two weeks (not every
+// file kept in the inbox folder), at most INBOX_READ_MOST a visit, the latest first, never the library; one that
+// cannot be read is not tried again this visit (triedRead). It stops when the inbox's page is left.
+const INBOX_READ_MOST = 300;
+const inboxPageOpen = () => views.some((_, i) => state.panes[i]?.active === INBOX + '/');
+function inboxReadTracks(all) {
+  if (bulkRead) return;
+  const since = Date.now() / 1000 - LATELY;
+  const due = unread(all.filter((d) => !d.music && !d.book && !d.lock && ((d.changed || 0) >= since || isPending(d.path) || wasJustAdded(d.path))))
+    .filter((d) => !triedRead.has(d.path) && !gateOf(d.path) && (net.online || onDevice(d.path))).slice(0, INBOX_READ_MOST);
+  if (due.length) setTimeout(() => readAllDetails(due.map((d) => d.path), { whileOpen: inboxPageOpen }), 0);
+}
+const musicFresh = (g) => g.every.filter(inboxJustAdded).length;   // every file of it: a second format just sent too
+// An album's or an artist's line on the inbox's page: its picture (the first of its tracks that has one), its name,
+// whose, how many tracks, how many came with the latest when not all (what pulled it up), and when; "play" plays them in
+// their order; "open" goes to the Music page. Opened, its tracks as cards, two rows and "show N more".
+function inboxMusic(g, pane, article) {
+  const key = 'music:' + g.key, fresh = musicFresh(g), now = g.t === Number.MAX_VALUE ? Date.now() / 1000 : g.t;
+  if (fresh) inboxShut.delete(key);
+  const ago = g.t === Number.MAX_VALUE ? 'waiting to be sent' : now > 0 ? agoSaid(now * 1000).replace(/ \(.*\)$/, '') : '';
+  const sub = [g.album ? g.by : 'artist', countOf(g.tracks.length, 'track'), g.last < g.tracks.length ? `${g.last} added ${ago}` : ago, fresh ? `${fresh} just added` : ''].filter(Boolean).join(' · ');
+  const det = foldPanel({
+    key, opened: inboxGroupOpen, sign: KIND_ICONS.audio, name: g.name, sub,
+    cover: async () => { for (const it of g.tracks.slice(0, 4)) { const u = await fileThumb(it.path).catch(() => ''); if (u) return u; } return ''; },
+    extras: [playBtn('play', g.album ? 'Play the album in its order' : 'Play these, the latest first', () => playInOrder(g.tracks))],
+    go: (e) => openDoc(kindPath('music'), { pane, side: aside(e) }), goTitle: 'Open the Music page: its albums and artists',
+    fill: (d) => inboxFill(d, g.tracks, pane, article),
+  });
+  det.classList.add('inboxMusic');
+  det.dataset.music = g.album ? 'album' : 'artist';
+  if (fresh) det.classList.add('justAdded');
+  return det;
+}
 // The page's things (the latest first, `when` their time) as uploads: lists of things, the latest upload first. What is
 // still waiting to be sent is one upload of its own, before all.
+// An album's or an artist's item (inboxFolded) is an upload of its own.
 function inboxUploads(all, when) {
   const out = [];
   let cur = null, last = 0;
   for (const d of all) {
+    if (d.music) { out.push({ wait: false, music: d.music, items: [d] }); cur = null; continue; }
     const t = when(d), wait = t === Number.MAX_VALUE;
     // A lock's card (inboxBody: `{ lock, t }`) is an upload of its own, never joined with the files around it.
     if (d.lock) { out.push({ wait: false, items: [d] }); cur = null; last = t; continue; }
@@ -16648,9 +17079,10 @@ function inboxBody(article, pane, folder) {
   const raw = allDocs.filter(fresh), lockOfPath = anyLock() ? lockKeysOf(raw) : new Map();
   const locksHere = new Map();   // lock key → the latest time of its things
   for (const d of raw) { const k = lockOfPath.get(d.path); if (k) locksHere.set(k, Math.max(locksHere.get(k) || 0, isPending(d.path) ? Number.MAX_VALUE : d.changed || 0)); }
-  const all = [...asItems(raw.filter((d) => !lockOfPath.has(d.path) && !gateOf(d.path))), ...[...locksHere].map(([lock, t]) => ({ lock, t }))]
-    .sort((a, b) => when(b) - when(a));
-  article.append(el('p', 'sub', 'What reached the hub in the last two weeks, from any device, and what is in the inbox: the latest uploads first, each as the files sent together, then the rest by when it came. What a lock holds is one card for the lock.'));
+  const all = inboxFolded([...asItems(raw.filter((d) => !lockOfPath.has(d.path) && !gateOf(d.path))), ...[...locksHere].map(([lock, t]) => ({ lock, t }))]
+    .sort((a, b) => when(b) - when(a)), when);
+  const whenOf = (d) => (d.music ? d.music.t : when(d));
+  article.append(el('p', 'sub', 'What reached the hub in the last two weeks, from any device, and what is in the inbox: the latest uploads first, each as the files sent together (the tracks of an album or an artist as one, where the latest came), then the rest by when it came. What a lock holds is one card for the lock.'));
   const away = asideShown.on ? 0 : asItems(docs.filter((d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since || isPending(d.path) || wasJustAdded(d.path)) && !isFront(d.path) && !d.front && !d.made && !d.gallery && putAway(d.path))).length;
   if (away) article.append(asideNote(away, () => showDoc(pane, null, true)));
   if (!all.length) { article.append(el('p', 'empty', 'Nothing here yet. What is added with “add files”, or anywhere from any device, shows here.')); return; }
@@ -16668,10 +17100,12 @@ function inboxBody(article, pane, folder) {
   article.append(head, el('p', 'sub inboxHeadSub', countOf(latest.filter((u) => !u.wait).length, 'upload') + (latest.some((u) => u.wait) ? ', and what waits to be sent' : '') + ', the latest first'));
   let grid = null;
   for (const u of latest) {
+    if (u.music) { grid = null; article.append(inboxMusic(u.music, pane, article)); continue; }
     if (u.items.length > 1) { grid = null; article.append(inboxUpload(u, pane, when, article)); continue; }
     if (!grid) { grid = el('div', 'thumbs inboxLatest'); grid.style.setProperty('--card', cardSize() + 'px'); article.append(grid); }
     grid.append(u.items[0].lock ? inboxLockCard(u.items[0].lock, pane) : inboxCard(u.items[0], pane));
   }
+  inboxReadTracks(all);
   // The first of what was just added brought into sight, once (showUploaded); a redraw after leaves the scroll as it is.
   if (!justAdded.scrolled && justAdded.paths.size) {
     justAdded.scrolled = true;
@@ -16680,7 +17114,7 @@ function inboxBody(article, pane, folder) {
   // The rest by when it came (inboxPeriods): a line each, open to begin with at two rows of cards.
   const rest = ups.slice(INBOX_UPLOADS).flatMap((u) => u.items);
   if (!rest.length) return;
-  const periods = inboxPeriods(rest, when);
+  const periods = inboxPeriods(rest, whenOf);
   if (!newest) { periods.reverse(); for (const p of periods) p.items.reverse(); }
   const h = el('h2', 'inboxHead', 'Before that');
   h.dataset.part = 'earlier';
@@ -16720,13 +17154,19 @@ function inboxPeriods(items, when) {
   for (const d of items) { const k = of(when(d)); if (!by.has(k)) by.set(k, []); by.get(k).push(d); }
   return INBOX_PERIODS.filter(([k]) => by.has(k)).map(([k, name]) => ({ key: k, name, items: by.get(k) }));
 }
+// An album's or an artist's item in it is a line of its own inside it, over its cards (as the Music page's albums are
+// inside its Artists).
 function inboxPeriod(p, pane, article) {
-  const key = 'time:' + p.key, fresh = p.items.filter(inboxJustAdded).length;
+  const music = p.items.filter((x) => x.music).map((x) => x.music), items = p.items.filter((x) => !x.music);
+  const key = 'time:' + p.key, fresh = items.filter(inboxJustAdded).length + music.reduce((n, g) => n + musicFresh(g), 0);
   if (fresh) inboxShut.delete(key);
   const det = foldPanel({
     key, opened: inboxGroupOpen, sign: CLOCK_SIGN, name: p.name,
-    sub: countOf(p.items.length, 'file') + (fresh ? ` · ${fresh} just added` : ''),
-    fill: (d) => inboxFill(d, p.items, pane, article),
+    sub: [items.length ? countOf(items.length, 'file') : '', music.length ? countOf(music.filter((g) => g.album).length, 'album') : '', music.some((g) => !g.album) ? countOf(music.filter((g) => !g.album).length, 'artist') : ''].filter((x) => x && !/^0 /.test(x)).join(' · ') + (fresh ? ` · ${fresh} just added` : ''),
+    fill: (d) => {
+      if (music.length) { const inner = el('div', 'panels kindIn inboxMusicIn'); inner.append(...music.map((g) => inboxMusic(g, pane, article))); d.append(inner); }
+      if (items.length) inboxFill(d, items, pane, article);
+    },
   });
   det.classList.add('inboxPeriod');
   det.dataset.period = p.key;
@@ -17806,6 +18246,7 @@ async function afterTakenOff(paths) {
   }
   const gone = (p) => paths.some((x) => p === x || p.startsWith(x + '/'));
   if (queue.some(gone) || unshuffled.some(gone)) { queue = queue.filter((p) => !gone(p)); unshuffled = unshuffled.filter((p) => !gone(p)); saveQueue(); }
+  vforget(gone);
   for (let i = state.panes.length - 1; i >= 0; i--) for (const t of [...(state.panes[i]?.tabs || [])]) if (gone(t)) await closeTab(i, t);
 }
 function askReplaceOthers(d, members) {
@@ -27291,6 +27732,81 @@ async function applyChanges() {
     renderTabs(i);
     await showDoc(i, null, true);
     if (i === state.active) renderOutline();
+  }
+}
+
+// The search's refresh (seekRefresh): what applyChanges does for the files the hub names, done for everything at one
+// press. What waits here is sent first (flush, as cameBack does), then the settings (the tags, the collections, the
+// sheets with them), the list, the notes, the details and the sets of the same bytes (both through loadDocs), the
+// affirmations and the apps' own files (appsNet) are taken again from the hub, and what is drawn is drawn again in
+// place: the file list, the search, and every pane showing a page the reader draws or a document whose `changed` moved
+// (kept where it was scrolled to). A document that did not change, an app, the console and the player are left as they
+// are, so nothing being read, typed or played is lost. With the hub out of reach nothing is taken away: the lists stay
+// the copies on this device, and it says so (`.wait`). The live line (listen) is opened again if it had closed.
+function sayRefresh(text, wait = false) {
+  clearTimeout(refreshSaidTimer);
+  seekSaid.textContent = text;
+  seekSaid.classList.toggle('wait', wait);
+  seekSaid.hidden = !text;
+  if (text && !wait) refreshSaidTimer = setTimeout(() => sayRefresh(''), 8000);
+}
+const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+async function refreshHub() {
+  if (refreshing) return;
+  refreshing = true;
+  seekRefresh.classList.add('busy');
+  seekRefresh.disabled = true;
+  seekRefresh.setAttribute('aria-busy', 'true');
+  sayRefresh('Looking at the hub…');
+  try {
+    const before = new Map(allDocs.filter((d) => !d.made && !d.pendingAt).map((d) => [d.path, d.changed || 0]));
+    await probe();   // one look first: known to be away, an answer brings it back (setOnline → cameBack); thought in reach, no answer says so
+    if (!net.online) return sayRefresh('⚠ The hub is not reachable. Showing what is kept on this device; what you add here is sent when it answers.', true);
+    await flush();
+    const rest = () => JSON.stringify({ ...config, tags: 0, groups: 0, collections: 0 }), was = rest();
+    await loadConfig();
+    const settings = rest() !== was;
+    groupsChanged(); collectionsChanged(); sheetsChanged(); thumbsOffChanged(); folderPicksChanged(); autoKeepChanged(); alikeIdx = null;
+    const fromHub = await loadDocs();
+    if (!fromHub || !net.online) return sayRefresh('⚠ The hub stopped answering part way. Showing what is kept on this device.', true);
+    await loadNotes({ quiet: true });
+    loadSame(true);
+    syncAffirmations();
+    appsNet(true);
+    if (!hub.url && (!events || events.readyState === EventSource.CLOSED)) listen();
+    let added = 0, changed = 0;
+    const now = new Set();
+    for (const d of allDocs) {
+      if (d.made || d.pendingAt) continue;
+      now.add(d.path);
+      if (!before.has(d.path)) added++;
+      else if (before.get(d.path) !== (d.changed || 0)) changed++;
+    }
+    let gone = 0;
+    for (const p of before.keys()) if (!now.has(p)) gone++;
+    if (!editing) {
+      if (settings) await locksChanged();
+      else for (let i = 0; i < state.panes.length; i++) {
+        const p = state.panes[i].active, d = p && docOf(p), app = p && hubAppOf(p);
+        if (!p || p === CONSOLE || p === MOVEOVER || isAudio(p) || (app && !app.drawn)) continue;
+        const drawn = !d || d.gallery || d.made || isCollPath(p);   // a page the reader draws from the list, or one gone from it
+        if (!drawn && before.get(p) === (d.changed || 0)) continue;
+        renderTabs(i);
+        await showDoc(i, null, true);
+        if (i === state.active) renderOutline();
+      }
+    }
+    if (finding && !findTag && finding.length >= 3) runFind(); else drawFound();
+    if (!seekEl.hidden) drawNow();
+    const parts = [added && plural(added, 'new file'), changed && `${changed} changed`, gone && `${gone} removed`].filter(Boolean);
+    sayRefresh(parts.length ? `Up to date: ${parts.join(', ')}.` : 'Up to date: nothing new on the hub.');
+  } catch (e) {
+    sayRefresh(e?.offline ? '⚠ The hub is not reachable. Showing what is kept on this device.' : '⚠ Could not refresh: ' + (e?.message || e), true);
+  } finally {
+    refreshing = false;
+    seekRefresh.classList.remove('busy');
+    seekRefresh.disabled = false;
+    seekRefresh.removeAttribute('aria-busy');
   }
 }
 

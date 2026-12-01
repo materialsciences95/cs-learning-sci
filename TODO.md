@@ -18,6 +18,51 @@ Asked: "On desktop, when user uses ctrl + or - zoom with native browser controls
 - [ ] A note's code block in the notes panel is 13px (`.note .text pre`): the notes panel does not follow the reader's text size at all, so it is left as it is
 - [ ] Not tried in Safari or on Windows
 
+## The inbox: an album's or an artist's tracks as one line (1 December 2026, asked; `REVIEW.md` 244)
+
+Asked: "Albums shown in inbox if their metadata says they're an album or an artist, can be grouped together, not all individual tracks - if its adding to an already existing artist/album artist/album, then pull it up to be its latest palce in the inbox".
+
+- [x] A track on the inbox's page whose details name an album is one item with every track of that album the hub lists (album artist, else artist, and album, as `albumsOf` tells them apart), outside the inbox too, in the album's order; one with an artist and no album, with that artist's tracks that name no album, the latest first (`inboxFolded`, `musicKeyOf` in `app.js`). A song in two formats is one track (`songOf`/`songFile`), the same bytes at two paths one (`sameKey`). A group of one track stays a card.
+- [x] It stands where its latest file came (a track added to an album already on the hub pulls the album up there), worked out from every file of it, a second format too; it is one upload under Latest (`inboxUploads`), and under "Before that" a line inside its time's line (`inboxPeriod`, `.inboxMusicIn`). Its line (`inboxMusic`, `details.inboxMusic[data-music=album|artist]`): picture, name, whose, how many tracks, how many came with the latest ("1 added 30 minutes ago"), "play" in its order, "open" to the Music page, two rows and "show N more"; opened and marked when it holds something just added (`musicFresh`).
+- [x] Details not read yet name nothing, so the inbox's page reads them for what came in the last two weeks while it is open (`inboxReadTracks`: `readAllDetails` with `whileOpen` a function, at most `INBOX_READ_MOST` = 300 a visit, stopping when the page is left), and `detailsChanged` draws the inbox's page again.
+- [x] `npm run test:offline` part `inboxmusic` (the hub's process stopped; a phone's size and as an iPhone).
+- [ ] Not seen on the iPhone or in WebKit. Not decided: whether an artist's group should bring in the artist's tracks already on the hub that are on albums (it does not: only those with no album).
+
+## A refresh in the search (1 December 2026, asked; `REVIEW.md` 242)
+
+"Button on the search mode modal to refresh icon, that reloads any uploads/updates to the server files any other device has made etc, without doing an app reload."
+
+- [x] `#seekRefresh` on the search's first line, before the gear; `refreshHub` in `app.js` takes the hub's settings, list, notes, details, sets, affirmations and apps' files again and draws in place what they change (panes kept where they were scrolled to; an unchanged document, an app, the console and the player left alone).
+- [x] Said under the box (`#seekSaid`): what was new, changed or removed; with the hub out of reach, in amber, and nothing taken away.
+- [x] `npm run test:offline`, part `refresh` (phone, iPhone user agent; the hub's process stopped for its second half).
+- [ ] Seen on the iPhone (a page woken from sleep, the button pressed).
+- [ ] A check that a document open in a pane and changed elsewhere is drawn again by the press.
+
+## Videos: their own queue, looping, picture in picture (1 December 2026, asked; `REVIEW.md` 243)
+
+Asked: "Video queuing in separate, allow PIP with seamless transition, and allow looping vids indiviudally and looping the queue by default".
+
+- [x] A queue for videos apart from the music's (`vqueue`, `vqueue:<root>`): the queue button, "Play next", "Add last", up, down, ⋯, "clear"; a video in the music's queue moved to it once.
+- [x] The video queue loops by default (`vloopQueue`; off: it stops at its end).
+- [x] One video looped by itself, kept per video on the device (`vloops`, the element's `loop`).
+- [x] Picture in picture on the one video element (standard API, or WebKit's presentation mode), carried across pages and back with no restart; leaving a playing video puts it there by itself, or "Sound only" (`view.videoPip`).
+- [x] The video queue under the video and in every player, the phone's sheet too (`drawVideoQueue`).
+- [x] `npm run test:video` (CI), with the hub's process stopped.
+- [ ] Seen on the iPhone: Safari's presentation mode in the home-screen app, PiP when leaving a page or going to the home screen, offline. Not tried in any WebKit.
+- [ ] Shuffle for the video queue, and saving it as a tag, if wanted (the music's have both).
+- [ ] With nothing queued a video stops at its end, as before; going on through its folder could be added if asked.
+## Documents on plain paper when "pages in theme" is off (1 December 2026, asked; `REVIEW.md` 241)
+
+Asked: "if pages in theme isn't checked, then markdown docs and the like etc should be in white or black background (Like dim theme) with user toggle for light or night theme".
+
+- [x] `page-light` (white, near-black ink, a plain blue link) and `page-night` (Dim's values) in `hub/index.html`, not in the theme menu; `.body[data-theme^="page-"]` draws the pane's body in them.
+- [x] `paintPlain`, `plainOf` in `app.js`: with `view.pages` off, the pane's body takes one when `drawDoc` marks what it draws as text (`v.plain`: markdown, Word, text and source, a book's pages; not a front page). Called from `drawDoc` and from `dressBooks` (theme, view and contrast changes), so a book's page takes the colours through `dressBook`'s probe; high contrast over it (`hcDress`); Your colour's cloth cut away over it (`drapeRegion`).
+- [x] Light or night follows the pane's theme until chosen: "night pages" (`#plainToggle`, beside "pages in theme", in the settings and ⌘8; there only while that is off) or, on a computer, ◐ over the full screen while such a page is in front (`plainFront`, `paintBareTheme`). Kept on the device (`view.plainNight`), as `view.pages` is; not sent with the look.
+- [x] "pages in theme"'s title says what it does to documents now.
+- [x] Checked: `test:offline` part `plain` (a phone, as an iPhone, a computer; kept, then the hub's process stopped), `test:scale`. The whole browser suite: 2 of 127 fail, "documents full screen on a phone" and "YouTube Shelf", and fail the same on the joint branch before this change; "panel themes" now turns "pages in theme" on first, since its titles are a document's. The whole offline suite: `plain`, `kept`, `word`, `own` and the rest pass; what fails (`seek`, `auto`, `held`, `back`, and `keys` and `focus`, known: REVIEW 218) fails the same on the joint branch before this change, run part by part on both.
+- [ ] Seen on the iPhone or in WebKit.
+- [ ] Maybe: a third state for "night pages", "as the theme" again, once chosen (now only a reload of the device's settings gives it back). And whether PDFs should follow the same switch (they keep their own light or dark).
+
 ## Word documents (.docx) read as any finished document (1 December 2026, asked; `REVIEW.md` 240)
 
 Asked: "Can this read docx? I want to build that support, same as any other type of finished doc". Before this a `.docx` uploaded fine and lay on the hub's disk, but the list left it out (`listed` in `hub.cpp` took text, code, media, PDF and EPUB only), so the reader never showed it: no line, no card, no page, no search, no notes.
