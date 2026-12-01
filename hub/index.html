@@ -1532,7 +1532,9 @@
   details.inboxFolder .fwords small { font: var(--fs-xs, 12px) var(--head); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   details.inboxFolder .fopen { flex: none; min-height: 32px; padding: 4px 10px; font: 12px var(--head); }
   details.inboxFolder > .thumbs { padding: 8px 8px 0; }
-  details.inboxFolder > .inboxMore { margin: 0 8px 8px; }   /* "show N more" under a collection's or a tag's two rows on the inbox's page */
+  details.inboxFolder > .inboxMore { margin: 0 8px 8px; }   /* "show N more" under an upload's or a time's two rows on the inbox's page */
+  article h2.inboxHead { margin: 24px 0 8px; font-size: var(--fs-l); }   /* the inbox's page: "Latest", "Before that" (1 December 2026) */
+  article h2.inboxHead + p.inboxHeadSub { margin: -4px 0 8px; }
   /* The same panel on the front page (a folder, a collection: folderPanel, collectionPanel in app.js): its keep and play
      buttons in the line, after "open"; a collection's tags under its cards. */
   details.inboxFolder > summary > :is(.keepB, .playB) { flex: none; width: 40px; height: 40px; padding: 10px; border-radius: 50%; }
@@ -1880,7 +1882,7 @@
   .pdfpage { position: relative; width: calc(var(--zoom, 1) * 100%); max-width: calc(var(--zoom, 1) * 1100px); margin: 0 auto 8px; background: #fff; }
   .pdfpage canvas { display: block; width: 100%; height: 100%; }
   /* a dark theme: a page the engine recoloured is in the theme's colours already, pictures untouched; any other is turned inside out */
-  .pdfwrap.night .pdfpage:not(.recoloured) { filter: invert(1) hue-rotate(180deg); }
+  .pdfwrap.night .pdfpage:not(.recoloured):not(.asPhoto) { filter: invert(1) hue-rotate(180deg); }   /* a scan's page as photographed is never turned (scanLooksOf) */
   .viewbar .pdfwhere { flex: none; color: var(--muted); }
   .viewbar button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
   .linksAsk { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 16px 24px; font: 14px/1.45 var(--head); }
@@ -1920,7 +1922,7 @@
   body.offline .pinB .dot { background: var(--off); }
   #itemMenu button { text-align: left; padding: 8px 10px; border: 0; border-radius: var(--r-ctl); background: none; color: inherit; font: 14px var(--head); cursor: pointer; }
   @media (pointer: coarse) { #itemMenu button { padding: 12px 12px; font-size: 16px; } }
-  #itemMenu button:hover, #itemMenu button:focus-visible { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  #itemMenu button:hover, #itemMenu button:focus-visible, #itemMenu button.cur { background: color-mix(in srgb, var(--accent) 14%, transparent); }
   /* "Open", a menu's first line, stands out: heavier, and a rule between it and the rest (14 November 2026). */
   #itemMenu button.main { font-weight: 700; border-bottom: 1px solid var(--rule); border-radius: var(--r-ctl) var(--r-ctl) 0 0; margin-bottom: 4px; }
   #itemMenu button.off { color: var(--muted); cursor: default; background: none; }   /* greyed out: cannot be done on this device, the reason under it */

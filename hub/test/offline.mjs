@@ -6,11 +6,11 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=lockaway,internallinks,chooser,scanned,edited,added,heldup,kept,linked,pinned,sheets,collection,tags,nested,groups,inboxgroups,seek,kinds,names,authors,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
+// HUB_TEST_ONLY=lockaway,internallinks,chooser,scanned,edited,added,heldup,kept,linked,pinned,sheets,collection,tags,nested,groups,inboxgroups,seek,kinds,names,authors,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,word,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createHash, pbkdf2Sync } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -941,6 +941,10 @@ async function scanned(name, userAgent) {
     await p.goto(base + '/?doc=' + encodeURIComponent('inbox/Offline scan.pdf'));
     await until(() => document.querySelector('.pdfpage canvas') && /hash table/i.test(document.querySelector('.pdftext')?.textContent || ''), null, 30000);
     check(true, 'with the hub off, after a reload, the scanned PDF opens and its recognised words are its text');
+    // A page as photographed (a new page's default) is drawn as it is, sharpened, never recoloured or turned inside out
+    // (scanLooksOf; 1 December 2026: blocky dark patches over a photographed page under a dark theme).
+    const look = await until(() => { const h = document.querySelector('.pdfpage'); return h?.querySelector('canvas') && h.classList.contains('asPhoto') && { recoloured: h.classList.contains('recoloured'), filter: getComputedStyle(h).filter }; }, null, 15000).then((x) => x.jsonValue()).catch(() => null);
+    check(look && !look.recoloured && look.filter === 'none', `with the hub off, a scan's page as photographed is drawn as it is, not in the theme's colours (${JSON.stringify(look)})`);
   } catch { check(false, 'with the hub off, after a reload, the scanned PDF opens and its recognised words are its text  [' + ((await p.evaluate(() => document.getElementById('panes')?.innerText.slice(0, 160)).catch(() => '')) || '').replace(/\s+/g, ' ') + ']'); }
 
   // Page after page, still with the hub off (14 November 2026): a photo from "Take a photo" is shown by itself with
@@ -993,6 +997,10 @@ async function scanned(name, userAgent) {
   check(stepMade?.length === 2 && stepMade.every((x) => x.clean === 'none' && x.own), `its pages as photographed, each its own photo as taken, not held twice (${JSON.stringify(stepMade)})`);
   const offline = onHub('Offline scan.pdf') ? await pdfWords(join(ws, 'inbox', 'Offline scan.pdf')) : { n: 0, text: '' };
   check(offline.n === 2 && /next free slot/i.test(offline.text), `once the hub is back, the PDF scanned offline is on it, with its words (${offline.n} pages)`);
+  // From the hub, not kept here: the recipe read by a few requests for its pieces, the page as photographed as it is.
+  await p.goto(base + '/?doc=' + encodeURIComponent('inbox/Online scan.pdf'));
+  const fromHub = await until(() => { const h = document.querySelector('.pdfpage'); return h?.querySelector('canvas') && { photo: h.classList.contains('asPhoto'), recoloured: h.classList.contains('recoloured') }; }, null, 30000).then((x) => x.jsonValue()).catch(() => null);
+  check(fromHub?.photo && !fromHub.recoloured, `from the hub, a scan's page as photographed is drawn as it is (${JSON.stringify(fromHub)})`);
   await ctx.close();
   await stopHub();
   rmSync(join(ws, 'inbox'), { recursive: true, force: true });
@@ -1816,13 +1824,18 @@ async function inboxGroupsOff(name, userAgent) {
   rmSync(join(work, 'state'), { recursive: true, force: true });
   rmSync(join(ws, 'inbox'), { recursive: true, force: true });
   mkdirSync(join(ws, 'inbox', 'pack'), { recursive: true });
-  const TRIP = Array.from({ length: 12 }, (_, i) => `trip-${String(i + 1).padStart(2, '0')}`);
-  for (const [f, t] of [...TRIP.map((x) => [x, x]), ['read-me', 'Read me'], ['loose', 'Loose'], ['pack/one', 'One'], ['pack/two', 'Two']]) writeFileSync(join(ws, 'inbox', f + '.md'), `# ${t}\n\nIn the inbox.\n`);
+  // Uploads, by their files' times (the hub's `changed`), set ahead of the workspace's own files (written as the checks
+  // began: one upload of its own, Today): one file, twelve tagged #trip, a folder of two, five files on their own an
+  // hour apart: eight uploads, Latest. Before them the workspace's files, then two files three days ago (Earlier this
+  // week, whatever the hour) and one ten days ago (Earlier).
+  const now = Date.now() / 1000, top = now + 9 * 3600, TRIP = Array.from({ length: 12 }, (_, i) => `trip-${String(i + 1).padStart(2, '0')}`);
+  const files = [['loose', top - 300], ...TRIP.map((x, i) => [x, top - 1800 - i * 5]), ['pack/one', top - 7200], ['pack/two', top - 7210],
+    ...[1, 2, 3, 4, 5].map((i) => [`single-${i}`, top - 7200 - i * 3600]), ['week-1', now - 3 * 86400], ['week-2', now - 3 * 86400 - 60], ['old-1', now - 10 * 86400]];
+  for (const [f, t] of files) { const p = join(ws, 'inbox', f + '.md'); writeFileSync(p, `# ${f}\n\nIn the inbox.\n`); utimesSync(p, t, t); }
   await startHub();
   const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
   const was = await fetch(base + '/api/config').then((r) => r.json());
   await json('/api/config', 'PUT', { tags: [...(was.tags || []).filter((g) => g.tag !== 'trip'), { tag: 'trip', ts: Date.now(), items: TRIP.map((x) => ({ label: x, target: `inbox/${x}.md` })) }] });
-  await json('/api/config', 'PUT', { collections: [...(was.collections || []).filter((c) => c.id !== 'cInbox'), { id: 'cInbox', name: 'To read', ts: Date.now(), items: [{ target: 'inbox/read-me.md' }] }] });
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
   ctx.setDefaultTimeout(15000);
   const p = await ctx.newPage();
@@ -1832,17 +1845,20 @@ async function inboxGroupsOff(name, userAgent) {
   const shot = async (file) => { if (shots) await p.screenshot({ path: join(shots, file) }); };
   const page = () => p.evaluate(() => {
     const a = document.querySelector('#panes .pane.active article');
-    const line = (q) => {
-      const s = a?.querySelector(q), d = s?.parentElement;
+    const line = (s) => {
+      const d = s?.parentElement;
       if (!s) return null;
       const cards = [...d.querySelectorAll('.thumb[data-path]')], cols = new Map();
       for (const c of cards) { const x = Math.round(c.getBoundingClientRect().left); cols.set(x, (cols.get(x) || 0) + 1); }
       return { sub: s.querySelector('.fwords small')?.textContent || '', name: s.querySelector('.fwords b')?.textContent || '', open: d.open, cards: cards.map((t) => t.dataset.path), perCol: [...cols.values()], more: d.querySelector('.inboxMore')?.textContent || '' };
     };
+    // The page in order: its headings, its lines (by name) and its loose cards (by path).
+    const order = [...(a?.querySelectorAll(':scope > h2.inboxHead, :scope > details.inboxFolder > summary, :scope > .thumbs > .thumb[data-path]') || [])]
+      .map((x) => (x.matches('h2') ? 'h2:' + x.textContent : x.matches('summary') ? 'line:' + x.querySelector('.fwords b').textContent : x.dataset.path.replace(/^inbox\//, '').replace(/\.md$/, '')))
+      .map((x) => x.replace(/^line:Yesterday$/, 'line:Today'));   // the workspace's own files, written as the checks began: yesterday only just after midnight
     return {
-      trip: line('details.inboxFolder > summary[data-chip="trip"]'), coll: line('details.inboxFolder > summary[data-path="collection:cInbox/"]'),
-      folders: a?.querySelectorAll('details.inboxFolder > summary[data-folder]').length ?? -1,
-      alone: [...(a?.querySelectorAll(':scope > .thumbs > .thumb[data-path]') || [])].map((t) => t.dataset.path).filter((x) => x.startsWith('inbox/')).sort(),
+      order, trip: line(a?.querySelector('details.inboxUpload > summary[data-chip="trip"]')), pack: line(a?.querySelector('details.inboxUpload > summary[data-folder="inbox/pack"]')),
+      week: line(a?.querySelector('details.inboxPeriod[data-period="week"] > summary')), earlier: line(a?.querySelector('details.inboxPeriod[data-period="earlier"] > summary')),
     };
   });
   try {
@@ -1856,26 +1872,26 @@ async function inboxGroupsOff(name, userAgent) {
     await start('inbox/');
     await until(() => document.querySelector('#panes .pane.active summary[data-chip="trip"] ~ .thumbs .thumb[data-path]'), null, 20000).catch(() => {});
     let o = await page();
+    const want = ['h2:Latest', 'loose', 'line:#trip', 'line:pack', 'single-1', 'single-2', 'single-3', 'single-4', 'single-5', 'h2:Before that', 'line:Today', 'line:Earlier this week', 'line:Earlier'];
+    check(o.order.join('|') === want.join('|'), `"Latest", its eight uploads the latest first (a file alone a card, more a line), then "Before that" by when (${o.order.join(' | ')})`);
     const shown = o.trip?.cards.length || 0, left = Number(/^show (\d+) more$/.exec(o.trip?.more || '')?.[1] || 0);
-    check(o.trip && o.trip.name === '#trip' && /^12 things/.test(o.trip.sub) && o.trip.open, `the twelve things under #trip are one line, open to begin with (${JSON.stringify(o.trip && { sub: o.trip.sub, open: o.trip.open })})`);
+    check(o.trip && /^12 files/.test(o.trip.sub) && o.trip.open, `the twelve files sent together under #trip are one line, open to begin with (${JSON.stringify(o.trip && { sub: o.trip.sub, open: o.trip.open })})`);
     check(shown > 0 && shown < 12 && Math.max(...o.trip.perCol) === 2 && shown === 2 * o.trip.perCol.length && shown + left === 12, `opened, two rows of its cards, as many as the width holds, and "show N more" for the rest (${shown} shown in columns ${JSON.stringify(o.trip.perCol)}, "${o.trip.more}")`);
-    check(o.coll && o.coll.name === 'To read' && /^Collection · 1 thing/.test(o.coll.sub) && o.coll.open && o.coll.cards.join('|') === 'inbox/read-me.md' && !o.coll.more, `what is in a collection is under its line, open, a line even for one (${JSON.stringify(o.coll)})`);
-    check(o.folders === 0 && o.alone.join('|') === 'inbox/loose.md|inbox/pack/one.md|inbox/pack/two.md', `what has no tag and no collection is loose, a card each, its folder or not (${o.folders} folder lines; ${o.alone.join(', ')})`);
-    await p.evaluate(() => document.querySelector('#panes .pane.active summary[data-path="collection:cInbox/"]')?.scrollIntoView());
-    await shot('inbox-groups-two-rows-server-off-phone.png');
+    check(o.pack?.open && /^2 files/.test(o.pack.sub) && o.pack.cards.sort().join('|') === 'inbox/pack/one.md|inbox/pack/two.md', `two files sent together in a folder are a line named by it (${JSON.stringify(o.pack)})`);
+    check(o.week?.open && o.week.cards.join('|') === 'inbox/week-1.md|inbox/week-2.md' && o.earlier?.open && o.earlier.cards.join('|') === 'inbox/old-1.md', `before Latest, by when, each open, the latest first (${o.week?.cards.join(', ')}; ${o.earlier?.cards.join(', ')})`);
+    await shot('inbox-latest-server-off-phone.png');
+    await p.evaluate(() => document.querySelector('#panes .pane.active h2.inboxHead[data-part="earlier"]')?.scrollIntoView());
+    await shot('inbox-by-time-server-off-phone.png');
     await p.evaluate(() => document.querySelector('#panes .pane.active summary[data-chip="trip"] ~ .inboxMore').click());
     o = await page();
     check(o.trip.cards.length === 12 && !o.trip.more && new Set(o.trip.cards).size === 12, `"show N more" brings the rest into the same run of cards (${o.trip.cards.length})`);
-    const marks = await p.evaluate(() => ({
-      tag: document.querySelector('#panes .pane.active summary[data-chip="trip"] ~ .thumbs .thumb[data-path="inbox/trip-01.md"]')?.dataset.tag,
-      inColl: document.querySelector('#panes .pane.active summary[data-path="collection:cInbox/"]')?.parentElement.dataset.inColl,
-      item: document.querySelector('#panes .pane.active summary[data-path="collection:cInbox/"] ~ .thumbs .thumb')?.dataset.item,
-    }));
-    check(marks.tag === 'trip' && marks.inColl === 'cInbox' && marks.item === 'inbox/read-me.md', `a card under the tag can be taken out from under it, one in the collection removed from it, from its menu (${JSON.stringify(marks)})`);
-    await p.evaluate(() => document.querySelector('#panes .pane.active summary[data-path="collection:cInbox/"] ~ .thumbs .thumb').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 100, clientY: 400 })));
-    const menu = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
-    check(menu[0] === 'Open' && menu.at(-1) === 'Remove from collection “To read”', `its menu begins with "Open" and ends with the way out of the collection (${menu[0]} … ${menu.at(-1)})`);
-    await p.keyboard.press('Escape');
+    const tagged = await p.evaluate(() => document.querySelector('#panes .pane.active summary[data-chip="trip"] ~ .thumbs .thumb[data-path="inbox/trip-01.md"]')?.dataset.tag);
+    check(tagged === 'trip', `a card under the tag's line can be taken out from under it, from its menu (${tagged})`);
+    // The order switch turns "Before that" around, never Latest.
+    await p.evaluate(() => document.querySelector('#panes .pane.active .listBar .sortDir')?.click());
+    await until(() => [...document.querySelectorAll('#panes .pane.active article > details.inboxPeriod')].map((d) => d.dataset.period).join() === 'earlier,week', null, 5000).catch(() => {});
+    o = await page();
+    check(o.order.slice(0, 3).join('|') === 'h2:Latest|loose|line:#trip' && o.order.slice(-3).join('|') === 'line:Earlier|line:Earlier this week|line:Today' && o.week?.cards.join('|') === 'inbox/week-2.md|inbox/week-1.md', `the oldest first turns the times around, Latest staying the latest first (${o.order.join(' | ')})`);
     await p.evaluate(() => document.querySelector('#panes .pane.active summary[data-chip="trip"] .fwords').click());
     o = await page();
     check(!o.trip.open, 'pressed, its line closes');
@@ -1887,9 +1903,8 @@ async function inboxGroupsOff(name, userAgent) {
   } finally {
     await ctx.close();
     await startHub();
-    const now = await fetch(base + '/api/config').then((r) => r.json());
-    await json('/api/config', 'PUT', { tags: (now.tags || []).filter((g) => g.tag !== 'trip') });
-    await json('/api/config', 'PUT', { collections: (now.collections || []).filter((c) => c.id !== 'cInbox') });
+    const cfg = await fetch(base + '/api/config').then((r) => r.json());
+    await json('/api/config', 'PUT', { tags: (cfg.tags || []).filter((g) => g.tag !== 'trip') });
     await stopHub();
     rmSync(join(ws, 'inbox'), { recursive: true, force: true });
   }
@@ -4185,6 +4200,11 @@ async function keysOff(name) {
       const third = await p.evaluate(() => document.activeElement?.textContent || '');
       await p.keyboard.press('ArrowUp');
       const second = await p.evaluate(() => document.activeElement?.textContent || '');
+      // With Ctrl (⌘) still held from the key that opened it, as a hand does (1 December 2026: the arrows did nothing so,
+      // and Ctrl+← was back).
+      await p.keyboard.down('Control'); await p.keyboard.press('ArrowDown'); await p.keyboard.press('ArrowLeft'); await p.keyboard.up('Control');
+      const held = await p.evaluate(() => [document.activeElement?.textContent || '', document.getElementById('itemMenu').hidden]);
+      check(/^Scan/.test(held[0]) && !held[1], `  and with Ctrl still held: ↓ then ← back to the same line, the menu up, nothing else done (${JSON.stringify(held)})`);
       await p.keyboard.press('End');
       const last = await p.evaluate(() => document.activeElement?.textContent || '');
       await p.keyboard.press('ArrowDown');
@@ -5036,6 +5056,127 @@ async function internalLinksOff(phoneMode) {
     rmSync(join(ws, 'Shut'), { recursive: true, force: true });
   }
 }
+// A Word document (1 December 2026, asked: "Can this read docx? I want to build that support, same as any other type of
+// finished doc"; server-cpp/src/docx.hpp). Made here as Word writes one (a zip of WordprocessingML, stored), with a
+// title, a heading, bold and italic, a bulleted and a numbered list, a table with cells joined across, a picture, a
+// link and a footnote. Opened on a phone with the hub up: drawn in the reader's column, a note's highlight on its words,
+// its picture shown, found by the hub's search; kept from its ⋯ menu (the page and its picture read back from this
+// device's storage); then the hub's process stopped and the document opened again from there, picture and highlight too.
+function crc32(buf) {
+  let c, crc = 0xffffffff;
+  for (const b of buf) { c = (crc ^ b) & 0xff; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; crc = (crc >>> 8) ^ c; }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+function zipStored(files) {   // [[name, Buffer]]: each stored as it is (method 0), as a zip may
+  const parts = [], dir = [];
+  let at = 0;
+  for (const [name, data] of files) {
+    const n = Buffer.from(name), crc = crc32(data), head = Buffer.alloc(30);
+    head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(20, 4); head.writeUInt32LE(crc, 14); head.writeUInt32LE(data.length, 18); head.writeUInt32LE(data.length, 22); head.writeUInt16LE(n.length, 26);
+    const cen = Buffer.alloc(46);
+    cen.writeUInt32LE(0x02014b50, 0); cen.writeUInt16LE(20, 4); cen.writeUInt16LE(20, 6); cen.writeUInt32LE(crc, 16); cen.writeUInt32LE(data.length, 20); cen.writeUInt32LE(data.length, 24); cen.writeUInt16LE(n.length, 28); cen.writeUInt32LE(at, 42);
+    parts.push(head, n, data);
+    dir.push(cen, n);
+    at += 30 + n.length + data.length;
+  }
+  const d = Buffer.concat(dir), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10); end.writeUInt32LE(d.length, 12); end.writeUInt32LE(at, 16);
+  return Buffer.concat([...parts, d, end]);
+}
+function wordDoc() {
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+  const p = (style, ...runs) => `<w:p>${style ? `<w:pPr>${style}</w:pPr>` : ''}${runs.join('')}</w:p>`, r = (t, props = '') => `<w:r>${props ? `<w:rPr>${props}</w:rPr>` : ''}<w:t xml:space="preserve">${t}</w:t></w:r>`;
+  const li = (num, t) => p(`<w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="${num}"/></w:numPr>`, r(t));
+  const cell = (t, span) => `<w:tc>${span ? `<w:tcPr><w:gridSpan w:val="${span}"/></w:tcPr>` : ''}${p('', r(t))}</w:tc>`;
+  const body = [
+    p('<w:pStyle w:val="Title"/>', r('Proofs in Word')),
+    p('', r('A passage from Word, with '), r('bold', '<w:b/>'), r(' and '), r('italic', '<w:i/>'), r(' words.'), `<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="1"/></w:r>`),
+    p('<w:pStyle w:val="Kop1"/>', r('Induction')),
+    li(1, 'a point'), li(1, 'another point'), li(2, 'the base case'), li(2, 'the step'),
+    `<w:tbl><w:tblPr/><w:tr><w:trPr><w:tblHeader/></w:trPr>${cell('Joined across', 2)}</w:tr><w:tr>${cell('left')}${cell('right')}</w:tr></w:tbl>`,
+    p('', `<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:docPr id="1" name="Picture 1" descr="a small red box"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:blipFill><a:blip r:embed="rIdPic"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`),
+    p('', r('See '), `<w:hyperlink r:id="rIdLink">${r('the site')}</w:hyperlink>`, r('.')),
+    `<w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>`,
+  ].join('');
+  const files = [
+    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'],
+    ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'],
+    ['word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W}><w:body>${body}</w:body></w:document>`],
+    ['word/_rels/document.xml.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdPic" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/><Relationship Id="rIdLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://outside.example/from-word" TargetMode="External"/></Relationships>'],
+    // A heading style whose id is not English (Dutch Word's "Kop1"), found by its name, as Word in any language names it.
+    ['word/styles.xml', `<?xml version="1.0" encoding="UTF-8"?><w:styles ${W}><w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/></w:style><w:style w:type="paragraph" w:styleId="Kop1"><w:name w:val="heading 1"/></w:style><w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/></w:style></w:styles>`],
+    ['word/numbering.xml', `<?xml version="1.0" encoding="UTF-8"?><w:numbering ${W}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/></w:lvl></w:abstractNum><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num></w:numbering>`],
+    ['word/footnotes.xml', `<?xml version="1.0" encoding="UTF-8"?><w:footnotes ${W}><w:footnote w:type="separator" w:id="-1">${p('', '<w:r><w:separator/></w:r>')}</w:footnote><w:footnote w:id="1">${p('', '<w:r><w:footnoteRef/></w:r>', r(' A footnote of its own.'))}</w:footnote></w:footnotes>`],
+  ].map(([n, t]) => [n, Buffer.from(t)]);
+  files.push(['word/media/image1.png', Buffer.from(PNG, 'base64')]);
+  return zipStored(files);
+}
+async function wordOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  mkdirSync(join(ws, 'word'), { recursive: true });
+  writeFileSync(join(ws, 'word', 'Proofs in Word.docx'), wordDoc());
+  const DOC = 'word/Proofs in Word.docx', PIC = DOC + '/word/media/image1.png';
+  await startHub();
+  const note = await (await fetch(base + '/api/notes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ doc: DOC, quote: 'A passage from Word', text: '' }) })).json();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  const record = (path) => p.evaluate(async (path) => { const { store, idb } = await import('/local.js'); const rec = await idb.get('docs', store.get('hub:config')?.root + '|' + path); return rec ? { text: typeof rec.text === 'string' ? rec.text.length : 0, blob: rec.blob?.size || 0 } : null; }, path);
+  const drawn = () => p.evaluate(() => {
+    const a = document.querySelector('#panes .pane.active article.md');
+    if (!a) return null;
+    const img = a.querySelector('img[data-path]');
+    return {
+      title: a.querySelector('h1')?.textContent, h1s: a.querySelectorAll('h1').length, bold: a.querySelector('strong')?.textContent, italic: a.querySelector('em')?.textContent,
+      bullets: a.querySelectorAll('ul > li').length, numbers: a.querySelectorAll('ol > li').length, joined: a.querySelector('table th[colspan="2"]')?.textContent,
+      pic: img ? { path: img.dataset.path, alt: img.alt, w: img.naturalWidth, src: (img.getAttribute('src') || '').slice(0, 5) } : null,
+      link: a.querySelector('a[href^="https://outside.example"]')?.textContent, mark: a.querySelector('mark[data-note]')?.textContent || '',
+      footnote: /A footnote of its own/.test(a.textContent), code: !!a.querySelector('pre code'),
+    };
+  });
+  const whole = (d) => d && d.title === 'Proofs in Word' && d.bold === 'bold' && d.italic === 'italic' && d.bullets === 2 && d.numbers >= 2 && d.joined === 'Joined across' && d.link === 'the site' && d.footnote && !d.code;
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    const listed = await (await fetch(base + '/api/docs')).json();
+    check((Array.isArray(listed) ? listed : listed.docs || []).some((d) => d.path === DOC), 'the hub lists the Word document as a document');
+    const found = await (await fetch(base + '/api/search?q=' + encodeURIComponent('base case'))).json();
+    check(found.some((h) => h.path === DOC && /base case/.test(h.text)), `the hub's search finds words inside it (${JSON.stringify(found.filter((h) => h.path === DOC))})`);
+    await start(DOC);
+    await until(() => document.querySelector('#panes .pane.active article.md h1') && document.querySelector('#panes .pane.active article.md img')?.naturalWidth > 0, null, 20000).catch(() => {});
+    let d = await drawn();
+    check(whole(d), `with the hub up, it is drawn in the reader's column: title, bold and italic, both lists, the table's joined cell, the link, the footnote (${JSON.stringify(d)})`);
+    check(d?.h1s === 2 && d?.pic?.path === PIC && d.pic.alt === 'a small red box' && d.pic.w > 0, `its heading in a style named in another language is a heading, and its picture is drawn from inside it (${JSON.stringify(d?.pic)})`);
+    for (let i = 0; i < 20 && !(d = await drawn())?.mark; i++) await p.waitForTimeout(250);
+    check(d?.mark === 'A passage from Word', `a highlight on its words is drawn there (“${d?.mark}”)`);
+    if (shots) await p.screenshot({ path: join(shots, 'word-server-on-phone.png') });
+    // Kept from its ⋯ menu: the page made from it and its picture, each read back from this device.
+    await p.tap('#mMore');
+    await until(() => !document.getElementById('itemMenu').hidden, null, 5000);
+    const keepLine = await p.evaluate(() => { const b = [...document.querySelectorAll('#itemMenu button')].find((x) => /^Keep on this device/.test(x.textContent)); b?.click(); return !!b; });
+    check(keepLine, 'its ⋯ menu offers "Keep on this device"');
+    let doc = null, pic = null;
+    for (let i = 0; i < 60 && !((doc = await record(DOC))?.text && (pic = await record(PIC))?.blob); i++) await p.waitForTimeout(250);
+    check(doc?.text > 0 && pic?.blob > 0, `kept: the page made from it, as text, and its picture beside it (${JSON.stringify({ doc, pic })})`);
+    await stopHub();
+    await start(DOC);
+    await until(() => document.querySelector('#panes .pane.active article.md h1'), null, 20000).catch(() => {});
+    for (let i = 0; i < 20 && !((d = await drawn())?.pic?.w > 0 && d.mark); i++) await p.waitForTimeout(250);
+    check(whole(d) && d.pic?.w > 0 && d.pic.src === 'blob:' && d.mark === 'A passage from Word', `with the hub's process stopped it opens from this device: the text, its picture from the copy here, the highlight (${JSON.stringify(d)})`);
+    if (shots) await p.screenshot({ path: join(shots, 'word-server-off-phone.png') });
+  } finally {
+    await ctx.close();
+    if (server.exitCode === null && server.signalCode === null) await stopHub();
+    rmSync(join(ws, 'word'), { recursive: true, force: true });
+    const nf = join(ws, 'notes', 'notes.json');   // its note taken away, so the parts after this one see the notes as they were
+    if (existsSync(nf)) { try { const all = JSON.parse(readFileSync(nf, 'utf8')); if (Array.isArray(all)) writeFileSync(nf, JSON.stringify(all.filter((n) => n.id !== note?.id && !String(n.doc || '').startsWith('word/')), null, 2)); } catch { /* left as it is */ } }
+  }
+}
 const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => { const yes = !only.length || only.includes(what); if (yes) mark(what); return yes; };
 try {
   if (runs('internallinks')) { await internalLinksOff(false); await internalLinksOff(true); }
@@ -5123,6 +5264,8 @@ try {
   if (runs('outline')) await outlineOff('[outline, as an iPhone] ', IPHONE);
   if (runs('own')) await ownOff('[your colour] ', null);
   if (runs('own')) await ownOff('[your colour, as an iPhone] ', IPHONE);
+  if (runs('word')) await wordOff('[a Word document] ', null);
+  if (runs('word')) await wordOff('[a Word document, as an iPhone] ', IPHONE);
   if (runs('room')) await outOfRoom();
 } catch (e) {
   results.push('FAIL  ' + e.message.split('\n')[0]);
