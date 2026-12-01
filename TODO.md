@@ -1,3 +1,15 @@
+## Documents on plain paper when "pages in theme" is off (1 December 2026, asked; `REVIEW.md` 241)
+
+Asked: "if pages in theme isn't checked, then markdown docs and the like etc should be in white or black background (Like dim theme) with user toggle for light or night theme".
+
+- [x] `page-light` (white, near-black ink, a plain blue link) and `page-night` (Dim's values) in `hub/index.html`, not in the theme menu; `.body[data-theme^="page-"]` draws the pane's body in them.
+- [x] `paintPlain`, `plainOf` in `app.js`: with `view.pages` off, the pane's body takes one when `drawDoc` marks what it draws as text (`v.plain`: markdown, Word, text and source, a book's pages; not a front page). Called from `drawDoc` and from `dressBooks` (theme, view and contrast changes), so a book's page takes the colours through `dressBook`'s probe; high contrast over it (`hcDress`); Your colour's cloth cut away over it (`drapeRegion`).
+- [x] Light or night follows the pane's theme until chosen: "night pages" (`#plainToggle`, beside "pages in theme", in the settings and ⌘8; there only while that is off) or, on a computer, ◐ over the full screen while such a page is in front (`plainFront`, `paintBareTheme`). Kept on the device (`view.plainNight`), as `view.pages` is; not sent with the look.
+- [x] "pages in theme"'s title says what it does to documents now.
+- [x] Checked: `test:offline` part `plain` (a phone, as an iPhone, a computer; kept, then the hub's process stopped), `test:scale`. The whole browser suite: 2 of 127 fail, "documents full screen on a phone" and "YouTube Shelf", and fail the same on the joint branch before this change; "panel themes" now turns "pages in theme" on first, since its titles are a document's. The whole offline suite: see below.
+- [ ] Seen on the iPhone or in WebKit.
+- [ ] Maybe: a third state for "night pages", "as the theme" again, once chosen (now only a reload of the device's settings gives it back). And whether PDFs should follow the same switch (they keep their own light or dark).
+
 ## Word documents (.docx) read as any finished document (1 December 2026, asked; `REVIEW.md` 240)
 
 Asked: "Can this read docx? I want to build that support, same as any other type of finished doc". Before this a `.docx` uploaded fine and lay on the hub's disk, but the list left it out (`listed` in `hub.cpp` took text, code, media, PDF and EPUB only), so the reader never showed it: no line, no card, no page, no search, no notes.

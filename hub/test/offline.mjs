@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=lockaway,internallinks,chooser,scanned,edited,added,heldup,kept,linked,pinned,sheets,collection,tags,nested,groups,inboxgroups,seek,kinds,names,authors,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,word,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
+// HUB_TEST_ONLY=lockaway,internallinks,chooser,scanned,edited,added,heldup,kept,linked,pinned,sheets,collection,tags,nested,groups,inboxgroups,seek,kinds,names,authors,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,word,plain,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -5177,6 +5177,95 @@ async function wordOff(name, userAgent) {
     if (existsSync(nf)) { try { const all = JSON.parse(readFileSync(nf, 'utf8')); if (Array.isArray(all)) writeFileSync(nf, JSON.stringify(all.filter((n) => n.id !== note?.id && !String(n.doc || '').startsWith('word/')), null, 2)); } catch { /* left as it is */ } }
   }
 }
+// Plain pages (1 December 2026, asked): with "pages in theme" off, a markdown document and a Word document are on plain
+// paper (white, or Dim's dark grey at night) whatever the theme; light or night follows the theme until "plain pages"
+// is pressed; the front page keeps the theme; "pages in theme" on gives the theme back; and all of it with the hub's
+// process stopped, from the copies kept here. `desk`: a computer, where ◐ over the full screen turns the page.
+async function plainOff(name, userAgent, desk) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  mkdirSync(join(ws, 'plain'), { recursive: true });
+  writeFileSync(join(ws, 'plain', 'Plain notes.md'), '# Plain notes\n\nA paragraph on plain paper, with [a link](https://outside.example/) and `code`.\n\n```js\nconst x = 1;\n```\n');
+  writeFileSync(join(ws, 'plain', 'Proofs in Word.docx'), wordDoc());
+  const MD = 'plain/Plain notes.md', DOC = 'plain/Proofs in Word.docx';
+  await startHub();
+  const ctx = await browser.newContext({ ...(desk ? { viewport: { width: 1280, height: 800 } } : { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }), serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  const opened = (doc) => until((doc) => { const a = document.querySelector('#panes .pane.active article.md h1'); return a && (doc === null || /Plain notes|Proofs in Word/.test(a.textContent)); }, doc, 20000).catch(() => {});
+  const look = () => p.evaluate(() => {
+    const body = document.querySelector('#panes .pane.active .body'), a = body?.querySelector('article.md');
+    if (!a) return null;
+    const link = a.querySelector('a[href^="https"]');
+    return { theme: body.dataset.theme || '', bg: getComputedStyle(body).backgroundColor, ink: getComputedStyle(a).color, link: link ? getComputedStyle(link).color : null,
+      reader: document.documentElement.dataset.theme, btn: document.getElementById('plainToggle').getAttribute('aria-pressed'), btnHidden: document.getElementById('plainToggle').hidden };
+  });
+  const setTheme = (t) => p.evaluate((t) => { const s = document.getElementById('theme'); s.value = t; s.dispatchEvent(new Event('change')); }, t);
+  const press = (id) => p.evaluate((id) => document.getElementById(id).click(), id);
+  const WHITE = 'rgb(255, 255, 255)', NIGHT = 'rgb(31, 33, 36)';
+  const keep = async (doc) => {
+    await start(doc);
+    await opened(doc);
+    if (desk) await p.evaluate(() => document.getElementById('mMore').click());   // the page's menu (pageMenu), as a computer's ⋯ opens it
+    else await p.tap('#mMore');
+    await until(() => !document.getElementById('itemMenu').hidden, null, 5000).catch(() => {});
+    return p.evaluate(() => { const b = [...document.querySelectorAll('#itemMenu button')].find((x) => /^Keep on this device/.test(x.textContent)); b?.click(); return !!b; });
+  };
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    await setTheme('sky');
+    await start(MD);
+    await opened(MD);
+    let l = await look();
+    check(l?.theme === 'page-light' && l.bg === WHITE && l.reader === 'sky' && !l.btnHidden && l.btn === 'false', `pages in theme off, a light theme: a markdown document is on white (${JSON.stringify(l)})`);
+    await setTheme('eva');
+    l = await look();
+    check(l?.theme === 'page-night' && l.bg === NIGHT && l.btn === 'true', `a dark theme: it follows, on Dim's dark grey (${JSON.stringify(l)})`);
+    await press('plainToggle');
+    l = await look();
+    check(l?.theme === 'page-light' && l.bg === WHITE && l.reader === 'eva', `"plain pages" pressed: white, the reader still in its dark theme (${JSON.stringify(l)})`);
+    if (desk) {
+      await p.evaluate(() => document.getElementById('bareTheme').click());
+      l = await look();
+      check(l?.theme === 'page-night' && l.reader === 'eva', `◐ over the page turns the page, not the reader (${JSON.stringify(l)})`);
+      await press('plainToggle');
+    }
+    await start('FRONTPAGE.md');
+    await until(() => document.querySelector('#panes .pane.active article.md'), null, 20000).catch(() => {});
+    l = await look();
+    check(l && l.theme === '', `the front page keeps the theme (${JSON.stringify(l)})`);
+    await press('pagesToggle');
+    await start(MD);
+    await opened(MD);
+    l = await look();
+    check(l?.theme === '' && l.btnHidden && l.bg !== WHITE, `pages in theme on: the document takes the theme again, and "plain pages" is put away (${JSON.stringify(l)})`);
+    await press('pagesToggle');
+    check(await keep(MD), 'the markdown document is kept from its menu');
+    check(await keep(DOC), 'the Word document is kept from its menu');
+    await p.waitForTimeout(1500);
+    await stopHub();
+    for (const [doc, what] of [[MD, 'the markdown document'], [DOC, 'the Word document']]) {
+      await start(doc);
+      await opened(doc);
+      l = await look();
+      check(l?.theme === 'page-light' && l.bg === WHITE && l.reader === 'eva', `with the hub's process stopped, ${what} opens from this device on white, as chosen (${JSON.stringify(l)})`);
+    }
+    if (shots) await p.screenshot({ path: join(shots, `plain-light-server-off-${desk ? 'desktop' : 'phone'}.png`) });
+    await press('plainToggle');
+    l = await look();
+    check(l?.theme === 'page-night' && l.bg === NIGHT, `and turned to night there (${JSON.stringify(l)})`);
+    if (shots) await p.screenshot({ path: join(shots, `plain-night-server-off-${desk ? 'desktop' : 'phone'}.png`) });
+  } finally {
+    await ctx.close();
+    if (server.exitCode === null && server.signalCode === null) await stopHub();
+    rmSync(join(ws, 'plain'), { recursive: true, force: true });
+  }
+}
 const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => { const yes = !only.length || only.includes(what); if (yes) mark(what); return yes; };
 try {
   if (runs('internallinks')) { await internalLinksOff(false); await internalLinksOff(true); }
@@ -5266,6 +5355,9 @@ try {
   if (runs('own')) await ownOff('[your colour, as an iPhone] ', IPHONE);
   if (runs('word')) await wordOff('[a Word document] ', null);
   if (runs('word')) await wordOff('[a Word document, as an iPhone] ', IPHONE);
+  if (runs('plain')) await plainOff('[plain pages, a phone] ', null, false);
+  if (runs('plain')) await plainOff('[plain pages, as an iPhone] ', IPHONE, false);
+  if (runs('plain')) await plainOff('[plain pages, a computer] ', null, true);
   if (runs('room')) await outOfRoom();
 } catch (e) {
   results.push('FAIL  ' + e.message.split('\n')[0]);

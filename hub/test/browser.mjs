@@ -3209,6 +3209,8 @@ const checks = [
     p.on('request', (r) => { if (r.url().includes('/vendor/fonts/') && !r.url().includes('pinyon-script')) fonts.push(r.url().split('/').pop()); });
     await open(p, 'c-lessons-project/README.md');
     await until(p, () => document.querySelector('.pane.active .md h1'));
+    // A document in the theme: with "pages in theme" off it is on plain paper (REVIEW.md 241), its title the plain one.
+    await p.evaluate(() => document.getElementById('pagesToggle').click());
     const theme = (v) => p.evaluate((x) => { const s = document.getElementById('theme'); s.value = x; s.dispatchEvent(new Event('change')); }, v);
     const look = () => p.evaluate(() => { const h = document.querySelector('.pane.active .md h1'), cs = getComputedStyle(h); return { paper: getComputedStyle(document.documentElement).getPropertyValue('--paper').trim(), face: cs.fontFamily, ink: cs.color, weight: cs.fontWeight, scheme: getComputedStyle(document.documentElement).colorScheme }; });
     const values = await p.evaluate(() => [...document.getElementById('theme').options].map((o) => o.value));

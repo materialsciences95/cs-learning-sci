@@ -420,7 +420,43 @@ function frameHere(v, node) {
   v.bookHere = top;
   top.classList.add('hub-here');
 }
-const dressBooks = () => { views.forEach((v) => { dressBook(v); dressGauntlet(v); }); for (const f of document.querySelectorAll('.viewer .pdf')) f.paint?.(); };   // a PDF's pages follow the theme too
+const dressBooks = () => { paintPlainBtn(); views.forEach((v) => { paintPlain(v); dressBook(v); dressGauntlet(v); }); for (const f of document.querySelectorAll('.viewer .pdf')) f.paint?.(); };   // a PDF's pages follow the theme too
+
+// Plain pages (1 December 2026, asked: "if pages in theme isn't checked, then markdown docs and the like should be in
+// white or black background (like dim theme) with user toggle for light or night theme"). With "pages in theme" off
+// (view.pages), a document the reader draws as text (markdown, a Word document, plain text and source, a book's
+// pages) is on plain paper, whatever the theme around it: white with a near-black ink ("page-light"), or Dim's dark
+// grey with its off-white ink ("page-night"; index.html). Web pages keep their own look as before, and the front
+// pages, the galleries (tags, collections, Kinds, the inbox), PDFs and the apps their theme. Light or night follows the
+// pane's theme until chosen (`view.plainNight`, this device's: "night pages" beside "pages in theme", or ◐ over a
+// computer's full screen with such a page in front). The theme is on the pane's body (`v.plain`, set by drawDoc), so
+// the strip under the note box is the page's too; high contrast is laid over it as over any part with a theme of its
+// own; Your colour's cloth leaves it out (drapeRegion); a book's page takes its colours by the probe in dressBook.
+let plainReady = false;   // `view` is made after the first theme is set (setTheme runs dressBooks before it)
+const plainOf = (v) => (v?.plain && !view.pages ? (view.plainNight ?? themeIsDark(v.body.parentElement)) ? 'page-night' : 'page-light' : '');
+function paintPlain(v) {
+  if (!plainReady || !v?.body) return;
+  const t = plainOf(v), was = v.body.dataset.theme || '';
+  if (!t && !was) return;
+  if (t) v.body.dataset.theme = t; else delete v.body.dataset.theme;
+  for (const k of HC_SET) v.body.style.removeProperty('--' + k);
+  if (t) hcDress(v.body);   // high contrast over it, or its values taken off
+  if (t !== was) queueMicrotask(drapeFrame);   // the cloth cut away over it, or laid back
+}
+// The switch beside "pages in theme", "night pages": there only while that is off, ticked while the plain pages are night.
+function paintPlainBtn() {
+  const b = document.getElementById('plainToggle');
+  if (!b || !plainReady) return;
+  const night = view.plainNight ?? themeIsDark($('work'));
+  b.hidden = view.pages;
+  b.setAttribute('aria-pressed', night);
+}
+const plainFront = () => !!plainOf(views[state.active]);   // the pane in use shows a plain page (◐ turns it, not the reader)
+function setPlainNight(night) {
+  view.plainNight = night;
+  applyView();
+  themePainted?.();
+}
 
 // Gauntlet pages (3 November 2026): the modules of the Gauntlet workbook (klyle-11/gauntlet-html-reader), either as
 // its site writes them (`assets/app.css`, `assets/dots.css` and a script beside them) or as its "Export HTML" saves
@@ -900,7 +936,8 @@ function drapeRegion(parts) {
   const base = whole ? [{ left: 0, top: 0, width: innerWidth, height: innerHeight }]
     : parts.filter((e) => themeOf(e) === 'custom' && !e.parentElement?.closest('[data-theme="custom"]')).map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
   // "ripple over inner documents" off: the pages in frames (HTML files, the apps) are left out of the cloth, as holes in it.
-  const holes = ownHow.inner ? [] : [...document.querySelectorAll('iframe')].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 4 && r.height > 4 && r.bottom > 0 && r.top < innerHeight);
+  // A plain page (paintPlain) is left out too: it is plain paper, whatever the theme around it.
+  const holes = [...document.querySelectorAll(ownHow.inner ? '.body[data-theme^="page-"]' : 'iframe, .body[data-theme^="page-"]')].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 4 && r.height > 4 && r.bottom > 0 && r.top < innerHeight);
   if (whole && !holes.length) { drapeCanvas.style.clipPath = ''; return; }
   drapeCanvas.style.clipPath = base.length ? `path(evenodd, '${[...base, ...holes].map(rectOf).join('')}')` : 'inset(100%)';
 }
@@ -1037,6 +1074,7 @@ applyPaneThemes();
 // everything except the block being read. And the reader's edges: square, or soft (rounded, and shaded where parts
 // meet instead of lined), with any theme.
 const view = { fs: 18, roomy: false, focus: false, scrollTurn: true, soft: false, pages: false, phoneFull: true, quickBar: true, ...(store.get('view') || {}) };
+plainReady = true;
 var barHook = null;   // placeBar, once the quick row is made (applyView runs before it)
 function applyView() {
   document.documentElement.style.setProperty('--fs', view.fs + 'px');
@@ -1062,6 +1100,7 @@ function applyView() {
 }
 $('roomyToggle').onclick = () => { view.roomy = !view.roomy; applyView(); };
 $('pagesToggle').onclick = () => { view.pages = !view.pages; applyView(); };
+$('plainToggle').onclick = () => setPlainNight(!(view.plainNight ?? themeIsDark($('work'))));   // light or night, for the plain pages (paintPlain)
 $('softToggle').onclick = () => { view.soft = !view.soft; applyView(); };
 $('focusToggle').onclick = () => { view.focus = !view.focus; applyView(); };
 $('turnToggle').onclick = () => { view.scrollTurn = !view.scrollTurn; applyView(); };
@@ -1385,8 +1424,9 @@ bareTheme.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor
 // On a phone full screen it is the themes instead (24 November 2026, asked: "back, nav, themes, settings, -, +"): the
 // Look (showLook), as ◐ in the quick row; light and dark are among its themes.
 const themesHere = () => document.body.classList.contains('fullable');   // `fullable` only on a phone (readingKey); `phone` is not made yet here
-const paintBareTheme = () => { const dark = themeIsDark(); bareTheme.title = themesHere() ? 'Themes: the look, light or dark, the text size' : dark ? 'Light: the reader in a light theme' : 'Dark: the reader in a dark theme'; bareTheme.setAttribute('aria-label', bareTheme.title); bareTheme.setAttribute('aria-pressed', !themesHere() && dark); };
-bareTheme.onclick = () => { if (themesHere()) return showLook(); toggleTheme(); paintBareTheme(); };
+const paintBareTheme = () => { if (!themesHere() && plainFront()) { const night = plainOf(views[state.active]) === 'page-night'; bareTheme.title = night ? 'Light: this page on white (pages in theme is off)' : 'Night: this page on dark grey (pages in theme is off)'; bareTheme.setAttribute('aria-label', bareTheme.title); bareTheme.setAttribute('aria-pressed', night); return; } const dark = themeIsDark(); bareTheme.title = themesHere() ? 'Themes: the look, light or dark, the text size' : dark ? 'Light: the reader in a light theme' : 'Dark: the reader in a dark theme'; bareTheme.setAttribute('aria-label', bareTheme.title); bareTheme.setAttribute('aria-pressed', !themesHere() && dark); };
+bareTheme.onclick = () => { if (themesHere()) return showLook(); if (plainFront()) return setPlainNight(plainOf(views[state.active]) !== 'page-night');   // a plain page in front: it turns, not the reader (paintPlain)
+  toggleTheme(); paintBareTheme(); };
 paintBareTheme();
 themePainted = paintBareTheme;
 bareBar.append(bareBack, bareFull, bareQuick, bareTheme, bareGear, bareNav, bareFind, bareLess, bareMore, bareWhere);
@@ -9172,7 +9212,8 @@ async function drawDoc(pane, hash, keepScroll) {
   const y = v.scroller ? v.scroller.scrollTop : 0;
   for (const u of v.urls || []) URL.revokeObjectURL(u);   // the pictures of a book's page drawn from the engine
   v.held?.();   // the pictures written into a markdown document (heldPictures)
-  Object.assign(v, { held: null, heads: [], cur: null, article: null, surface: null, scroller: null, frame: null, dress: null, bookHere: null, place: null, pdfMarks: null, pdfNav: null, zoom: null, urls: null, gauntlet: null });
+  Object.assign(v, { held: null, heads: [], cur: null, article: null, surface: null, scroller: null, frame: null, dress: null, bookHere: null, place: null, pdfMarks: null, pdfNav: null, zoom: null, urls: null, gauntlet: null, plain: false });
+  paintPlain(v);   // plain paper only for what is drawn as text, below (Plain pages)
   sweepBooks();
   if (pane === 1) applyLayout();   // an app in front on the right takes half the window (applyLayout)
   if (!path) { v.body.replaceChildren(el('p', 'empty', 'Nothing open. Pick a file on the left.')); return; }
@@ -9215,6 +9256,7 @@ async function drawDoc(pane, hash, keepScroll) {
     if (app) { frame.dataset.runs = path; frame.dataset.pane = String(pane); }   // its links come back as hubOpen messages (below)
     frame.referrerPolicy = 'no-referrer';
     let bounced = false;
+    if (isBookPage(path)) { v.plain = true; paintPlain(v); }   // a book's page is text: plain paper, with pages in theme off
     // A page of a book: drawn from the engine where it can be (see bookChapter), else as the server sends it.
     const chapter = isBookPage(path) && net.online && !isPending(path) && !hub.url ? await bookChapter(path) : null;
     if (views[pane] !== v || state.panes[pane].active !== path) { for (const u of chapter?.urls || []) URL.revokeObjectURL(u); return; }   // changed while loading
@@ -9444,6 +9486,8 @@ async function drawDoc(pane, hash, keepScroll) {
 
   const md = await fetchDoc(path);
   if (views[pane] !== v || state.panes[pane].active !== path) return; // changed while loading
+  v.plain = !isFront(path) && !docOf(path)?.front;   // a document drawn as text, not a front page (Plain pages)
+  paintPlain(v);
   const scroller = el('div', 'scroller'), article = el('article', 'md');
   // Pictures written into the document itself (data: addresses: a transcript's frames, 15 MB of them) are taken out of
   // the text before it is drawn, and shown only while near the screen (js/pictures.js; heldPictures).
