@@ -95,6 +95,23 @@ export function cleanUp(g, w, h, mode = 'scan') {
   for (let i = 0; i < px.length; i += 4) { const y = map[px[i]]; px[i] = px[i + 1] = px[i + 2] = y; }
   g.putImageData(img, 0, 0);
 }
+// A page as photographed, sharpened a little where it is drawn (the reader does this on the canvas PDF.js drew, so a
+// scan already made is sharpened too, and nothing in the file changes): each pixel pushed away from the mean of its four
+// neighbours by `amount` (an unsharp mask of radius one), in colour, edges left as they are. Flat paper is unchanged;
+// the edges of letters, softened by the camera and by making the photo smaller, come back crisper. In place.
+export function sharpen(g, w, h, amount = 0.5) {
+  if (!(amount > 0) || w < 3 || h < 3) return;
+  const img = g.getImageData(0, 0, w, h), px = img.data, src = new Uint8ClampedArray(px), row = w * 4, k = 1 + 4 * amount;
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1, i = y * row + 4; x < w - 1; x++, i += 4) {
+      for (let c = 0; c < 3; c++) {
+        const j = i + c;
+        px[j] = src[j] * k - amount * (src[j - 4] + src[j + 4] + src[j - row] + src[j + row]);
+      }
+    }
+  }
+  g.putImageData(img, 0, 0);
+}
 // The level that best splits a histogram of `n` pixels in two (Otsu, 1979: the most variance between the two halves).
 // Values above it are paper.
 export function otsu(hist, n) {
@@ -278,21 +295,17 @@ export function wordsOfContents(text, width, height) {
   return words;
 }
 
-// A scan this hub made, read back from its PDF (a Blob): `null` if it is not one. Gives { title, recipe (its version,
-// or null for a scan made before scans carried one: PR 35), pages: [{ jpeg (a Blob: that page's JPEG, cut out of the
-// file, not copied or decoded), index (from 0), width, height, words, confidence, turn, clean, ocr, original (a Blob of the photo as
-// taken, or null) }] }. Reads the file's cross-reference table and each object's head; only the small objects and
-// the pages' text are read whole. Works on a PDF laid out as makePdf lays it out, and nothing else, which is the point:
-// a PDF from anywhere else is not offered to be edited as a scan.
-export async function readScan(blob) {
-  const dec = new TextDecoder('latin1'), text = async (a, b) => dec.decode(await blob.slice(a, b).arrayBuffer());
-  if (!blob?.size || blob.size < 64) return null;
+// A PDF laid out as makePdf lays it out, opened for reading object by object: `text(a, b)` gives the bytes from a to b
+// as latin1 text (a Blob's slice, or a request for that range). Its cross-reference table and the head of each object
+// read are all that is read. `null` when the file is not so laid out.
+async function scanObjects(size, text) {
+  if (!size || size < 64) return null;
   if (!(await text(0, 9)).startsWith('%PDF-1.')) return null;
-  const tail = await text(Math.max(0, blob.size - 1024), blob.size);
+  const tail = await text(Math.max(0, size - 1024), size);
   const sx = /startxref\s+(\d+)\s+%%EOF\s*$/.exec(tail);
   if (!sx) return null;
   const xref = +sx[1];
-  const head = await text(xref, Math.min(blob.size, xref + 32));
+  const head = await text(xref, Math.min(size, xref + 32));
   const xh = /^xref\n0 (\d+)\n/.exec(head);
   if (!xh) return null;
   const count = +xh[1];
@@ -316,6 +329,48 @@ export async function readScan(blob) {
   };
   const ref = (dict, key) => { const m = new RegExp(`/${key} (\\d+) 0 R`).exec(dict); return m ? +m[1] : null; };
   const hexText = (h) => (h.match(/../g) || []).map((c) => { const b = parseInt(c, 16); return String.fromCodePoint(UNWIN[b] ?? b); }).join('');
+  return { count, object, ref, hexText };
+}
+
+// How each page of a scan this hub made was cleaned up ("none", "scan" or "bw", as `cleanMode` gives), in page
+// order, read from its recipe alone: the info, the catalogue, the page tree and the recipe's own stream, a few small
+// reads wherever the file is (`text(a, b)` as for scanObjects), never a page's picture or words. `null` for any other
+// PDF. A scan made before recipes was cleaned up as a scan on every page. The reader draws a page as photographed
+// ("none") as it is, never in the theme's colours, and sharpened a little (`sharpen`).
+export async function scanLooks(size, text) {
+  try {
+    const pdf = await scanObjects(size, text);
+    if (!pdf) return null;
+    const { object, hexText } = pdf;
+    const producer = /\/Producer <([0-9a-f]*)>/.exec((await object(4)).dict);
+    if (!producer || hexText(producer[1]) !== 'cs-learning hub') return null;
+    const kids = (/\/Kids \[([^\]]*)\]/.exec((await object(2)).dict)?.[1] || '').match(/\d+ 0 R/g)?.length || 0;
+    if (!kids) return null;
+    let recipe = null;
+    const list = /\/EmbeddedFiles << \/Names \[([^\]]*)\]/.exec((await object(1)).dict)?.[1] || '';
+    for (const m of list.matchAll(/<([0-9a-f]*)> (\d+) 0 R/g)) {
+      if (hexText(m[1]) !== RECIPE) continue;
+      const ef = /\/EF << \/F (\d+) 0 R >>/.exec((await object(+m[2])).dict), st = ef && await object(+ef[1]);
+      if (st?.data && st.data[1] - st.data[0] < 1 << 20) { try { recipe = JSON.parse(await text(...st.data)); } catch { recipe = null; } }
+      break;
+    }
+    if (recipe?.v !== 1 || !Array.isArray(recipe.pages)) recipe = null;
+    return Array.from({ length: kids }, (_, i) => (recipe ? cleanMode(recipe.pages[i]?.clean) : 'scan'));
+  } catch { return null; }
+}
+
+// A scan this hub made, read back from its PDF (a Blob): `null` if it is not one. Gives { title, recipe (its version,
+// or null for a scan made before scans carried one: PR 35), pages: [{ jpeg (a Blob: that page's JPEG, cut out of the
+// file, not copied or decoded), index (from 0), width, height, words, confidence, turn, clean, ocr, original (a Blob of the photo as
+// taken, or null) }] }. Reads the file's cross-reference table and each object's head; only the small objects and
+// the pages' text are read whole. Works on a PDF laid out as makePdf lays it out, and nothing else, which is the point:
+// a PDF from anywhere else is not offered to be edited as a scan.
+export async function readScan(blob) {
+  if (!blob?.size) return null;
+  const dec = new TextDecoder('latin1'), text = async (a, b) => dec.decode(await blob.slice(a, b).arrayBuffer());
+  const pdf = await scanObjects(blob.size, text);
+  if (!pdf) return null;
+  const { count, object, ref, hexText } = pdf;
   try {
     const info = (await object(4)).dict, producer = /\/Producer <([0-9a-f]*)>/.exec(info);
     if (!producer || hexText(producer[1]) !== 'cs-learning hub') return null;

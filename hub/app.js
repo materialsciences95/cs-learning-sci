@@ -5863,6 +5863,37 @@ async function isHubScan(path) {
     return yes;
   } catch { return false; }
 }
+// How each page of a scan the hub made was cleaned up (scan.js's scanLooks: "none" for as photographed), for drawPdf:
+// a page as photographed is drawn as it is, sharpened a little, never in the theme's colours or turned inside out
+// (they made blocky patches over a photo's shadows and pictures: REVIEW.md 239). Read from the copy on this device,
+// else a few small requests for its recipe; `null` for any other PDF, or when neither can be had. Remembered for the
+// page's life, by the file's size, as isHubScan is.
+const scanLookSeen = new Map();   // path -> { size, looks }
+async function scanLooksOf(path) {
+  try {
+    if (!(await isHubScan(path))) return null;
+    const dec = new TextDecoder('latin1');
+    let size, text;
+    if (onDevice(path)) {
+      const blob = (await readKept(path))?.blob;
+      if (!blob) return null;
+      size = blob.size;
+      text = async (a, b) => dec.decode(await blob.slice(a, b).arrayBuffer());
+    } else if (net.online) {
+      size = scanSeen.get(path)?.size;
+      if (!size) return null;
+      text = async (a, b) => {
+        const r = await call(rawUrl(path), { headers: { Range: `bytes=${a}-${b - 1}` }, quiet: true });
+        if (r.status !== 206) throw new Error('the server answered ' + r.status);
+        return dec.decode(await r.arrayBuffer());
+      };
+    } else return null;
+    if (scanLookSeen.get(path)?.size === size) return scanLookSeen.get(path).looks;
+    const looks = await (await scanLib()).scanLooks(size, text);
+    scanLookSeen.set(path, { size, looks });
+    return looks;
+  } catch { return null; }
+}
 // The file's SHA-256, in hex, as the hub and the document engine give it. Reads the whole file.
 async function sha256Of(blob) {
   const d = new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()));
@@ -11925,6 +11956,8 @@ async function drawPdf(pane, path, box, bar, copy) {
   const first = await doc.getPage(1), shape = first.getViewport({ scale: 1 });
   status.remove();
   const holders = [], jobs = new Map();
+  // A scan the hub made: how each page was cleaned up, waited for at most a few seconds before the first page is drawn.
+  const scanPages = Promise.race([scanLooksOf(path), new Promise((ok) => setTimeout(() => ok(null), 4000))]);
   let zoom = 1, line = Promise.resolve();
   const seen = new IntersectionObserver((all) => {
     if (!scroller.isConnected) { seen.disconnect(); shut(); forget(); doc.destroy(); return; }   // the pane shows something else now
@@ -11948,9 +11981,13 @@ async function drawPdf(pane, path, box, bar, copy) {
       await job.promise;
       jobs.delete(h);
       const theme = mg ? box.theme : null;
-      const done = !!theme && await recolour(canvas, view, Number(h.dataset.n) - 1, theme).then(() => true, () => false);   // not recoloured: the page is turned inside out instead, as before
+      // A scan's page as photographed: as it is, sharpened a little, never recoloured or turned inside out (scanLooksOf).
+      const photo = (await scanPages)?.[Number(h.dataset.n) - 1] === 'none';
+      if (photo) { try { (await scanLib()).sharpen(canvas.getContext('2d'), canvas.width, canvas.height); } catch { /* drawn as it is */ } }
+      const done = !photo && !!theme && await recolour(canvas, view, Number(h.dataset.n) - 1, theme).then(() => true, () => false);   // not recoloured: the page is turned inside out instead, as before
       if (h.dataset.far === '1' || canvasOf(h)) { canvas.width = canvas.height = 0; return; }
       h.classList.toggle('recoloured', done);
+      h.classList.toggle('asPhoto', photo);
       h.style.background = done ? `rgb(${theme.bg.join(' ')})` : '';
       h.prepend(canvas);
       pdfLinks(h, page, flat);
