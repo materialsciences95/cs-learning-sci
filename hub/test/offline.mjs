@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=lockaway,internallinks,chooser,scanned,edited,added,heldup,kept,linked,pinned,sheets,collection,tags,nested,groups,inboxgroups,seek,kinds,names,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
+// HUB_TEST_ONLY=lockaway,internallinks,chooser,scanned,edited,added,heldup,kept,linked,pinned,sheets,collection,tags,nested,groups,inboxgroups,seek,kinds,names,authors,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -1893,6 +1893,62 @@ async function inboxGroupsOff(name, userAgent) {
     await stopHub();
     rmSync(join(ws, 'inbox'), { recursive: true, force: true });
   }
+}
+// Authors in either order, with the hub's process stopped (30 November 2026, asked: "Hickel, Jason" found as "Jason
+// Hickel" and the other way about; js/names.js, `findableBy` in app.js): a file whose Author detail is written one way
+// is found by the find box written the other, from what the device holds; a book by its package file's author too.
+async function authorsOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  mkdirSync(join(ws, 'by'), { recursive: true });
+  writeFileSync(join(ws, 'by', 'less is more.md'), '# Notes on a book\n\nNothing here names who wrote it.\n');
+  writeFileSync(join(ws, 'by', 'doughnut.md'), '# Another\n\nNor here.\n');
+  await startHub();
+  const at = String(Date.now()).padStart(16, '0') + '-0000-test';
+  await fetch(base + '/api/meta', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: [
+    { path: 'by/less is more.md', fields: { artist: 'Hickel, Jason' }, at },
+    { path: 'by/doughnut.md', fields: { artist: 'Kate Raworth' }, at },
+  ] }) });
+  const listed = await (await fetch(base + '/api/docs')).json();
+  const bookAuthor = (listed.docs || listed).find((d) => /^cs-learning\.epub\//i.test(d.path) && d.bookInfo?.author)?.bookInfo.author || '';
+  const { nameForms } = await import(pathToFileURL(join(hubDir, 'js', 'names.js')).href);
+  const bookOther = nameForms(bookAuthor)[1] || '';   // the book's author written the other way
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const findFor = async (q) => {
+    await p.evaluate((q) => { const b = document.getElementById('find'); b.value = q; b.dispatchEvent(new Event('input')); }, q);
+    await p.waitForTimeout(150);
+    return p.evaluate(() => [...document.querySelectorAll('#found .hit')].map((h) => h.dataset.path || h.textContent));
+  };
+  const finds = async (q, path) => { for (let i = 0; i < 40; i++) { const got = await findFor(q); if (got.some((x) => x && x.includes(path))) return got; await p.waitForTimeout(250); } return findFor(q); };
+  try {
+    await p.goto(base + '/');
+    await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000);
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    const up = await finds('Jason Hickel', 'by/less is more.md');
+    check(up.some((x) => x.includes('by/less is more.md')), `with the hub up, "Jason Hickel" finds the file whose Author is "Hickel, Jason" (${up.join(' | ')})`);
+    await findFor('');
+    await p.waitForTimeout(800);   // the details kept on the device
+    await stopHub();
+    await p.reload();
+    await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000);
+    const a = await finds('Jason Hickel', 'by/less is more.md');
+    check(a.some((x) => x.includes('by/less is more.md')), `with the hub off, "Jason Hickel" finds the file whose Author is "Hickel, Jason" (${a.join(' | ')})`);
+    const b = await finds('hickel jason', 'by/less is more.md');
+    check(b.some((x) => x.includes('by/less is more.md')), `and "hickel jason", a catalogue's way (${b.join(' | ')})`);
+    const c = await finds('Raworth, Kate', 'by/doughnut.md');
+    check(c.some((x) => x.includes('by/doughnut.md')) && !c.some((x) => x.includes('by/less is more.md')), `"Raworth, Kate" finds the file whose Author is "Kate Raworth", and not the other (${c.join(' | ')})`);
+    if (bookOther && bookOther !== bookAuthor) {
+      const d = await finds(bookOther, 'cs-learning.epub');
+      check(d.some((x) => /cs-learning\.epub/i.test(x)), `a book is found by its package file's author written the other way, "${bookOther}" for "${bookAuthor}" (${d.join(' | ')})`);
+    } else check(true, `the fixture's book names no author with two words (${JSON.stringify(bookAuthor)}): its other order not tried`);
+  } catch (e) { check(false, 'authors: ' + e.message.split('\n')[0]); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+  rmSync(join(ws, 'by'), { recursive: true, force: true });
 }
 // The search to get around, opened empty with the hub's process stopped (19 November 2026, asked): three closed panels
 // (where you were and lately, the tags, the collections), nothing listed until one is pressed; the tags and the
@@ -5014,6 +5070,7 @@ try {
   if (runs('inboxgroups')) await inboxGroupsOff('[inbox groups, as an iPhone] ', IPHONE);
   if (runs('names')) await namesOff('[long names] ', null);
   if (runs('names')) await namesOff('[long names, as an iPhone] ', IPHONE);
+  if (runs('authors')) await authorsOff('[authors either way] ', null);
   if (runs('way')) await wayOff('[the way back] ', null);
   if (runs('way')) await wayOff('[the way back, as an iPhone] ', IPHONE);
   if (runs('lockaway')) await lockAwayOff('[a password with the hub away] ', null);
