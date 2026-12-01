@@ -1920,7 +1920,7 @@
   body.offline .pinB .dot { background: var(--off); }
   #itemMenu button { text-align: left; padding: 8px 10px; border: 0; border-radius: var(--r-ctl); background: none; color: inherit; font: 14px var(--head); cursor: pointer; }
   @media (pointer: coarse) { #itemMenu button { padding: 12px 12px; font-size: 16px; } }
-  #itemMenu button:hover, #itemMenu button:focus-visible { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  #itemMenu button:hover, #itemMenu button:focus-visible, #itemMenu button.cur { background: color-mix(in srgb, var(--accent) 14%, transparent); }
   /* "Open", a menu's first line, stands out: heavier, and a rule between it and the rest (14 November 2026). */
   #itemMenu button.main { font-weight: 700; border-bottom: 1px solid var(--rule); border-radius: var(--r-ctl) var(--r-ctl) 0 0; margin-bottom: 4px; }
   #itemMenu button.off { color: var(--muted); cursor: default; background: none; }   /* greyed out: cannot be done on this device, the reason under it */

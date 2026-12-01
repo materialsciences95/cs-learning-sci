@@ -4185,6 +4185,11 @@ async function keysOff(name) {
       const third = await p.evaluate(() => document.activeElement?.textContent || '');
       await p.keyboard.press('ArrowUp');
       const second = await p.evaluate(() => document.activeElement?.textContent || '');
+      // With Ctrl (⌘) still held from the key that opened it, as a hand does (1 December 2026: the arrows did nothing so,
+      // and Ctrl+← was back).
+      await p.keyboard.down('Control'); await p.keyboard.press('ArrowDown'); await p.keyboard.press('ArrowLeft'); await p.keyboard.up('Control');
+      const held = await p.evaluate(() => [document.activeElement?.textContent || '', document.getElementById('itemMenu').hidden]);
+      check(/^Scan/.test(held[0]) && !held[1], `  and with Ctrl still held: ↓ then ← back to the same line, the menu up, nothing else done (${JSON.stringify(held)})`);
       await p.keyboard.press('End');
       const last = await p.evaluate(() => document.activeElement?.textContent || '');
       await p.keyboard.press('ArrowDown');

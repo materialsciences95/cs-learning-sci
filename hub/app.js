@@ -17309,7 +17309,9 @@ function showMenu(acts, x, y) {
   const w = itemMenu.offsetWidth, h = itemMenu.offsetHeight;
   itemMenu.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + 'px';
   itemMenu.style.top = Math.max(8, Math.min(y, innerHeight - h - 8)) + 'px';
-  itemMenu.querySelector('button:not(:disabled)')?.focus();
+  const first = itemMenu.querySelector('button:not(:disabled)');
+  first?.classList.add('cur');
+  first?.focus();
 }
 // Where a menu came from, marked while it is up (30 November 2026, asked: "put the + sign glowing behind/at the source
 // point of the context menu to make it clear what it is"): the button it came from glows (`.menuSrc`); with that button
@@ -17321,20 +17323,32 @@ function menuSource(btn, off) {
   if (off) itemMenu.classList.add('fromAdd'); else btn.classList.add('menuSrc');
 }
 // Its lines by the keys (30 November 2026, asked: "after Cmd I, arrow keys should navigate the upload context menu"):
-// ↑ ↓ (and ← →) from line to line, round at the ends, Home and End; greyed lines are passed over; Enter and Space are
-// the focused button's own.
-itemMenu.addEventListener('keydown', (e) => {
-  if (e.altKey || e.ctrlKey || e.metaKey) return;
+// ↑ ↓ (and ← →) from line to line, round at the ends, Home and End; greyed lines are passed over. Taken first of all the
+// keys while the menu is up (`shortcutKey`, so inside a document's frame too, through `keysIn`), whatever has the focus
+// and with ⌘ or Ctrl still held from the ⌘I that opened it (1 December 2026: "I cant use arrow keys on the context once
+// its open with cmd I?": the arrows came with ⌘ down and were let pass, and Ctrl+← was back). The line the arrows are
+// on is marked (`.cur`), so Enter takes it even where the focus could not follow (a frame keeping it).
+itemMenu.addEventListener('pointerover', (e) => { const b = e.target.closest?.('button:not(:disabled)'); if (b) { itemMenu.querySelectorAll('button.cur').forEach((x) => x.classList.remove('cur')); b.classList.add('cur'); } });   // one line marked: the pointer's, or the arrows'
+function menuKey(e) {
+  if (itemMenu.hidden || e.altKey || e.shiftKey) return false;
   const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key], end = { Home: 'first', End: 'last' }[e.key];
-  if (!step && !end) return;
   const btns = [...itemMenu.querySelectorAll('button:not(:disabled)')];
-  if (!btns.length) return;
+  if (!btns.length) return false;
+  const at = btns.indexOf(itemMenu.contains(document.activeElement) ? document.activeElement : itemMenu.querySelector('button.cur'));
+  if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !itemMenu.contains(document.activeElement)) {
+    e.preventDefault(); e.stopImmediatePropagation();
+    btns[Math.max(0, at)].click();
+    return true;
+  }
+  if (!step && !end) return false;
   e.preventDefault();
-  e.stopPropagation();
-  const at = btns.indexOf(document.activeElement);
+  e.stopImmediatePropagation();
   const to = end === 'first' ? 0 : end === 'last' ? btns.length - 1 : at < 0 ? (step > 0 ? 0 : btns.length - 1) : (at + step + btns.length) % btns.length;
+  itemMenu.querySelectorAll('button.cur').forEach((b) => b.classList.remove('cur'));
+  btns[to].classList.add('cur');
   btns[to].focus();
-});
+  return true;
+}
 // The context menu on a computer; the ⋯ that follows the pointer; a long press on a touch screen.
 document.addEventListener('contextmenu', (e) => {
   if (e.target.closest('input, textarea, [contenteditable]')) return;   // a box of text has the browser's own menu
@@ -27268,6 +27282,7 @@ addEventListener('blur', () => tapped.reset());
 function shortcutKey(e) {
   tapped.down(e);
   if (e.defaultPrevented) return;
+  if (menuKey(e)) return;   // a menu up: its arrows first, ⌘ or Ctrl held or not
   const id = shortcutOf(e, MAC, typingIn(e));
   if (!id || ['find', 'search'].includes(id)) return;   // ⌘F and ⌘K, / are the find's and the search's own listeners
   if (gateOpen() && !(id === 'help' && keysShown())) return;   // a dialog is up: its keys are its own ("?" closes only the list it opened)
