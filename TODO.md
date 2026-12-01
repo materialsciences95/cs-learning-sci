@@ -1,9 +1,20 @@
+## Everything in the inbox under #fav; locked things in the inbox; where a tag comes from in Organize (1 December 2026, asked; `REVIEW.md` 240)
+
+Asked: "Every added file automatically gets saved under #fav? That's false"; "on the inbox, everything is under fav for some reason, and when you go to edit in organize, it has #fav as an uneditable tag"; "If items are in a locked tag, they shouldnt show in the inbox by default, only in a folder card for that tag/collection which has to be unlocked and is only viewable from inside the unlocked tag"; "Edit in organize should show where an items inherited tag comes from on hover".
+
+- [x] Cause: the inbox's page is at the inbox folder's own path (`inbox/`), and #fav (and "Tag…" beside it, `favItem`) put whatever page was open under the tag: pressed on the inbox's page, the whole inbox folder went under #fav, so every file added there carried it, through its folder (uneditable in Organize). Not the upload dialog (tried: a file added with nothing typed in Tags is under no tag)
+- [x] `favItem` leaves out pages the reader makes up (`FAV_PAGES`: a folder's page, a collection's page still go); `favInboxOut` takes the inbox folder out of #fav once on a device (`favInbox:<root>`), through `saveGroups`, and says so; nothing else under #fav is touched
+- [x] The inbox's page: what any lock holds (a locked tag, collection or folder) is never a card of its own there, open or shut; one card for the lock stands where its latest thing would be (`inboxLockCard`, `lockKeysOf` over `allDocs` in `inboxBody`), saying whether it is shut, naming and counting nothing it holds, and opening its page (the password first where shut). A device that never opened the lock has nothing of it, so no card
+- [x] Organize: a tag carried through a folder says which folder on hover, in the side panel and the table (`orgTagsOf`'s `from`)
+- [x] Checked: browser check "inbox: #fav and locks" (new; fails on the code before: #fav still holding the inbox folder, its button saying "In #fav. Press to take it out." on the inbox's page), `test:scale`; and `npm run test:changed`: browser 30 checks and server-off parts chooser, added, heldup, inboxgroups, merged, kept, tagsug, collmaker, organize; "tag suggestions" and "organize" failed at first because the new check left a tag behind (it puts the tags back now), and the part kept failed once as an iPhone (listed as flaky); `--failed` then: all 2 passed
+- [ ] Not seen on the iPhone; not tried in Safari or on Windows
+
 ## Code blocks follow the text size (1 December 2026, asked; `REVIEW.md` 239)
 
 Asked: "On desktop, when user uses ctrl + or - zoom with native browser controls, the code blocks in markdown dont change size - they should change size proportional to the regular markdown text".
 
 - [x] Ctrl + and Ctrl − are the reader's own text size, not the browser's zoom (`zoomIn`/`zoomOut` in `js/keys.js`, `zoomKey` in `app.js`: `view.fs`, `--fs`); a document's text follows it, but `.md pre` was 14px whatever the size. It is `.78em` now (14px at the usual 18, so nothing looks different until the size changes); inline code was `.86em` already
-- [x] Checked: browser check "code follows the text size" (new: at 18px the code is about 12px as before; four Ctrl + and eight Ctrl − later, it is larger and smaller in the same proportion to the text; fails on the old stylesheet, the code staying at 12px), `npm run test:scale`; and what `npm run test:changed` picked (see the reply)
+- [x] Checked: browser check "code follows the text size" (new: at 18px the code is about 12px as before; four Ctrl + and eight Ctrl − later, it is larger and smaller in the same proportion to the text; fails on the old stylesheet, the code staying at 12px), `npm run test:scale`; and `npm run test:changed`: browser 30 checks and server-off parts chooser, added, heldup, inboxgroups, merged, kept, tagsug, collmaker, organize; "tag suggestions" and "organize" failed at first because the new check left a tag behind (it puts the tags back now), and the part kept failed once as an iPhone (listed as flaky); `--failed` then: all 2 passed
 - [ ] A note's code block in the notes panel is 13px (`.note .text pre`): the notes panel does not follow the reader's text size at all, so it is left as it is
 - [ ] Not tried in Safari or on Windows
 

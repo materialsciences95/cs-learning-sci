@@ -125,6 +125,8 @@ Since 22 November 2026 (`ORGANIZATION.md`, step 4) the browser suite also checks
 
 Since 1 December 2026 the browser suite also checks "code follows the text size": a lesson with code blocks, its text made larger and smaller with Ctrl + and Ctrl − (the reader's own text size), each code block keeping the same proportion to the text and, at the usual 18px, the size it had before (`REVIEW.md` 239).
 
+Since 1 December 2026 it also checks "inbox: #fav and locks": a #fav holding the inbox folder has that item taken out, said, and #fav offers nothing on the inbox's page; a file under a locked tag is never a card on the inbox's page, the lock's own card standing for it open or shut and opening the tag; Organize names the folder a tag comes through on hover (`REVIEW.md` 240).
+
 The server answers this computer only unless started with `HOST=0.0.0.0`. Then it speaks HTTPS (it makes its certificates on that first start), prints a pairing code, and each device goes through two steps once: trust the hub's certificate (open `http://<address>:4321/` on the device and follow the page), then type the pairing code. On the computer the hub runs on, `http://localhost:4321` keeps working with nothing installed. `../CERTIFICATES.md` explains what trusting that certificate means; `server-cpp/API.md`, "Security", has the details.
 
 `../data` is the live workspace and is not in git. The first run creates it as a copy of `../sample`, the starter content that is. Delete `data/` to start again from the samples.

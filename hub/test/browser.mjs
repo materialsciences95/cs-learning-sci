@@ -2683,6 +2683,76 @@ const checks = [
     check(t, Math.abs(at18.code - 12) < 0.5, `at the usual size a code block's text is as before, about 12px (${at18.text}px text, ${at18.code}px code)`);
     check(t, bigger.code > at18.code && smaller.code < at18.code && same(at18, bigger) && same(at18, smaller), `Ctrl + and Ctrl − make a code block larger and smaller with the text, in proportion (${[at18, bigger, smaller].map((x) => `${x.text}→${x.code.toFixed(1)}`).join(', ')})`);
   }],
+  ['inbox: #fav and locks', async (t) => {
+    // 1 December 2026, asked. (1) "Every added file automatically gets saved under #fav? That's false": #fav pressed on
+    // the inbox's page put the inbox folder under #fav, so every file added there carried it; that page is not offered to
+    // #fav now, and a #fav holding the inbox folder has it taken out once, said. (2) "If items are in a locked tag, they
+    // shouldnt show in the inbox": one card for the lock instead, open or shut. (3) Organize says on hover which folder
+    // an inherited tag comes from.
+    const salt = Buffer.from('saltsaltsaltsalt').toString('base64'), hash = pbkdf2Sync('open sesame', Buffer.from(salt, 'base64'), 100000, 32, 'sha256').toString('base64');
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('inbox/plain new.md'), { method: 'POST', body: '# Plain new\n\nNothing locks it.\n' });
+    await fetch(base + '/api/upload?path=' + encodeURIComponent('inbox/hushed new.md'), { method: 'POST', body: '# Hushed new\n\nA locked tag holds it.\n' });
+    const c0 = await api('/api/config');
+    const keepTags = (c0.tags || []).filter((g) => !['fav', 'inboxlocked'].includes(g.tag));
+    await api('/api/config', 'PUT', { base: c0.rev, tags: [...keepTags, { tag: 'fav', ts: 1, items: [{ label: 'Inbox', target: 'inbox/', ts: 1 }, { label: 'Attack', target: 'attack.md', ts: 1 }] }, { tag: 'inboxlocked', ts: 1, items: [{ label: 'hushed', target: 'inbox/hushed%20new.md', ts: 1 }] }] });
+    await api('/api/config', 'PUT', { tagLocks: { ...(c0.tagLocks || {}), inboxlocked: { salt, hash } } });
+    await api('/api/lock', 'POST', {});
+    const p = await page(t);
+    await open(p, 'inbox/');
+    const fav = async () => (await api('/api/config')).tags.find((g) => g.tag === 'fav');
+    let f;
+    for (let i = 0; i < 40; i++) { f = await fav(); if (f && !f.items.some((x) => x.target === 'inbox/')) break; await p.waitForTimeout(150); }
+    const said = await p.evaluate(() => document.body.textContent.includes('The inbox folder was under #fav'));
+    check(t, f && !f.items.some((x) => x.target === 'inbox/') && f.items.some((x) => x.target === 'attack.md') && said, `#fav holding the inbox folder: that one item taken out, the rest kept, and said (${JSON.stringify(f?.items.map((x) => x.target))}, said ${said})`);
+    const btn = await p.evaluate(() => ({ disabled: document.getElementById('favBtn').disabled, title: document.getElementById('favBtn').title }));
+    check(t, btn.disabled, `on the inbox's page #fav offers nothing to put under it (${btn.title})`);
+    // The inbox's page: the lock's card, not the file it holds; the plain file as a card.
+    const look = () => p.evaluate(() => ({ lock: [...document.querySelectorAll('.pane.active .lockCard')].map((c) => c.dataset.lock + ': ' + c.textContent), hushed: [...document.querySelectorAll('.pane.active [data-path]')].some((e) => /hushed new/.test(e.dataset.path)), plain: [...document.querySelectorAll('.pane.active [data-path]')].some((e) => /plain new/.test(e.dataset.path)) }));
+    await until(p, () => [...document.querySelectorAll('.pane.active [data-path]')].some((e) => /plain new/.test(e.dataset.path)));
+    const shut = await look();
+    // (A device that never opened the lock has nothing of it: no card, and nothing named.)
+    check(t, !shut.hushed && shut.plain && !shut.lock.length, `shut, never opened here: the file under the locked tag is not on the inbox's page, nor its card (${JSON.stringify(shut)})`);
+    await open(p, 'tag:inboxlocked/');
+    await until(p, () => document.querySelector('.pane.active .lockbox input[type=password]'));
+    await p.fill('.pane.active .lockbox input[type=password]', 'open sesame');
+    await p.click('.pane.active .lockbox button.main');
+    await until(p, () => !document.querySelector('.pane.active .lockbox') && [...document.querySelectorAll('.pane.active [data-path], .pane.active tr')].some((e) => /hushed new|Hushed new/.test((e.dataset.path || '') + e.textContent)), undefined, 10000);
+    await p.evaluate(() => document.querySelector('#tree summary[data-path="inbox/"]')?.click());
+    await until(p, () => new URLSearchParams(location.search).get('doc') === 'inbox/' || document.querySelector('.pane.active h1')?.textContent === 'Inbox');
+    await until(p, () => document.querySelector('.pane.active .lockCard'));
+    const open1 = await look();
+    check(t, !open1.hushed && open1.plain && open1.lock.length === 1 && /inboxlocked/.test(open1.lock[0]) && /open here/.test(open1.lock[0]), `open on this device: the inbox's page shows the lock's one card, still not the file it holds (${JSON.stringify(open1)})`);
+    await p.click('.pane.active .lockCard');
+    await until(p, () => [...document.querySelectorAll('.pane.active [data-path], .pane.active tr')].some((e) => /hushed new|Hushed new/.test((e.dataset.path || '') + e.textContent)) && /inboxlocked/.test(document.querySelector('.pane.active h1')?.textContent || ''));
+    check(t, true, '  pressed, the card opens the tag, where the file is');
+    // Locked again on this device: the card stays, saying so; the file still not shown.
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active button')].find((b) => /lock now/i.test(b.textContent))?.click());
+    await open(p, 'inbox/');
+    await until(p, () => document.querySelector('.pane.active .lockCard') && [...document.querySelectorAll('.pane.active [data-path]')].some((e) => /plain new/.test(e.dataset.path)));
+    const shut2 = await look();
+    check(t, !shut2.hushed && shut2.lock.length === 1 && /its password opens it/.test(shut2.lock[0]), `opened once and shut again: the card says it is locked, and names nothing it holds (${JSON.stringify(shut2)})`);
+    // (3) Organize: a tag that comes through a folder says which folder on hover.
+    const c2 = await api('/api/config');
+    await api('/api/config', 'PUT', { base: c2.rev, tags: [...(c2.tags || []).filter((g) => g.tag !== 'viafolder'), { tag: 'viafolder', ts: 1, items: [{ label: 'trips', target: 'trips/', ts: 1 }] }] });
+    await p.reload();
+    await until(p, () => document.querySelector('#tree .file, #tree summary'));
+    await open(p, 'trips/');
+    await until(p, () => document.querySelector('.pane.active [data-path="trips/notes.md"]'), null, 15000);
+    await p.click('.pane.active [data-path="trips/notes.md"]', { button: 'right' });
+    await until(p, () => !document.getElementById('itemMenu').hidden);
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Edit in Organize…')?.click());
+    const opened = await until(p, () => document.querySelector('#organize .orgSide:not([hidden])')?.dataset.path === 'trips/notes.md', null, 15000).then(() => true, () => false);
+    const hover = opened ? await until(p, () => [...document.querySelectorAll('#organize .orgSide .orgTag.folder')].find((x) => /viafolder/.test(x.textContent))?.title, null, 10000).then((h) => h.jsonValue(), () => '') : 'Organize not opened at the file';
+    check(t, /trips\//.test(hover), `in Organize, a tag carried through a folder names the folder on hover ("${hover}")`);
+    await p.evaluate(() => document.querySelector('#organize .orgClose')?.click());
+    await api('/api/unlock', 'POST', { target: '#inboxlocked', password: 'open sesame' });
+    const c1 = await api('/api/config');
+    const tl = { ...(c1.tagLocks || {}) }; delete tl.inboxlocked;
+    await api('/api/config', 'PUT', { tagLocks: tl });
+    // The tags as this check found them (later checks read them: their order, #fav), and the device's repair forgotten.
+    const c3 = await api('/api/config');
+    await api('/api/config', 'PUT', { base: c3.rev, tags: [...(c3.tags || []).filter((g) => !['inboxlocked', 'viafolder', 'fav'].includes(g.tag)), ...(c0.tags || []).filter((g) => g.tag === 'fav')] });
+  }],
   ['reading comfort', async (t) => {
     // The themes for reading comfort (29 October 2026; REVIEW.md 97): in the menu, and each meets EVALUATION.md's bars.
     const p = await page(t);

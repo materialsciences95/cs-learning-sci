@@ -16566,15 +16566,26 @@ function inboxBody(article, pane, folder) {
   const when = (d) => (d.book ? Math.max(...d.pages.map((p) => p.changed || 0)) : isPending(d.path) ? Number.MAX_VALUE : d.changed || 0);
   const since = Date.now() / 1000 - LATELY;
   const newest = sortFor('inbox').desc;
-  const all = asItems(docs.filter((d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since || isPending(d.path) || wasJustAdded(d.path)) && !isFront(d.path) && !d.front && !d.made && !d.gallery && inView(d)))
-    .sort((a, b) => when(b) - when(a));
-  // Into entries: a collection's or a tag's line where the latest of its things is, or a file on its own.
+  const fresh = (d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since || isPending(d.path) || wasJustAdded(d.path)) && !isFront(d.path) && !d.front && !d.made && !d.gallery && inView(d);
+  // What is behind a lock (a locked tag, collection or folder) is never a card of its own here, open or shut (1 December
+  // 2026, asked: "If items are in a locked tag, they shouldnt show in the inbox by default, only in a folder card for
+  // that tag/collection which has to be unlocked and is only viewable from inside the unlocked tag"): one card for the
+  // lock stands where the latest of its things would be, and opens its page (the password first, where it is shut).
+  // Worked out from the whole list, `allDocs`, so a lock kept shut on this device has its card too (heldBehindLocks).
+  const raw = allDocs.filter(fresh), lockOfPath = anyLock() ? lockKeysOf(raw) : new Map();
+  const locksHere = new Map();   // lock key → the latest time of its things
+  for (const d of raw) { const k = lockOfPath.get(d.path); if (k) locksHere.set(k, Math.max(locksHere.get(k) || 0, isPending(d.path) ? Number.MAX_VALUE : d.changed || 0)); }
+  const all = asItems(raw.filter((d) => !lockOfPath.has(d.path) && !gateOf(d.path))).sort((a, b) => when(b) - when(a));
+  // Into entries: a collection's or a tag's line where the latest of its things is, a lock's card, or a file on its own.
   const entries = [], placed = new Set(), under = inboxSorted(all);
+  const lockCards = [...locksHere].sort((a, b) => b[1] - a[1]);
   for (const d of all) {
+    while (lockCards.length && lockCards[0][1] >= when(d)) entries.push({ lock: lockCards.shift()[0] });
     const g = under.get(d);
     if (g) { if (!placed.has(g.key)) { placed.add(g.key); entries.push({ group: g }); } continue; }
     entries.push({ item: d });
   }
+  for (const [k] of lockCards) entries.push({ lock: k });
   entries.splice(INBOX_MAX);   // the 150 latest, shown either way round
   if (!newest) { entries.reverse(); for (const e of entries) if (e.group) e.group = { ...e.group, items: [...e.group.items].reverse() }; }
   article.append(el('p', 'sub', `What is in the inbox, and whatever reached the hub in the last two weeks, from any device: ${newest ? 'the latest' : 'the oldest'} first. What is in a collection or carries a tag is under it.`));
@@ -16592,13 +16603,36 @@ function inboxBody(article, pane, folder) {
   for (const e of entries) {
     if (e.group) { grid = null; article.append(inboxTagGroup(e.group, pane, when, article)); continue; }
     if (!grid) { grid = el('div', 'thumbs'); grid.style.setProperty('--card', cardSize() + 'px'); article.append(grid); }
-    grid.append(inboxCard(e.item, pane));
+    grid.append(e.lock ? inboxLockCard(e.lock, pane) : inboxCard(e.item, pane));
   }
   // The first of what was just added brought into sight, once (showUploaded); a redraw after leaves the scroll as it is.
   if (!justAdded.scrolled && justAdded.paths.size) {
     justAdded.scrolled = true;
     requestAnimationFrame(() => article.querySelector('.justAdded')?.scrollIntoView({ block: 'center' }));
   }
+}
+// Whether any lock is set (a folder's, a tag's or a collection's), for what has no need to look when none is.
+const anyLock = () => allLocks().some((l) => l?.hash);
+// The card on the inbox's page for what a lock holds (inboxBody): lying down, as a folder's or a collection's tile, with
+// the lock's sign, its name and whether it is shut here; nothing it holds is named or counted while it is shut. Pressed,
+// the lock's own page: its password form where shut, what it holds where open.
+function inboxLockCard(key, pane) {
+  const kind = lockKind(key), shut = !!lockOf(key)?.hash && !unlocked.has(lockKey(key));
+  const name = kind === 'tag' ? key : kind === 'collection' ? collName(key.slice(11)) : key.split('/').pop();
+  const page = kind === 'tag' ? tagPath(key.slice(1)) : kind === 'collection' ? collPath(key.slice(11)) : pageOf(key) || key + '/';
+  const word = kind === 'tag' ? 'tag' : kind === 'collection' ? 'collection' : 'folder';
+  const card = el('div', 'thumb lying lockCard'), sign = el('i'), b = el('b', '', name);
+  card.tabIndex = 0;
+  card.setAttribute('role', 'button');
+  card.dataset.lock = key;
+  sign.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">${OUTLINE_SIGNS.lock}</svg>`;
+  b.append(el('small', '', shut ? `locked ${word}: its password opens it` : `locked ${word}, open here: what it holds is inside`));
+  card.append(sign, b);
+  card.title = `${name} · ${shut ? 'locked: press to give its password' : 'open on this device: press for what it holds'}`;
+  const go = (e) => openDoc(page, { pane, side: aside(e) });
+  card.onclick = go;
+  card.onkeydown = (e) => { if (e.key === 'Enter' && e.target === card) go(e); };
+  return card;
 }
 // Which collection or tag each thing on the inbox's page goes under (30 November 2026, asked): a Map from the item to
 // its group `{ key, coll | tag, items }`, the items in the page's order; what has neither is not in it. Each thing goes
@@ -19444,6 +19478,20 @@ async function sendGroups() {
   })().finally(() => { tagsSending = null; });
   return tagsSending;
 }
+// #fav held the inbox folder itself when #fav was pressed on the inbox's page (favItem, 1 December 2026): every file
+// added there then showed under #fav, and in Organize as a tag it could not take off. Taken out of #fav once on this
+// device (`favInbox:<root>`), through saveGroups (so its removal is a record every device takes), and said. Only that
+// one item of #fav, and only the inbox folder: nothing else under any tag is touched.
+function favInboxOut() {
+  const key = 'favInbox:' + config.root, g = favGroup(), target = encPath(INBOX) + '/';
+  if (store.get(key) || !g?.items.some((x) => x.target === target)) return;
+  store.set(key, Date.now());
+  g.items = g.items.filter((x) => x.target !== target);
+  if (!g.items.length) groups = groups.filter((x) => x !== g);
+  saveGroups();
+  net.said = 'The inbox folder was under #fav (put there by #fav pressed on the inbox’s page), so every file added there showed under #fav. It is taken out of #fav; nothing else under #fav changed.';
+  setTimeout(() => { net.said = ''; renderNet(); }, 15000);
+}
 function loadGroups() {
   const root = config.root, mine = validGroups(store.get('groups:' + root)), theirs = heldTagItems(validGroups(config.tags ?? config.groups)), due = store.get('groupsDue:' + root);
   if (mine && due && typeof baseOf('tags') !== 'number' && theirs && typeof config.rev === 'number') {
@@ -20762,16 +20810,16 @@ function orgTagIdx() {
     const k = targetKind(it.target);
     if (k !== 'file' && k !== 'folder') continue;
     const p = targetPathAsGiven(it.target);
-    if (p) put(k === 'file' ? own : dirs, k === 'file' ? p : p + '/', g.tag);
+    if (p) put(k === 'file' ? own : dirs, k === 'file' ? p : p + '/', g.tag);   // a folder's: the folder kept with it (orgTagsOf, `from`)
   }
   for (const [tag, e] of fileTagged()) for (const p of e.paths) put(file, p, tag);
   return { own, dirs, file };
 }
 function orgTagsOf(ix, path) {
-  const out = [], seen = new Set(), add = (tag, how) => { const k = tag.toLowerCase(); if (!seen.has(k)) { seen.add(k); out.push({ tag, how }); } };
+  const out = [], seen = new Set(), add = (tag, how, from) => { const k = tag.toLowerCase(); if (!seen.has(k)) { seen.add(k); out.push(from ? { tag, how, from } : { tag, how }); } };
   for (const t of ix.own.get(path) || []) add(t, 'own');
   for (const t of ix.file.get(path) || []) add(t, 'file');
-  for (let at = path.indexOf('/'); at >= 0; at = path.indexOf('/', at + 1)) for (const t of ix.dirs.get(path.slice(0, at + 1)) || []) add(t, 'folder');
+  for (let at = path.indexOf('/'); at >= 0; at = path.indexOf('/', at + 1)) for (const t of ix.dirs.get(path.slice(0, at + 1)) || []) add(t, 'folder', path.slice(0, at + 1));   // `from`: the folder that carries it (1 December 2026, asked: shown on hover)
   return out;
 }
 // The sizes, from the hub, a folder at the top at a time (three at once; /api/files answers for a folder, not for the
@@ -21185,7 +21233,7 @@ function orgFiles(host) {
     const live = r.tags.filter((t) => !t.off);
     const tags = el('span', 'orgTags');
     if (r.keptBy) tags.append(el('small', 'sub', r.keptBy));   // where its tags would be: whose it is
-    for (const t of live.slice(0, 4)) tags.append(el('span', 'orgTag ' + t.how, '#' + t.tag));
+    for (const t of live.slice(0, 4)) { const c = el('span', 'orgTag ' + t.how, '#' + t.tag); if (t.how === 'folder') c.title = `From the folder ${t.from || 'it is in'} (under #${t.tag})`; else if (t.how === 'file') c.title = 'Given by the file itself (its front matter)'; tags.append(c); }
     for (const t of r.adds.slice(0, 4)) tags.append(el('span', 'orgTag add', '+#' + t));
     for (const t of r.tags.filter((t) => t.off).slice(0, 2)) tags.append(el('span', 'orgTag off', '#' + t.tag));
     if (live.length + r.adds.length > 8) tags.append(el('small', '', `+${live.length + r.adds.length - 8}`));
@@ -21305,7 +21353,7 @@ function orgOpenSide(path, again = false) {
   const chips = el('div', 'orgChips');
   for (const t of r.tags) {
     const c = el('span', 'orgTag ' + t.how + (t.off ? ' off' : ''), '#' + t.tag);
-    c.title = t.how === 'own' ? 'Under this tag itself' : t.how === 'folder' ? 'Through a folder it is in: taken off the folder, not this file' : 'Given by the file itself (its front matter): changed in the file';
+    c.title = t.how === 'own' ? 'Under this tag itself' : t.how === 'folder' ? `From the folder ${t.from || 'it is in'} (under #${t.tag}): taken off the folder, not this file` : 'Given by the file itself (its front matter): changed in the file';
     if (t.how === 'own') {
       const b = orgBtn(t.off ? '↺' : '×', 'quiet', () => { (t.off ? addTags : dropTags)(d, [path], [t.tag]); orgChanged(); }, t.off ? 'Keep this tag after all' : 'Take this tag off (in the draft)');
       b.setAttribute('aria-label', (t.off ? 'Keep ' : 'Take off ') + t.tag);
@@ -24271,9 +24319,16 @@ document.addEventListener('scroll', (e) => {
   }, { passive: false });
 }
 // What "#fav" is pressed for: the highlight or note being worked on, or else the document that is open.
+// What #fav (and "Tag…" beside it) puts under the tag: the highlight being worked on, or what is open. A page the reader
+// makes up is not something to put under a tag (1 December 2026, asked: "Every added file automatically gets saved
+// under #fav? That's false"): the inbox's page is at the inbox folder's own path (`inbox/`), so pressing #fav there put
+// the whole folder under #fav, and every file added from then on carried it, uneditable in Organize (through its
+// folder). A folder's own page and a collection's page still put the folder or the collection there.
+const FAV_PAGES = new Set(['folder', 'one', 'set', 'collection']);
 function favItem() {
   const n = hlNote(), path = activeDoc(), d = docOf(path);
   if (n) return { label: refLabel(n.text || n.quote) || 'note', target: `${encPath(n.doc)}#note:${n.id}` };
+  if (d?.gallery && !FAV_PAGES.has(d.gallery)) return null;
   return d ? { label: refLabel(isMedia(path) ? path.split('/').pop() : d.front ? config.title : d.title), target: encPath(path) } : null;
 }
 function paintFav() {
@@ -27652,6 +27707,7 @@ function showKeys() {
   outbox = store.get('outbox:' + config.root) || [];
   loadQueue();
   loadGroups();
+  favInboxOut();   // #fav holding the whole inbox folder, from the inbox's page: taken out once, and said
   loadCollections();
   loadSheets();
   loadThumbsOff();

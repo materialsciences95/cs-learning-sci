@@ -1637,6 +1637,12 @@
   .folderTiles .thumb.lying > b { position: static; flex: 1; min-width: 0; padding: 0; border: 0; background: none; font: 600 14px var(--head); }
   .folderTiles .thumb.lying > b small { font-size: 12px; }
   .folderTiles .thumb.lying :is(.keepB, .playB) { position: static; flex: none; }
+  /* What a lock holds, as one card on the inbox's page (inboxLockCard in app.js), lying down as a collection's tiles; a whole row of the grid */
+  .thumbs .thumb.lockCard { grid-column: 1 / -1; aspect-ratio: auto; display: flex; align-items: center; gap: 10px; min-height: 56px; margin: 0; padding: 6px 8px; background: var(--paper); border-radius: var(--r-box); }
+  .thumbs .thumb.lockCard > i { position: static; inset: auto; flex: none; width: 40px; height: 40px; border-radius: var(--r-ctl); background: var(--shade); }
+  .thumbs .thumb.lockCard > i svg { width: 22px; }
+  .thumbs .thumb.lockCard > b { position: static; flex: 1; min-width: 0; padding: 0; border: 0; background: none; font: 600 14px var(--head); }
+  .thumbs .thumb.lockCard > b small { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
   .folderTiles .kindSign { display: inline-block; width: 14px; height: 14px; margin-right: 4px; vertical-align: -2px; }
   .folderTiles .kindSign svg { display: block; width: 100%; height: 100%; }
   /* The Books gallery at the foot of the short home (shortHome → homeBooks): books, tags and collections in one grid;
