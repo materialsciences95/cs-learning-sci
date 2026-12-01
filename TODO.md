@@ -1,3 +1,13 @@
+## The quick tests: one fast command for small and mid-size changes (1 December 2026, asked)
+
+Asked: a separate, much faster and more concise set of tests to run for most small to mid-size features, beside the compartmentalized scripts (`test:<name>`), not replacing them.
+
+- [x] `npm run quicktest` (`quicktest:win` the same), `hub/test/quick.mjs`: the fifteen checks that need no server and no browser (`anchors`, `links`, `thumbs`, `memo`, `sheets`, `copy`, `stamps`, `pictures`, `aiff`, `autokeep`, `affirm`, `collections`, `carry`, `scan`, `scale`), run side by side, plus `node --check` on every script the page loads (`app.js`, `local.js`, `sw.js`, `vault.js`, `trust.js`, `js/*.js`), which none of the others would catch. One line each, a failing one's output in full, exit 1 on any failure; names after it run only those that start so. About 0.4 s here, against minutes for the browser suite.
+- [x] Left out on purpose, said at the top of the file: the server (`npm test`), the browser suite, `test:offline`, `test:playback`, `test:versions`, `test:suite`, `test:capture` (~30 s, stand-ins) and `test/service-worker.mjs` (fails without this change: it wants `/vendor/marginalia/manifest.json`). CI is unchanged: it still runs each script on its own.
+- [x] Checked: all 38 pass on Linux with the installed engine 0.10.2; a syntax error put in a scratch `js/` file fails it and names the file; a name filter runs only those.
+- [ ] A new check that needs neither server nor browser goes in `UNITS` in `test/quick.mjs` as well as in `package.json` and CI.
+- [ ] Not tried on Windows or macOS (plain Node, no shell: expected to be the same). A quick slice of the browser suite (the server built, a few checks by name) is a possible next step; not done, as the server could not be built here (no mbedTLS).
+
 ## The gallery of a file of links: the list at the side off, video pages as cards (1 December 2026, asked; `REVIEW.md` 247)
 
 Asked: "for direct image gallery view with its cards etc, The list panel on the side should be off by default, and video urls cards should show in the rendered cards, not just images".
