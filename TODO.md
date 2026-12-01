@@ -1,3 +1,16 @@
+## Videos: their own queue, looping, picture in picture (1 December 2026, asked; `REVIEW.md` 243)
+
+Asked: "Video queuing in separate, allow PIP with seamless transition, and allow looping vids indiviudally and looping the queue by default".
+
+- [x] A queue for videos apart from the music's (`vqueue`, `vqueue:<root>`): the queue button, "Play next", "Add last", up, down, ⋯, "clear"; a video in the music's queue moved to it once.
+- [x] The video queue loops by default (`vloopQueue`; off: it stops at its end).
+- [x] One video looped by itself, kept per video on the device (`vloops`, the element's `loop`).
+- [x] Picture in picture on the one video element (standard API, or WebKit's presentation mode), carried across pages and back with no restart; leaving a playing video puts it there by itself, or "Sound only" (`view.videoPip`).
+- [x] The video queue under the video and in every player, the phone's sheet too (`drawVideoQueue`).
+- [x] `npm run test:video` (CI), with the hub's process stopped.
+- [ ] Seen on the iPhone: Safari's presentation mode in the home-screen app, PiP when leaving a page or going to the home screen, offline. Not tried in any WebKit.
+- [ ] Shuffle for the video queue, and saving it as a tag, if wanted (the music's have both).
+- [ ] With nothing queued a video stops at its end, as before; going on through its folder could be added if asked.
 ## Documents on plain paper when "pages in theme" is off (1 December 2026, asked; `REVIEW.md` 241)
 
 Asked: "if pages in theme isn't checked, then markdown docs and the like etc should be in white or black background (Like dim theme) with user toggle for light or night theme".

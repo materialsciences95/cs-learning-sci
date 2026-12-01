@@ -6,7 +6,7 @@
 //   the quick checks   every test/*.mjs run in Node that names a changed file (app.js, sw.js, index.html, js/x.js…);
 //   the browser suite  the checks of test/browser.mjs (by name) that reach the changed code;
 //   the server off     the parts of test/offline.mjs (HUB_TEST_ONLY) that reach it;
-//   playback, versions, clips run whole when they reach it (they have no parts).
+//   playback, video, versions, clips run whole when they reach it (they have no parts).
 //
 //   npm run test:changed                  work it out and run it
 //   npm run test:changed -- --list        only say what would run, and why
@@ -147,7 +147,7 @@ for (const e of brEntries) {
 }
 // More end-to-end files with no parts: each is one check (apps was run as a quick check until 28 November 2026,
 // whenever app.js or index.html changed: it starts the hub and a browser, twice).
-const WHOLE = ['playback', 'versions', 'clips', 'apps'];
+const WHOLE = ['playback', 'video', 'versions', 'clips', 'apps'];
 for (const name of WHOLE) { const t = read(`hub/test/${name}.mjs`); checks.push({ suite: name, name, spans: [[1, t.split('\n').length]], text: t }); }
 
 // A check's words: those in its strings, and every app.js function it names (in code or in a comment).

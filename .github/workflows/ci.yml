@@ -142,6 +142,11 @@ jobs:
       - name: Music played with the server stopped (the next track read ahead, the lock screen's controls, speed, play next)
         if: success() || failure()
         run: node hub/test/playback.mjs
+      # Videos' own queue, looping and picture in picture with the server's process stopped (REVIEW.md 243). Skipped
+      # where there is no ffmpeg to make the videos.
+      - name: Videos queued apart, looped and in picture in picture, with the server stopped
+        if: success() || failure()
+        run: node hub/test/video.mjs
       # "Replace the others with this…" in a set's versions (REVIEW.md 147): the hub's files, then the copy kept on the
       # device opened with the server's process stopped.
       - name: One version put in place of the others, then opened with the server stopped
@@ -159,6 +164,7 @@ jobs:
             server-cpp/build/browser-test
             server-cpp/build/offline-test
             server-cpp/build/playback-test
+            server-cpp/build/video-test
             server-cpp/build/versions-test
             server-cpp/build/clips-test
             server-cpp/small.txt

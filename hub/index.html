@@ -2330,10 +2330,22 @@
   }
   #queueFly .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 2px 4px 4px; }
   #queueFly .what { font-weight: 600; }
-  :is(#queueFly, .musicBar) .seg { display: inline-flex; border: 1px solid var(--rule); border-radius: var(--r-box); overflow: hidden; }
-  :is(#queueFly, .musicBar) .seg button { min-width: 44px; min-height: 30px; padding: 2px 10px; border: 0; border-radius: 0; background: none; color: var(--ink); font: inherit; }
+  /* The video queue (1 December 2026): under a video and in the players; a switch on is in the second accent, as shuffle's. */
+  .vq { margin-top: 12px; }
+  .viewer .vq { padding: 0 12px 12px; }
+  .vq .qhead .ic { margin-left: auto; }
+  .vq .qhead .ic + .qclear { margin-left: 0; }
+  .vq-loop[aria-pressed="true"], .vq-one[aria-pressed="true"], .vq-pip[aria-pressed="true"] { color: var(--accent2); }
+  .vq-loop[aria-pressed="false"] { opacity: .55; }
+  .vq .track .mvs { margin-left: auto; }
+  .vq .track .mvs ~ .q, .vq .track small ~ .mvs { margin-left: 0; }
+  .vq .vnow > .ic { margin-left: auto; }
+  .vq .vnow > .ic + .ic { margin-left: 0; }
+  .vleave { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--muted); }
+  :is(#queueFly, .musicBar, .vleave) .seg { display: inline-flex; border: 1px solid var(--rule); border-radius: var(--r-box); overflow: hidden; }
+  :is(#queueFly, .musicBar, .vleave) .seg button { min-width: 44px; min-height: 30px; padding: 2px 10px; border: 0; border-radius: 0; background: none; color: var(--ink); font: inherit; }
   .musicBar .seg button { font: 14px var(--head); }
-  :is(#queueFly, .musicBar) .seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+  :is(#queueFly, .musicBar, .vleave) .seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
   :is(#queueFly, #trackFly) .item { min-height: 34px; padding: 4px 8px; border: 0; border-radius: var(--r-ctl); background: none; color: var(--ink); font: inherit; text-align: left; }
   :is(#queueFly, #trackFly) .item:hover:not(:disabled), :is(#queueFly, #trackFly) .item:focus-visible { background: var(--shade); }
   :is(#queueFly, #trackFly) .item.danger:not(:disabled) { color: var(--bad); }
