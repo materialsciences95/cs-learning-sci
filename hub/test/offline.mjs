@@ -941,6 +941,10 @@ async function scanned(name, userAgent) {
     await p.goto(base + '/?doc=' + encodeURIComponent('inbox/Offline scan.pdf'));
     await until(() => document.querySelector('.pdfpage canvas') && /hash table/i.test(document.querySelector('.pdftext')?.textContent || ''), null, 30000);
     check(true, 'with the hub off, after a reload, the scanned PDF opens and its recognised words are its text');
+    // A page as photographed (a new page's default) is drawn as it is, sharpened, never recoloured or turned inside out
+    // (scanLooksOf; 1 December 2026: blocky dark patches over a photographed page under a dark theme).
+    const look = await until(() => { const h = document.querySelector('.pdfpage'); return h?.querySelector('canvas') && h.classList.contains('asPhoto') && { recoloured: h.classList.contains('recoloured'), filter: getComputedStyle(h).filter }; }, null, 15000).then((x) => x.jsonValue()).catch(() => null);
+    check(look && !look.recoloured && look.filter === 'none', `with the hub off, a scan's page as photographed is drawn as it is, not in the theme's colours (${JSON.stringify(look)})`);
   } catch { check(false, 'with the hub off, after a reload, the scanned PDF opens and its recognised words are its text  [' + ((await p.evaluate(() => document.getElementById('panes')?.innerText.slice(0, 160)).catch(() => '')) || '').replace(/\s+/g, ' ') + ']'); }
 
   // Page after page, still with the hub off (14 November 2026): a photo from "Take a photo" is shown by itself with
@@ -993,6 +997,10 @@ async function scanned(name, userAgent) {
   check(stepMade?.length === 2 && stepMade.every((x) => x.clean === 'none' && x.own), `its pages as photographed, each its own photo as taken, not held twice (${JSON.stringify(stepMade)})`);
   const offline = onHub('Offline scan.pdf') ? await pdfWords(join(ws, 'inbox', 'Offline scan.pdf')) : { n: 0, text: '' };
   check(offline.n === 2 && /next free slot/i.test(offline.text), `once the hub is back, the PDF scanned offline is on it, with its words (${offline.n} pages)`);
+  // From the hub, not kept here: the recipe read by a few requests for its pieces, the page as photographed as it is.
+  await p.goto(base + '/?doc=' + encodeURIComponent('inbox/Online scan.pdf'));
+  const fromHub = await until(() => { const h = document.querySelector('.pdfpage'); return h?.querySelector('canvas') && { photo: h.classList.contains('asPhoto'), recoloured: h.classList.contains('recoloured') }; }, null, 30000).then((x) => x.jsonValue()).catch(() => null);
+  check(fromHub?.photo && !fromHub.recoloured, `from the hub, a scan's page as photographed is drawn as it is (${JSON.stringify(fromHub)})`);
   await ctx.close();
   await stopHub();
   rmSync(join(ws, 'inbox'), { recursive: true, force: true });

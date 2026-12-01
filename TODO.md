@@ -1,3 +1,15 @@
+## Scanned pages as photographed: never in the theme's colours, sharpened (1 December 2026, asked; `REVIEW.md` 239)
+
+Blocky dark patches over a photographed scan under a dark theme were the engine's recolouring guessing the photo's
+pictures tile by tile, not the file.
+
+- [x] `scanLooks` in `hub/js/scan.js`: each page's clean-up from the recipe alone, a few small reads (`scanObjects` shared with `readScan`).
+- [x] `scanLooksOf` in `app.js` (the copy here, else ranges from the hub); `drawPdf` draws a page "as photographed" as it is (`.asPhoto`: no recolouring, no inversion) and sharpened (`sharpen`). Pages cleaned up as a scan or black and white keep the theme.
+- [x] Existing scans get it with no rescan: it is done as the page is drawn.
+- [x] Checked: `test:scan`, `test:offline` part `scanned` (hub off, and from the hub), `test:changed`.
+- [ ] Seen on the iPhone, where it was reported; the sharpening's strength judged on a real photo and its time on a phone measured.
+- [ ] Maybe: a switch for the sharpening, if it is ever too much on a page.
+
 ## Authors found in either order (30 November 2026, asked; `REVIEW.md` 238)
 
 Asked: "For author fields, if the format is Hickel, Jason, then also provide, at least on the backend support for a transformation to Jason Hickel so it can be found both or either way?"

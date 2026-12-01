@@ -7,7 +7,7 @@
 //   node test/scan.mjs
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { makePdf, wordsOfTsv, winAnsi, readScan, scanToPdf, cleanUp, otsu, wordsOfContents, RECIPE } from '../js/scan.js';
+import { makePdf, wordsOfTsv, winAnsi, readScan, scanToPdf, cleanUp, otsu, wordsOfContents, RECIPE, scanLooks, sharpen } from '../js/scan.js';
 const here = dirname(fileURLToPath(import.meta.url));
 const pdfjs = await import(pathToFileURL(join(here, '../node_modules/pdfjs-dist/legacy/build/pdf.mjs')).href);
 let n = 0, bad = 0;
@@ -88,6 +88,16 @@ check((await readScan(other)) === null, 'a PDF from another producer is not take
 check((await readScan(new Blob([madeBytes.slice(0, madeBytes.length - 40)]))) === null, 'a cut-off file is not taken for a scan');
 check((await readScan(new Blob(['hello world, this is not a PDF at all, it is just text to be long enough']))) === null, 'nor is a text file');
 
+// How each page was cleaned up, read from the recipe alone (scanLooks, 1 December 2026), counting what is read: the
+// reader draws a page as photographed as it is, sharpened, never in the theme's colours.
+const reads = (b) => { const got = { n: 0, bytes: 0 }; const dec = new TextDecoder('latin1'); return { got, text: async (a, z) => { got.n++; got.bytes += z - a; return dec.decode(await b.slice(a, z).arrayBuffer()); } }; };
+const rm = reads(made), looksMade = await scanLooks(made.size, rm.text);
+check(looksMade?.join() === 'bw,none', `scanLooks: each page's clean-up from the recipe (${looksMade})`);
+check(rm.got.n <= 10 && rm.got.bytes < 40000, `scanLooks reads only a few small pieces, never the pictures (${rm.got.n} reads, ${rm.got.bytes} bytes of ${made.size})`);
+check((await scanLooks(blob.size, reads(blob).text))?.join() === 'scan,scan', 'scanLooks: a scan from before recipes was cleaned up on every page');
+check((await scanLooks(other.size, reads(other).text)) === null, 'scanLooks: another producer\'s PDF is none of the hub\'s');
+check((await scanLooks(madeBytes.length - 40, reads(new Blob([madeBytes.slice(0, madeBytes.length - 40)])).text)) === null, 'scanLooks: a cut-off file is none either');
+
 // An edit that moves and removes pages, keeping the photos as taken: no page is decoded (there is no canvas in Node),
 // each is copied byte for byte with its words, and the recipe follows.
 const three = makePdf([{ jpeg, width: 40, height: 60, words }, { jpeg: photo, width: 60, height: 40 }, { jpeg, width: 40, height: 40 }], { title: 'Three', files: [{ name: RECIPE, type: 'application/json', blob: JSON.stringify({ v: 1, keep: true, pages: [{ turn: 0, clean: 'scan', ocr: true, confidence: 90, original: 'original-0001.jpg' }, { turn: 0, clean: 'none', ocr: false, original: 'page' }, { turn: 0, clean: 'scan', ocr: false, original: null }] }) }, { name: 'original-0001.jpg', blob: photo, type: 'image/jpeg' }] });
@@ -120,6 +130,12 @@ const g3 = fake(pixels); cleanUp(g3, 10, 10, 'bw');
 const bw = [...g3.img.data].filter((_, i) => i % 4 === 0);
 check(bw.every((v) => v === 0 || v === 255) && bw[0] === 0 && bw[99] === 255, '"bw": every pixel black or white');
 cleanUp(fake(pixels), 10, 10, true);   // the older true still means "scan"
+// Sharpening a page as photographed: flat paper unchanged, an edge made steeper, the frame's edge left.
+const edge = []; for (let i = 0; i < 25; i++) edge.push((i % 5) < 2 ? [60, 60, 60] : [200, 190, 180]);
+const g4 = fake(edge); sharpen(g4, 5, 5);
+const at = (x, yy, c = 0) => g4.img.data[(yy * 5 + x) * 4 + c];
+check(at(0, 2) === 60 && at(4, 2) === 200 && at(4, 2, 2) === 180, `sharpen leaves the frame's edge and flat paper (${at(0, 2)}, ${at(4, 2)})`);
+check(at(1, 2) < 60 && at(2, 2) > 200 && at(3, 2) === 200, `sharpen steepens an edge: the dark side darker, the light side lighter (${at(1, 2)}, ${at(2, 2)}, ${at(3, 2)})`);
 const hist = new Float64Array(256); hist[20] = 30; hist[220] = 70;
 const t = otsu(hist, 100);
 check(t >= 20 && t < 220, `Otsu splits two levels between them (${t})`);
