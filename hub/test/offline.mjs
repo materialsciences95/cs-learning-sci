@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=lockaway,internallinks,chooser,scanned,edited,added,heldup,kept,linked,pinned,sheets,collection,tags,nested,groups,inboxgroups,seek,kinds,names,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
+// HUB_TEST_ONLY=lockaway,internallinks,chooser,scanned,edited,added,heldup,kept,linked,pinned,sheets,collection,tags,nested,groups,inboxgroups,seek,kinds,names,authors,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -706,6 +706,11 @@ async function addedOffline(name, userAgent) {
   const waiting = () => p.evaluate(async () => { const { store } = await import('/local.js'); return (store.get('pending:' + store.get('hub:config')?.root) || []).map((f) => f.path).sort(); });
   for (let i = 0; i < 60 && (await waiting()).length < 5; i++) await p.waitForTimeout(250);
   check((await waiting()).length === 5, `five files added with the hub off are held to be sent (${(await waiting()).join(', ')})`);
+  // Added, the inbox's page is in front with them marked (30 November 2026, asked: "On upload, always jump to the inbox
+  // and highlight the uploaded files"; showUploaded in app.js), held as they are.
+  const marked = await until(() => document.querySelectorAll('#panes .thumb.justAdded').length === 5, null, 10000).then(() => true, () => false);
+  const front = await p.evaluate(async () => { const { store } = await import('/local.js'); return { active: document.querySelector('#panes .pane .tab.on, #panes .tab.active')?.textContent || '', marked: [...document.querySelectorAll('#panes .thumb.justAdded')].map((t) => t.dataset.path).sort(), inSight: (() => { const t = document.querySelector('#panes .thumb.justAdded'); if (!t) return false; const r = t.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; })() }; });
+  check(marked && front.inSight, `with the hub off, the inbox's page comes up with the five added marked, the first in sight (${JSON.stringify(front)})`);
   const opens = async (path, test, what) => {
     try { await p.goto(base + '/?doc=' + encodeURIComponent(path)); await until(test, null, 20000); check(true, what); }
     catch { check(false, what + '  [' + ((await p.evaluate(() => document.getElementById('panes')?.innerText.slice(0, 160)).catch(() => '')) || '').replace(/\s+/g, ' ') + ']'); }
@@ -790,6 +795,11 @@ async function heldUploadOff(name) {
   const waiting = () => p.evaluate(async () => { const { store } = await import('/local.js'); const root = store.get('hub:config')?.root; return { pending: (store.get('pending:' + root) || []).map((f) => f.path).sort(), outbox: (store.get('outbox:' + root) || []).map((o) => o.kind) }; });
   let w = await waiting();
   check(w.pending.join() === 'Held trip/day 1/a.md,Held trip/day 2/b.md,Held trip/dup.md,Held trip/readme.md' && w.outbox.join() === 'file,file,file,file,upload', `the four files are held, and after them what follows the upload (${w.pending.join(', ')} | ${w.outbox.join(',')})`);
+  // Behind the dialog, the inbox's page: the folder's line marked and opened, its four held files marked (showUploaded;
+  // 30 November 2026, asked: "On upload, always jump to the inbox and highlight the uploaded files").
+  const inbox = await until(() => document.querySelector('#panes details.inboxFolder.justAdded[open]') && document.querySelectorAll('#panes .thumb.justAdded').length === 4, null, 10000).then(() => true, () => false);
+  const inboxSays = await p.evaluate(() => ({ line: document.querySelector('#panes details.inboxFolder.justAdded summary')?.innerText.replace(/\s+/g, ' ') || '', marked: [...document.querySelectorAll('#panes .thumb.justAdded')].map((t) => t.dataset.path).sort().join(', ') }));
+  check(inbox && /just added/.test(inboxSays.line), `with the hub off, the inbox's page comes up with the folder held opened and its four files marked (${JSON.stringify(inboxSays)})`);
 
   // A file updated from its menu with the hub off.
   await start('updates/plan.md');
@@ -1891,6 +1901,62 @@ async function inboxGroupsOff(name, userAgent) {
     rmSync(join(ws, 'inbox'), { recursive: true, force: true });
   }
 }
+// Authors in either order, with the hub's process stopped (30 November 2026, asked: "Hickel, Jason" found as "Jason
+// Hickel" and the other way about; js/names.js, `findableBy` in app.js): a file whose Author detail is written one way
+// is found by the find box written the other, from what the device holds; a book by its package file's author too.
+async function authorsOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  mkdirSync(join(ws, 'by'), { recursive: true });
+  writeFileSync(join(ws, 'by', 'less is more.md'), '# Notes on a book\n\nNothing here names who wrote it.\n');
+  writeFileSync(join(ws, 'by', 'doughnut.md'), '# Another\n\nNor here.\n');
+  await startHub();
+  const at = String(Date.now()).padStart(16, '0') + '-0000-test';
+  await fetch(base + '/api/meta', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: [
+    { path: 'by/less is more.md', fields: { artist: 'Hickel, Jason' }, at },
+    { path: 'by/doughnut.md', fields: { artist: 'Kate Raworth' }, at },
+  ] }) });
+  const listed = await (await fetch(base + '/api/docs')).json();
+  const bookAuthor = (listed.docs || listed).find((d) => /^cs-learning\.epub\//i.test(d.path) && d.bookInfo?.author)?.bookInfo.author || '';
+  const { nameForms } = await import(pathToFileURL(join(hubDir, 'js', 'names.js')).href);
+  const bookOther = nameForms(bookAuthor)[1] || '';   // the book's author written the other way
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const findFor = async (q) => {
+    await p.evaluate((q) => { const b = document.getElementById('find'); b.value = q; b.dispatchEvent(new Event('input')); }, q);
+    await p.waitForTimeout(150);
+    return p.evaluate(() => [...document.querySelectorAll('#found .hit')].map((h) => h.dataset.path || h.textContent));
+  };
+  const finds = async (q, path) => { for (let i = 0; i < 40; i++) { const got = await findFor(q); if (got.some((x) => x && x.includes(path))) return got; await p.waitForTimeout(250); } return findFor(q); };
+  try {
+    await p.goto(base + '/');
+    await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000);
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    const up = await finds('Jason Hickel', 'by/less is more.md');
+    check(up.some((x) => x.includes('by/less is more.md')), `with the hub up, "Jason Hickel" finds the file whose Author is "Hickel, Jason" (${up.join(' | ')})`);
+    await findFor('');
+    await p.waitForTimeout(800);   // the details kept on the device
+    await stopHub();
+    await p.reload();
+    await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000);
+    const a = await finds('Jason Hickel', 'by/less is more.md');
+    check(a.some((x) => x.includes('by/less is more.md')), `with the hub off, "Jason Hickel" finds the file whose Author is "Hickel, Jason" (${a.join(' | ')})`);
+    const b = await finds('hickel jason', 'by/less is more.md');
+    check(b.some((x) => x.includes('by/less is more.md')), `and "hickel jason", a catalogue's way (${b.join(' | ')})`);
+    const c = await finds('Raworth, Kate', 'by/doughnut.md');
+    check(c.some((x) => x.includes('by/doughnut.md')) && !c.some((x) => x.includes('by/less is more.md')), `"Raworth, Kate" finds the file whose Author is "Kate Raworth", and not the other (${c.join(' | ')})`);
+    if (bookOther && bookOther !== bookAuthor) {
+      const d = await finds(bookOther, 'cs-learning.epub');
+      check(d.some((x) => /cs-learning\.epub/i.test(x)), `a book is found by its package file's author written the other way, "${bookOther}" for "${bookAuthor}" (${d.join(' | ')})`);
+    } else check(true, `the fixture's book names no author with two words (${JSON.stringify(bookAuthor)}): its other order not tried`);
+  } catch (e) { check(false, 'authors: ' + e.message.split('\n')[0]); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+  rmSync(join(ws, 'by'), { recursive: true, force: true });
+}
 // The search to get around, opened empty with the hub's process stopped (19 November 2026, asked): three closed panels
 // (where you were and lately, the tags, the collections), nothing listed until one is pressed; the tags and the
 // collections inside run from the one last added to (a collection counting what was put in the collections under it).
@@ -1946,7 +2012,7 @@ async function seekOff(name, userAgent) {
     const big = await p.evaluate(() => ({ shade: getComputedStyle(document.getElementById('seekShade')).display, focus: document.activeElement?.id }));
     check(big.focus === 'find', `its box has the keys (${big.focus}); behind it the page is ${big.shade === 'none' ? 'the search itself, the whole screen on a phone' : 'dimmed'}`);
     const shut = await p.evaluate(() => ({ sects: [...document.querySelectorAll('#seekNow > details.seekSect')].map((d) => d.dataset.sect + (d.open ? ':open' : '')), listed: !!document.querySelector('#seekNow .hit, #seekNow .whereRow, #seekNow .tag'), names: [...document.querySelectorAll('#seekNow > details.seekSect > summary b')].map((b) => b.textContent) }));
-    check(shut.sects.join() === 'inbox,where,kinds,apps,tags,colls' && !shut.listed, `with the hub off, the search opens on the inbox's line over five closed panels, the apps among them, nothing listed (${shut.names.join(' | ')})`);
+    check(shut.sects.join() === 'inbox,tags,where,kinds,apps,colls' && !shut.listed, `with the hub off, the search opens on the inbox's line over five closed panels, the tags first under it (30 November 2026, asked), nothing listed (${shut.names.join(' | ')})`);
     // The front page's chosen pictures over the panels, small, in columns (21 November 2026, asked), from this device.
     const pics = await until(() => { const f = [...document.querySelectorAll('#seekNow > .seekPics .fp')]; return f.length && f.every((x) => x.querySelector('img').complete && x.querySelector('img').naturalWidth > 0) && f.map((x) => x.dataset.path); }).then((h) => h.jsonValue(), () => null);
     const first = await p.evaluate(() => document.querySelector('#seekNow').firstElementChild?.className);
@@ -2275,8 +2341,10 @@ async function kindsOff(name, userAgent) {
     tags: [
       { tag: 'older', ts: 1000, items: [{ target: 'kept/paper.pdf', ts: 1000 }, { target: 'names/short.md', ts: 1000 }] },
       { tag: 'Newer', ts: now, items: [{ target: 'names/short.md', ts: now }, { target: 'kept/quiet.wav', ts: now }] },
+      { tag: 'Shelf', ts: 500, items: [] },   // holds nothing itself: the book is under the tag under it
+      { tag: 'Shelf:reading', ts: 500, items: [{ target: 'cs-learning.epub', ts: 500 }] },
     ],
-    collections: [{ id: 'cold', name: 'Made long ago', ts: 1000, items: [{ target: 'kept/paper.pdf', ts: 1000 }] }, { id: 'cnew', name: 'Added to now', ts: 2000, items: [{ target: 'README.md', ts: now }] }],
+    collections: [{ id: 'cold', name: 'Made long ago', ts: 1000, items: [{ target: 'kept/paper.pdf', ts: 1000 }] }, { id: 'cnew', name: 'Added to now', ts: 2000, items: [{ target: 'README.md', ts: now }] }, { id: 'cbook', name: 'Book pile', ts: 500, items: [{ target: 'cs-learning.epub', ts: 500 }] }],
   }) });
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
   ctx.setDefaultTimeout(15000);
@@ -2294,6 +2362,10 @@ async function kindsOff(name, userAgent) {
     await p.goto(base + '/');
     await until(() => document.querySelector('#tree .file, #tree summary') && document.querySelector('.pane.active .kindTile'), null, 20000);
     await p.evaluate(() => navigator.serviceWorker.ready);
+    // The Books gallery seen with the hub in reach: its covers drawn and kept on this device (keepBookArt), the book not kept.
+    await p.evaluate(() => document.querySelector('.pane.active .homeBooks')?.scrollIntoView());
+    const coverKept = await p.evaluate(async () => { const { idb } = await import('/local.js'); for (let i = 0; i < 80; i++) { if (((await idb.keys('docs')) || []).some((k) => String(k).startsWith('art ') && decodeURIComponent(String(k)).endsWith('cs-learning.epub'))) return true; await new Promise((ok) => setTimeout(ok, 250)); } return false; });
+    check(coverKept, 'the Books gallery keeps a book\'s cover on this device as it draws it, the book itself not kept');
     // One document kept from its card on a Kind's page, to open from there once the hub is off.
     await p.goto(base + '/?doc=' + encodeURIComponent('kind:document/'));
     await cardsOn();
@@ -2317,10 +2389,31 @@ async function kindsOff(name, userAgent) {
     const count = Object.fromEntries(home.tiles.map(([path, , n]) => [path, n]));
     check(home.tiles.length >= 6 && home.tiles.every(([path, nm, n]) => /^kind:[a-z]+\/$/.test(path) && nm && n > 0) && count['kind:recording/'] === 1 && count['kind:clip/'] === 1 && count['kind:book/'] >= 1,
       `with the hub off, the front page has a tile for each Kind with what is in it (${home.tiles.map(([, nm, n]) => nm + ' ' + n).join(', ')})`);
-    check(/Inbox/.test(home.inbox) && home.heads.join() === 'Collections,Kinds,Apps' && home.lately.join() === 'Added to now,Made long ago' && home.apps.includes('Page capture') && home.apps.at(-1).startsWith('+ Add'),
+    check(/Inbox/.test(home.inbox) && home.heads.join() === 'Collections,Kinds,Apps,Books' && home.lately.join() === 'Added to now,Made long ago,Book pile' && home.apps.includes('Page capture') && home.apps.at(-1).startsWith('+ Add'),
       `the inbox's line, then the collections last added to, the Kinds, the apps (${home.heads}; ${home.lately}; ${home.apps.length} apps)`);
     check(home.folders === 0 && /Folders, as before/.test(home.sw) && !home.wide, 'no folder is listed on it; "Folders, as before…" is one press away; nothing wider than the screen');
     await shot('home-server-off-phone.png');
+    // The Books gallery at the foot (30 November 2026, asked): books, tags and collections in one grid, the last read
+    // first; a tag's or a collection's card stands with the book read last in it, before it on a tie.
+    const shelf = await p.evaluate(() => {
+      const box = document.querySelector('.pane.active .homeBooks');
+      if (!box) return null;
+      const cards = [...box.querySelectorAll('.thumbs.shelf > .thumb')].map((t) => [t.dataset.holds || 'book', t.dataset.path, t.querySelector('b small')?.textContent || '', t.dataset.target || '']);
+      return { last: box === [...document.querySelectorAll('.pane.active article .library')].at(-1), cards, page: box.querySelector('.homeBooksAll')?.dataset.path };
+    });
+    const iBook = shelf?.cards.findIndex(([k, path]) => k === 'book' && /^cs-learning\.epub\//.test(path)) ?? -1;
+    const iTag = shelf?.cards.findIndex(([k, path]) => k === 'tag' && path === 'tag:Shelf/') ?? -1, iColl = shelf?.cards.findIndex(([k, path]) => k === 'collection' && path === 'collection:cbook/') ?? -1;
+    const iKid = shelf?.cards.findIndex(([k, path]) => k === 'tag' && path === 'tag:Shelf%3Areading/') ?? -1;
+    check(shelf && shelf.last && shelf.page === 'kind:book/' && iBook >= 0 && iTag >= 0 && iKid >= 0 && iColl >= 0 && iColl < iTag && iTag < iBook && iKid < iBook && /1 book/.test(shelf.cards[iTag][2]) && shelf.cards[iTag][3] === '#Shelf' && /collection/.test(shelf.cards[iColl][2]),
+      `with the hub off, the Books gallery is last on the front page, the book, its tags (a parent holding the book under the tag under it, picked as the tag) and its collection cards in one grid (${JSON.stringify(shelf)})`);
+    await p.evaluate(() => document.querySelector('.pane.active .homeBooks').scrollIntoView());
+    const pics = await until(() => { const t = [...document.querySelectorAll('.pane.active .homeBooks .thumbs.shelf > .thumb')]; return t.length && t.every((x) => x.querySelector(':scope > img')) && t.length; }, null, 15000).then((h) => h.jsonValue(), () => 0);
+    check(pics >= 4, `with the hub off, every card of the Books gallery (the book, its tags, its collection) shows the book's cover kept here (${pics})`);
+    await shot('home-books-server-off-phone.png');
+    await p.tap('.pane.active .homeBooks .thumb[data-holds="tag"][data-path="tag:Shelf/"]');
+    await at('tag:Shelf/').then(() => check(true, 'a tag\'s card in the Books gallery opens its page, the hub off'), () => check(false, 'a tag\'s card in the Books gallery opens its page, the hub off'));
+    await p.goto(base + '/?doc=FRONTPAGE.md');
+    await until(() => document.querySelector('.pane.active .kindTile'), null, 20000);
     // A Kind's page.
     await p.tap('.pane.active .kindTile[data-path="kind:document/"]');
     await at('kind:document/');
@@ -3972,6 +4065,8 @@ async function keysOff(name) {
   label = name;
   rmSync(join(work, 'state'), { recursive: true, force: true });
   writeFileSync(join(ws, 'kept', 'reading.md'), '# Reading with keys\n\nThe first paragraph has enough words in it to be selected for a highlight here.\n\nThe second paragraph also has enough words in it to be selected for a note.\n');
+  mkdirSync(join(ws, 'inbox'), { recursive: true });
+  writeFileSync(join(ws, 'inbox', 'dropped in.md'), '# Dropped in\n\nSomething added, waiting in the inbox.\n');
   await startHub();
   const ctx = await browser.newContext({ viewport: { width: 1300, height: 860 }, deviceScaleFactor: 2, serviceWorkers: 'allow' });
   ctx.setDefaultTimeout(15000);
@@ -4087,6 +4182,37 @@ async function keysOff(name) {
       await p.keyboard.press('Escape');
       await settle(200);
       check(/^Add files/.test(addMenu) && focused === addMenu && !(await menuUp()), `Ctrl+I opens the "+" menu, its first line in focus, with the server off; Escape puts it away (${JSON.stringify([addMenu, focused])})`);
+      // The arrows through it, and the "+" glowing where it came from (30 November 2026, asked).
+      await p.keyboard.press('Control+i');
+      await settle(200);
+      const marked = await p.evaluate(() => document.getElementById('newBtn').classList.contains('menuSrc') || document.getElementById('itemMenu').classList.contains('fromAdd'));
+      await shot('add-menu-source-desktop.png');
+      await p.keyboard.press('ArrowDown');
+      await p.keyboard.press('ArrowDown');
+      const third = await p.evaluate(() => document.activeElement?.textContent || '');
+      await p.keyboard.press('ArrowUp');
+      const second = await p.evaluate(() => document.activeElement?.textContent || '');
+      await p.keyboard.press('End');
+      const last = await p.evaluate(() => document.activeElement?.textContent || '');
+      await p.keyboard.press('ArrowDown');
+      const round = await p.evaluate(() => document.activeElement?.textContent || '');
+      await p.keyboard.press('Escape');
+      await settle(200);
+      const unmarked = await p.evaluate(() => !document.querySelector('.menuSrc') && !document.getElementById('itemMenu').classList.contains('fromAdd'));
+      check(marked && /^Record/.test(third) && /^Scan/.test(second) && /^Capture/.test(last) && /^Add files/.test(round) && unmarked, `in the "+" menu ↓ ↑ End go from line to line, round at the end; the "+" is marked while it is up, and not after (${JSON.stringify([marked, third, second, last, round, unmarked])})`);
+      // Ctrl+Shift+I and Ctrl+Shift+H: the Inbox's page and the front page, in the pane in focus, the hub stopped.
+      await p.keyboard.press('Control+Shift+I');
+      await until(() => document.querySelector('#panes .pane.active .tab.active')?.title?.startsWith('inbox/'), null, 5000).catch(() => {});
+      const atInbox = await front();
+      await p.keyboard.press('Control+Shift+H');
+      await until(() => /FRONTPAGE/.test(document.querySelector('#panes .pane.active .tab.active')?.title || ''), null, 5000).catch(() => {});
+      const atHome = await front();
+      await p.keyboard.press('Alt+Shift+I');
+      await until(() => document.querySelector('#panes .pane.active .tab.active')?.title?.startsWith('inbox/'), null, 5000).catch(() => {});
+      const altInbox = await front();
+      check(atInbox.startsWith('inbox/') && /FRONTPAGE/.test(atHome) && altInbox.startsWith('inbox/'), `Ctrl+Shift+I opens the Inbox, Ctrl+Shift+H Home, Alt+Shift+I the Inbox too, with the server off (${JSON.stringify([atInbox, atHome, altInbox])})`);
+      await p.keyboard.press('Control+Shift+H');
+      await settle(300);
       await p.focus('#input');
       await p.keyboard.type('some words');
       await p.keyboard.press('Control+i');
@@ -4951,6 +5077,7 @@ try {
   if (runs('inboxgroups')) await inboxGroupsOff('[inbox groups, as an iPhone] ', IPHONE);
   if (runs('names')) await namesOff('[long names] ', null);
   if (runs('names')) await namesOff('[long names, as an iPhone] ', IPHONE);
+  if (runs('authors')) await authorsOff('[authors either way] ', null);
   if (runs('way')) await wayOff('[the way back] ', null);
   if (runs('way')) await wayOff('[the way back, as an iPhone] ', IPHONE);
   if (runs('lockaway')) await lockAwayOff('[a password with the hub away] ', null);
