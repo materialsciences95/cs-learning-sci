@@ -10,7 +10,7 @@
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createHash, pbkdf2Sync } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -1824,13 +1824,18 @@ async function inboxGroupsOff(name, userAgent) {
   rmSync(join(work, 'state'), { recursive: true, force: true });
   rmSync(join(ws, 'inbox'), { recursive: true, force: true });
   mkdirSync(join(ws, 'inbox', 'pack'), { recursive: true });
-  const TRIP = Array.from({ length: 12 }, (_, i) => `trip-${String(i + 1).padStart(2, '0')}`);
-  for (const [f, t] of [...TRIP.map((x) => [x, x]), ['read-me', 'Read me'], ['loose', 'Loose'], ['pack/one', 'One'], ['pack/two', 'Two']]) writeFileSync(join(ws, 'inbox', f + '.md'), `# ${t}\n\nIn the inbox.\n`);
+  // Uploads, by their files' times (the hub's `changed`), set ahead of the workspace's own files (written as the checks
+  // began: one upload of its own, Today): one file, twelve tagged #trip, a folder of two, five files on their own an
+  // hour apart: eight uploads, Latest. Before them the workspace's files, then two files three days ago (Earlier this
+  // week, whatever the hour) and one ten days ago (Earlier).
+  const now = Date.now() / 1000, top = now + 9 * 3600, TRIP = Array.from({ length: 12 }, (_, i) => `trip-${String(i + 1).padStart(2, '0')}`);
+  const files = [['loose', top - 300], ...TRIP.map((x, i) => [x, top - 1800 - i * 5]), ['pack/one', top - 7200], ['pack/two', top - 7210],
+    ...[1, 2, 3, 4, 5].map((i) => [`single-${i}`, top - 7200 - i * 3600]), ['week-1', now - 3 * 86400], ['week-2', now - 3 * 86400 - 60], ['old-1', now - 10 * 86400]];
+  for (const [f, t] of files) { const p = join(ws, 'inbox', f + '.md'); writeFileSync(p, `# ${f}\n\nIn the inbox.\n`); utimesSync(p, t, t); }
   await startHub();
   const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
   const was = await fetch(base + '/api/config').then((r) => r.json());
   await json('/api/config', 'PUT', { tags: [...(was.tags || []).filter((g) => g.tag !== 'trip'), { tag: 'trip', ts: Date.now(), items: TRIP.map((x) => ({ label: x, target: `inbox/${x}.md` })) }] });
-  await json('/api/config', 'PUT', { collections: [...(was.collections || []).filter((c) => c.id !== 'cInbox'), { id: 'cInbox', name: 'To read', ts: Date.now(), items: [{ target: 'inbox/read-me.md' }] }] });
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
   ctx.setDefaultTimeout(15000);
   const p = await ctx.newPage();
@@ -1840,17 +1845,20 @@ async function inboxGroupsOff(name, userAgent) {
   const shot = async (file) => { if (shots) await p.screenshot({ path: join(shots, file) }); };
   const page = () => p.evaluate(() => {
     const a = document.querySelector('#panes .pane.active article');
-    const line = (q) => {
-      const s = a?.querySelector(q), d = s?.parentElement;
+    const line = (s) => {
+      const d = s?.parentElement;
       if (!s) return null;
       const cards = [...d.querySelectorAll('.thumb[data-path]')], cols = new Map();
       for (const c of cards) { const x = Math.round(c.getBoundingClientRect().left); cols.set(x, (cols.get(x) || 0) + 1); }
       return { sub: s.querySelector('.fwords small')?.textContent || '', name: s.querySelector('.fwords b')?.textContent || '', open: d.open, cards: cards.map((t) => t.dataset.path), perCol: [...cols.values()], more: d.querySelector('.inboxMore')?.textContent || '' };
     };
+    // The page in order: its headings, its lines (by name) and its loose cards (by path).
+    const order = [...(a?.querySelectorAll(':scope > h2.inboxHead, :scope > details.inboxFolder > summary, :scope > .thumbs > .thumb[data-path]') || [])]
+      .map((x) => (x.matches('h2') ? 'h2:' + x.textContent : x.matches('summary') ? 'line:' + x.querySelector('.fwords b').textContent : x.dataset.path.replace(/^inbox\//, '').replace(/\.md$/, '')))
+      .map((x) => x.replace(/^line:Yesterday$/, 'line:Today'));   // the workspace's own files, written as the checks began: yesterday only just after midnight
     return {
-      trip: line('details.inboxFolder > summary[data-chip="trip"]'), coll: line('details.inboxFolder > summary[data-path="collection:cInbox/"]'),
-      folders: a?.querySelectorAll('details.inboxFolder > summary[data-folder]').length ?? -1,
-      alone: [...(a?.querySelectorAll(':scope > .thumbs > .thumb[data-path]') || [])].map((t) => t.dataset.path).filter((x) => x.startsWith('inbox/')).sort(),
+      order, trip: line(a?.querySelector('details.inboxUpload > summary[data-chip="trip"]')), pack: line(a?.querySelector('details.inboxUpload > summary[data-folder="inbox/pack"]')),
+      week: line(a?.querySelector('details.inboxPeriod[data-period="week"] > summary')), earlier: line(a?.querySelector('details.inboxPeriod[data-period="earlier"] > summary')),
     };
   });
   try {
@@ -1864,26 +1872,26 @@ async function inboxGroupsOff(name, userAgent) {
     await start('inbox/');
     await until(() => document.querySelector('#panes .pane.active summary[data-chip="trip"] ~ .thumbs .thumb[data-path]'), null, 20000).catch(() => {});
     let o = await page();
+    const want = ['h2:Latest', 'loose', 'line:#trip', 'line:pack', 'single-1', 'single-2', 'single-3', 'single-4', 'single-5', 'h2:Before that', 'line:Today', 'line:Earlier this week', 'line:Earlier'];
+    check(o.order.join('|') === want.join('|'), `"Latest", its eight uploads the latest first (a file alone a card, more a line), then "Before that" by when (${o.order.join(' | ')})`);
     const shown = o.trip?.cards.length || 0, left = Number(/^show (\d+) more$/.exec(o.trip?.more || '')?.[1] || 0);
-    check(o.trip && o.trip.name === '#trip' && /^12 things/.test(o.trip.sub) && o.trip.open, `the twelve things under #trip are one line, open to begin with (${JSON.stringify(o.trip && { sub: o.trip.sub, open: o.trip.open })})`);
+    check(o.trip && /^12 files/.test(o.trip.sub) && o.trip.open, `the twelve files sent together under #trip are one line, open to begin with (${JSON.stringify(o.trip && { sub: o.trip.sub, open: o.trip.open })})`);
     check(shown > 0 && shown < 12 && Math.max(...o.trip.perCol) === 2 && shown === 2 * o.trip.perCol.length && shown + left === 12, `opened, two rows of its cards, as many as the width holds, and "show N more" for the rest (${shown} shown in columns ${JSON.stringify(o.trip.perCol)}, "${o.trip.more}")`);
-    check(o.coll && o.coll.name === 'To read' && /^Collection · 1 thing/.test(o.coll.sub) && o.coll.open && o.coll.cards.join('|') === 'inbox/read-me.md' && !o.coll.more, `what is in a collection is under its line, open, a line even for one (${JSON.stringify(o.coll)})`);
-    check(o.folders === 0 && o.alone.join('|') === 'inbox/loose.md|inbox/pack/one.md|inbox/pack/two.md', `what has no tag and no collection is loose, a card each, its folder or not (${o.folders} folder lines; ${o.alone.join(', ')})`);
-    await p.evaluate(() => document.querySelector('#panes .pane.active summary[data-path="collection:cInbox/"]')?.scrollIntoView());
-    await shot('inbox-groups-two-rows-server-off-phone.png');
+    check(o.pack?.open && /^2 files/.test(o.pack.sub) && o.pack.cards.sort().join('|') === 'inbox/pack/one.md|inbox/pack/two.md', `two files sent together in a folder are a line named by it (${JSON.stringify(o.pack)})`);
+    check(o.week?.open && o.week.cards.join('|') === 'inbox/week-1.md|inbox/week-2.md' && o.earlier?.open && o.earlier.cards.join('|') === 'inbox/old-1.md', `before Latest, by when, each open, the latest first (${o.week?.cards.join(', ')}; ${o.earlier?.cards.join(', ')})`);
+    await shot('inbox-latest-server-off-phone.png');
+    await p.evaluate(() => document.querySelector('#panes .pane.active h2.inboxHead[data-part="earlier"]')?.scrollIntoView());
+    await shot('inbox-by-time-server-off-phone.png');
     await p.evaluate(() => document.querySelector('#panes .pane.active summary[data-chip="trip"] ~ .inboxMore').click());
     o = await page();
     check(o.trip.cards.length === 12 && !o.trip.more && new Set(o.trip.cards).size === 12, `"show N more" brings the rest into the same run of cards (${o.trip.cards.length})`);
-    const marks = await p.evaluate(() => ({
-      tag: document.querySelector('#panes .pane.active summary[data-chip="trip"] ~ .thumbs .thumb[data-path="inbox/trip-01.md"]')?.dataset.tag,
-      inColl: document.querySelector('#panes .pane.active summary[data-path="collection:cInbox/"]')?.parentElement.dataset.inColl,
-      item: document.querySelector('#panes .pane.active summary[data-path="collection:cInbox/"] ~ .thumbs .thumb')?.dataset.item,
-    }));
-    check(marks.tag === 'trip' && marks.inColl === 'cInbox' && marks.item === 'inbox/read-me.md', `a card under the tag can be taken out from under it, one in the collection removed from it, from its menu (${JSON.stringify(marks)})`);
-    await p.evaluate(() => document.querySelector('#panes .pane.active summary[data-path="collection:cInbox/"] ~ .thumbs .thumb').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 100, clientY: 400 })));
-    const menu = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
-    check(menu[0] === 'Open' && menu.at(-1) === 'Remove from collection “To read”', `its menu begins with "Open" and ends with the way out of the collection (${menu[0]} … ${menu.at(-1)})`);
-    await p.keyboard.press('Escape');
+    const tagged = await p.evaluate(() => document.querySelector('#panes .pane.active summary[data-chip="trip"] ~ .thumbs .thumb[data-path="inbox/trip-01.md"]')?.dataset.tag);
+    check(tagged === 'trip', `a card under the tag's line can be taken out from under it, from its menu (${tagged})`);
+    // The order switch turns "Before that" around, never Latest.
+    await p.evaluate(() => document.querySelector('#panes .pane.active .listBar .sortDir')?.click());
+    await until(() => [...document.querySelectorAll('#panes .pane.active article > details.inboxPeriod')].map((d) => d.dataset.period).join() === 'earlier,week', null, 5000).catch(() => {});
+    o = await page();
+    check(o.order.slice(0, 3).join('|') === 'h2:Latest|loose|line:#trip' && o.order.slice(-3).join('|') === 'line:Earlier|line:Earlier this week|line:Today' && o.week?.cards.join('|') === 'inbox/week-2.md|inbox/week-1.md', `the oldest first turns the times around, Latest staying the latest first (${o.order.join(' | ')})`);
     await p.evaluate(() => document.querySelector('#panes .pane.active summary[data-chip="trip"] .fwords').click());
     o = await page();
     check(!o.trip.open, 'pressed, its line closes');
@@ -1895,9 +1903,8 @@ async function inboxGroupsOff(name, userAgent) {
   } finally {
     await ctx.close();
     await startHub();
-    const now = await fetch(base + '/api/config').then((r) => r.json());
-    await json('/api/config', 'PUT', { tags: (now.tags || []).filter((g) => g.tag !== 'trip') });
-    await json('/api/config', 'PUT', { collections: (now.collections || []).filter((c) => c.id !== 'cInbox') });
+    const cfg = await fetch(base + '/api/config').then((r) => r.json());
+    await json('/api/config', 'PUT', { tags: (cfg.tags || []).filter((g) => g.tag !== 'trip') });
     await stopHub();
     rmSync(join(ws, 'inbox'), { recursive: true, force: true });
   }

@@ -11,7 +11,7 @@
 // The scratch folder is left in place when a check fails, to look at.
 import { chromium } from 'playwright-core';
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { pbkdf2Sync } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -4234,20 +4234,22 @@ const checks = [
     // 14 November 2026 (asked): a file with no thumbnail of its own showed the picture in its folder, so one album cover
     // in a folder made every paper there look like a track of it. Now: its own, or the sign of its kind. A track in an
     // album (a folder of nothing but sound beside its pictures) still has the album's, and the folder its picture.
-    // On the inbox's page they are loose cards (30 November 2026, asked: "Loose ones can be loose, not nested
-    // together"); the folder's own picture is seen on a collection's page, as a tile.
+    // On the inbox's page they are cards, under the line of the upload they came in or loose (1 December 2026); the
+    // folder's own picture is seen on a collection's page, as a tile.
     const m = await page(t, PHONE);
     await open(m, 'inbox/');
     const cards = async (folder) => {
-      await until(m, (f) => document.querySelector(`.pane.active article > .thumbs > .thumb[data-path^="${f}/"]`), folder);
-      return (want) => m.evaluate(([f, want]) => { const o = {}; for (const c of document.querySelectorAll(`.pane.active article > .thumbs > .thumb[data-path^="${f}/"]`)) { c.scrollIntoView(); const i = c.querySelector('img'); o[c.dataset.path.split('/').pop()] = i ? (i.naturalWidth > 0 ? (i.classList.contains('page') ? 'page' : 'picture') : 'loading') : c.querySelector('svg') ? 'sign' : 'none'; } return want ? Object.entries(want).every(([k, v]) => o[k] === v) : o; }, [folder, want]);
+      await until(m, (f) => { for (const b of document.querySelectorAll('.pane.active .inboxMore')) b.click(); return document.querySelector(`.pane.active article .thumb[data-path^="${f}/"]`); }, folder);
+      return (want) => m.evaluate(([f, want]) => { for (const b of document.querySelectorAll('.pane.active .inboxMore')) b.click(); const o = {}; const cs = [...document.querySelectorAll(`.pane.active article .thumb[data-path^="${f}/"]`)]; for (const c of cs) { const i = c.querySelector('img'); o[c.dataset.path.split('/').pop()] = i ? (i.naturalWidth > 0 ? (i.classList.contains('page') ? 'page' : 'picture') : 'loading') : c.querySelector('svg') ? 'sign' : 'none'; } if (!want) return o; cs.find((c) => o[c.dataset.path.split('/').pop()] !== want[c.dataset.path.split('/').pop()])?.scrollIntoView({ block: 'center' }); return Object.entries(want).every(([k, v]) => o[k] === v); }, [folder, want]);
     };
     const album = await cards("inbox/album"), wantAlbum = { 'one.wav': 'picture', 'two.wav': 'picture' };
-    await until(m, () => { const c = [...document.querySelectorAll('.pane.active article > .thumbs > .thumb[data-path^="inbox/album/"][data-path$=".wav"]')]; c.forEach((x) => x.scrollIntoView({ block: 'center' })); return c.filter((x) => x.querySelector('img')?.naturalWidth > 0).length === 2; }, null, 15000).catch(() => {});
+    await until(m, () => { for (const b of document.querySelectorAll('.pane.active .inboxMore')) b.click(); const c = [...document.querySelectorAll('.pane.active article .thumb[data-path^="inbox/album/"][data-path$=".wav"]')]; c.find((x) => !(x.querySelector('img')?.naturalWidth > 0))?.scrollIntoView({ block: 'center' }); return c.filter((x) => x.querySelector('img')?.naturalWidth > 0).length === 2; }, null, 15000).catch(() => {});
     check(t, await album(wantAlbum), `a track in an album has the album’s picture (${JSON.stringify(await album())})`);
     const mixed = await cards("inbox/mixbox"), wantMixed = { 'paper.pdf': 'sign', 'voice.wav': 'sign', 'jotting.md': 'page' };
-    await until(m, () => document.querySelector('.pane.active article > .thumbs > .thumb[data-path$="mixbox/jotting.md"] img.page'), null, 15000).catch(() => {});
+    await until(m, () => { for (const b of document.querySelectorAll('.pane.active .inboxMore')) b.click(); const c = document.querySelector('.pane.active article .thumb[data-path$="mixbox/jotting.md"]'); c?.scrollIntoView({ block: 'center' }); return c?.querySelector('img.page'); }, null, 15000).catch(() => {});
+    for (const f of ['paper.pdf', 'voice.wav', 'jotting.md']) { await m.evaluate((f) => document.querySelector(`.pane.active article .thumb[data-path="inbox/mixbox/${f}"]`)?.scrollIntoView({ block: 'center' }), f); await m.waitForTimeout(500); }   // each seen, so a borrowed picture would be asked for
     await m.waitForTimeout(1500);   // time for a borrowed picture to arrive, were one still asked for
+    for (let i = 0; i < 20 && !(await mixed(wantMixed)); i++) await m.waitForTimeout(500);   // each card brought into sight in turn: a picture is drawn only once seen
     check(t, await mixed(wantMixed), `beside a picture, a paper that will not open and a sound file with no artwork keep the sign of their kind, and a note is drawn small (${JSON.stringify(await mixed())})`);
     await api('/api/config', 'PUT', { collections: [{ id: 'fpic', name: 'Folder picture', ts: 1, items: [{ target: 'inbox/mixbox/', ts: 1 }] }] });
     await open(m, 'collection:fpic/');
@@ -4272,45 +4274,57 @@ const checks = [
     await api('/api/config', 'PUT', { tags: [] });
   }],
 
-  ['inbox groups and loose files', async (t) => {
-    // 30 November 2026, asked: "Loose ones can be loose, not nested together, but collected ones should be collected,
-    // auto default expanded collection/tag up to a certain amount of items, enough to fit two rows on the page". What came
-    // in a folder with no tag is loose cards on the inbox's page; what carries a tag is under the tag's line, open, two rows.
-    const m = await page(t, PHONE);
-    await open(m, 'inbox/');
-    await until(m, () => document.querySelector('.pane.active article > .thumbs > .thumb[data-path^="trips/"]'));
-    const loose = await m.evaluate(() => ({ lines: document.querySelectorAll('.pane.active details.inboxFolder > summary[data-folder]').length, cards: document.querySelectorAll('.pane.active article > .thumbs > .thumb[data-path^="trips/"]').length }));
-    check(t, loose.lines === 0 && loose.cards >= 5, `a folder that reached the hub with no tag is loose cards, no line for the folder (${JSON.stringify(loose)})`);
-    await api('/api/config', 'PUT', { tags: [{ tag: 'trip-notes', ts: Date.now(), items: [{ label: 'trips', target: 'trips/' }] }] });
-    await open(m, 'inbox/');
-    await until(m, () => document.querySelector('.pane.active summary[data-chip="trip-notes"] ~ .thumbs .thumb'));
-    const line = () => m.evaluate(() => {
-      const d = document.querySelector('.pane.active summary[data-chip="trip-notes"]').parentElement, cols = new Map();
-      for (const c of d.querySelectorAll('.thumb')) { const x = Math.round(c.getBoundingClientRect().left); cols.set(x, (cols.get(x) || 0) + 1); }
-      return { open: d.open, n: Number(/^(\d+) things?/.exec(d.querySelector('summary small').textContent)?.[1] || 0), cards: d.querySelectorAll('.thumb').length, perCol: [...cols.values()], more: d.querySelector('.inboxMore')?.textContent || '', loose: document.querySelectorAll('.pane.active article > .thumbs > .thumb[data-path^="trips/"]').length };
-    });
-    const g = await line();
-    const left = Number(/^show (\d+) more$/.exec(g.more)?.[1] || 0);
-    check(t, g.open && g.loose === 0 && g.n >= 5 && Math.max(...g.perCol) <= 2 && g.cards + left === g.n && (!left || g.cards === 2 * g.perCol.length), `tagged, they are under the tag's line, open, two rows at most and the rest behind "show N more" (${JSON.stringify(g)})`);
-    if (left) await m.click('.pane.active summary[data-chip="trip-notes"] ~ .inboxMore');
-    check(t, (await line()).cards === g.n, 'all of them once "show N more" is pressed');
-    // Its cards are smaller than the page's own would be in the same width, and by more when the slider is moved down (14 November 2026).
-    const sizes = (v) => m.evaluate((v) => {
-      const s = document.querySelector('.pane.active .listBar .cardSize input');
-      s.value = v; s.dispatchEvent(new Event('input'));
-      return new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => {
-        const g = document.querySelector('.pane.active summary[data-chip="trip-notes"]').parentElement.querySelector('.thumbs.inner'), w = g.clientWidth - 16;
-        const cols = Math.max(1, Math.floor((w + 8) / (v + 8))), theirs = (w - 8 * (cols - 1)) / cols, mine = g.querySelector('.thumb').getBoundingClientRect().width;
-        ok({ v, theirs: Math.round(theirs), mine: Math.round(mine), ratio: mine / theirs });
-      })));
-    }, v);
-    const big = await sizes(150), small = await sizes(70);
-    await sizes(150);   // as it was, for what follows
-    check(t, big.mine < big.theirs && small.mine < small.theirs && small.ratio < big.ratio, `a line's cards are smaller than the page's own, more so with the slider down (${JSON.stringify([big, small])})`);
-    await m.click('.pane.active summary[data-chip="trip-notes"] .fopen');
-    await until(m, () => /trip-notes/.test(document.querySelector('.pane.active h1')?.textContent || ''));
-    check(t, true, '“open” goes to the tag’s own page');
-    await api('/api/config', 'PUT', { tags: [] });
+  ['inbox latest uploads and times', async (t) => {
+    // 1 December 2026, asked: "group by time - with a latest category like I described" (the latest 5-10 uploads, "not
+    // items, but set of uploaded files"). Files sent together are one line under "Latest", named by the tag they carry,
+    // else their folder; open, two rows, the rest behind "show N more". Their times are set ahead of every other file's,
+    // so they are the latest upload whatever the checks before this one added.
+    mkdirSync(join(ws, 'inbox', 'batch'), { recursive: true });
+    const ahead = Date.now() / 1000 + 600;
+    for (let i = 1; i <= 9; i++) { const f = join(ws, 'inbox', 'batch', `part-${i}.md`); writeFileSync(f, `# Part ${i}\n\nSent together.\n`); utimesSync(f, ahead - i, ahead - i); }
+    try {
+      const m = await page(t, PHONE);
+      await open(m, 'inbox/');
+      await until(m, () => document.querySelector('.pane.active details.inboxUpload > summary[data-folder="inbox/batch"]'));
+      const first = await m.evaluate(() => {
+        const a = document.querySelector('.pane.active article'), kids = [...a.children];
+        const at = (q) => kids.findIndex((x) => x.matches(q));
+        return { latest: at('h2.inboxHead[data-part="latest"]'), batch: at('details.inboxUpload:has(> summary[data-folder="inbox/batch"])'), name: a.querySelector('summary[data-folder="inbox/batch"] b').textContent, sub: a.querySelector('summary[data-folder="inbox/batch"] small').textContent };
+      });
+      check(t, first.latest >= 0 && first.batch > first.latest && first.name === 'batch' && /^9 files/.test(first.sub), `files sent together in a folder are one line under "Latest", named by their folder (${JSON.stringify(first)})`);
+      await api('/api/config', 'PUT', { tags: [{ tag: 'batch-notes', ts: Date.now(), items: [{ label: 'batch', target: 'inbox/batch/' }] }] });
+      await open(m, 'inbox/');
+      await until(m, () => document.querySelector('.pane.active summary[data-chip="batch-notes"] ~ .thumbs .thumb'));
+      const line = () => m.evaluate(() => {
+        const d = document.querySelector('.pane.active summary[data-chip="batch-notes"]').parentElement, cols = new Map();
+        for (const c of d.querySelectorAll('.thumb')) { const x = Math.round(c.getBoundingClientRect().left); cols.set(x, (cols.get(x) || 0) + 1); }
+        return { open: d.open, cards: d.querySelectorAll('.thumb').length, perCol: [...cols.values()], more: d.querySelector('.inboxMore')?.textContent || '' };
+      });
+      const g = await line();
+      const left = Number(/^show (\d+) more$/.exec(g.more)?.[1] || 0);
+      check(t, g.open && Math.max(...g.perCol) <= 2 && g.cards + left === 9 && (!left || g.cards === 2 * g.perCol.length), `tagged, they are the tag's line, open, two rows at most and the rest behind "show N more" (${JSON.stringify(g)})`);
+      if (left) await m.click('.pane.active summary[data-chip="batch-notes"] ~ .inboxMore');
+      check(t, (await line()).cards === 9, 'all of them once "show N more" is pressed');
+      // Its cards are smaller than the page's own would be in the same width, and by more when the slider is moved down (14 November 2026).
+      const sizes = (v) => m.evaluate((v) => {
+        const s = document.querySelector('.pane.active .listBar .cardSize input');
+        s.value = v; s.dispatchEvent(new Event('input'));
+        return new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => {
+          const g = document.querySelector('.pane.active summary[data-chip="batch-notes"]').parentElement.querySelector('.thumbs.inner'), w = g.clientWidth - 16;
+          const cols = Math.max(1, Math.floor((w + 8) / (v + 8))), theirs = (w - 8 * (cols - 1)) / cols, mine = g.querySelector('.thumb').getBoundingClientRect().width;
+          ok({ v, theirs: Math.round(theirs), mine: Math.round(mine), ratio: mine / theirs });
+        })));
+      }, v);
+      const big = await sizes(150), small = await sizes(70);
+      await sizes(150);   // as it was, for what follows
+      check(t, big.mine < big.theirs && small.mine < small.theirs && small.ratio < big.ratio, `a line's cards are smaller than the page's own, more so with the slider down (${JSON.stringify([big, small])})`);
+      await m.click('.pane.active summary[data-chip="batch-notes"] .fopen');
+      await until(m, () => /batch-notes/.test(document.querySelector('.pane.active h1')?.textContent || ''));
+      check(t, true, '“open” goes to the tag’s own page');
+    } finally {
+      await api('/api/config', 'PUT', { tags: [] });
+      rmSync(join(ws, 'inbox', 'batch'), { recursive: true, force: true });
+    }
   }],
   ['moved into a collection inside', async (t) => {
     // 15 November 2026: a thing put in a collection that is inside the one it is in moves there; one put in a collection
