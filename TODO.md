@@ -1,3 +1,12 @@
+## Code blocks follow the text size (1 December 2026, asked; `REVIEW.md` 239)
+
+Asked: "On desktop, when user uses ctrl + or - zoom with native browser controls, the code blocks in markdown dont change size - they should change size proportional to the regular markdown text".
+
+- [x] Ctrl + and Ctrl − are the reader's own text size, not the browser's zoom (`zoomIn`/`zoomOut` in `js/keys.js`, `zoomKey` in `app.js`: `view.fs`, `--fs`); a document's text follows it, but `.md pre` was 14px whatever the size. It is `.78em` now (14px at the usual 18, so nothing looks different until the size changes); inline code was `.86em` already
+- [x] Checked: browser check "code follows the text size" (new: at 18px the code is about 12px as before; four Ctrl + and eight Ctrl − later, it is larger and smaller in the same proportion to the text; fails on the old stylesheet, the code staying at 12px), `npm run test:scale`; and what `npm run test:changed` picked (see the reply)
+- [ ] A note's code block in the notes panel is 13px (`.note .text pre`): the notes panel does not follow the reader's text size at all, so it is left as it is
+- [ ] Not tried in Safari or on Windows
+
 ## Authors found in either order (30 November 2026, asked; `REVIEW.md` 238)
 
 Asked: "For author fields, if the format is Hickel, Jason, then also provide, at least on the backend support for a transformation to Jason Hickel so it can be found both or either way?"

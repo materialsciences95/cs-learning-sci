@@ -2662,6 +2662,27 @@ const checks = [
     check(t, again.tabs === 'slate' && again.root === 'snow' && off.tabs === null && off.side === null, `after a reload the frame is still Slate; set to "same", it follows its pane again (${JSON.stringify({ again, off })})`);
   }],
 
+  ['code follows the text size', async (t) => {
+    // 1 December 2026, asked: "when user uses ctrl + or - zoom … the code blocks in markdown dont change size - they
+    // should change size proportional to the regular markdown text". Ctrl + and − are the reader's text size (zoomKey):
+    // a code block was 14px whatever it was; it follows the text now, the same at the usual size as before.
+    const p = await page(t);
+    await open(p, 'discrete-math/lessons/4-relations.md');
+    await until(p, () => document.querySelector('.pane.active .md pre code') && document.querySelector('.pane.active .md p'));
+    const sizes = () => p.evaluate(() => { const px = (sel) => parseFloat(getComputedStyle(document.querySelector('.pane.active .md ' + sel)).fontSize); return { text: px('p'), code: px('pre code'), inline: document.querySelector('.pane.active .md p code') ? px('p code') : null }; });
+    const at18 = await sizes();
+    await p.click('.pane.active .md p');
+    for (let i = 0; i < 4; i++) await p.keyboard.press('Control+Equal');
+    await until(p, (was) => parseFloat(getComputedStyle(document.querySelector('.pane.active .md p')).fontSize) > was, at18.text);
+    const bigger = await sizes();
+    for (let i = 0; i < 8; i++) await p.keyboard.press('Control+Minus');
+    await until(p, (was) => parseFloat(getComputedStyle(document.querySelector('.pane.active .md p')).fontSize) < was, at18.text);
+    const smaller = await sizes();
+    const ratio = (x) => x.code / x.text;
+    const same = (a, b) => Math.abs(ratio(a) - ratio(b)) < 0.01;
+    check(t, Math.abs(at18.code - 12) < 0.5, `at the usual size a code block's text is as before, about 12px (${at18.text}px text, ${at18.code}px code)`);
+    check(t, bigger.code > at18.code && smaller.code < at18.code && same(at18, bigger) && same(at18, smaller), `Ctrl + and Ctrl − make a code block larger and smaller with the text, in proportion (${[at18, bigger, smaller].map((x) => `${x.text}→${x.code.toFixed(1)}`).join(', ')})`);
+  }],
   ['reading comfort', async (t) => {
     // The themes for reading comfort (29 October 2026; REVIEW.md 97): in the menu, and each meets EVALUATION.md's bars.
     const p = await page(t);
