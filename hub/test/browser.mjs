@@ -4958,6 +4958,46 @@ const checks = [
     check(t, true, '  it opens Organize at that file');
     await p.click('#organize .orgClose');
   }],
+  ['organize right click', async (t) => {
+    // 1 December 2026, asked: "Allow deleting from everything in the Organize tab, in bulk etc via right click - give all
+    // organize items the regular file context menu that exists in the regular hub". A right click on a line of
+    // Organize's table is the reader's own menu for that file; on one of several picked, the menu for all of them,
+    // whose "Delete N files…" takes them off the hub after one question.
+    for (const n of ['one', 'two', 'three']) await fetch(base + '/api/upload?path=' + encodeURIComponent(`bulkdel/bulk ${n}.md`), { method: 'POST', body: `# Bulk ${n}\n` });
+    const p = await page(t);
+    await open(p, 'bulkdel/');
+    if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
+    await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)), null, 15000);
+    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => document.querySelector('#organize .orgTab.on'));
+    await p.evaluate(() => document.querySelector('#organize .orgTab').click());   // Files
+    await p.fill('#organize .orgBar input[type="search"]', 'bulkdel');
+    const row = (n) => `#organize .orgSpace > .orgRow[data-path="bulkdel/bulk ${n}.md"]`;
+    await until(p, (sel) => document.querySelector(sel), row('three'), 15000);
+    await p.click(row('one') + ' .orgName', { button: 'right' });
+    await until(p, () => !document.getElementById('itemMenu').hidden);
+    const one = await p.evaluate(() => ({ lines: [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent), picked: [...document.querySelectorAll('#organize .orgRow.sel')].map((r) => r.dataset.path) }));
+    check(t, one.lines[0] === 'Open' && one.lines.includes('Delete…') && one.lines.includes('Tag…') && !one.lines.includes('Edit in Organize…') && one.picked.join() === 'bulkdel/bulk one.md', `a right click on a line: the reader's menu for that file, the line picked alone (${one.lines.join(' · ')})`);
+    await p.keyboard.press('Escape');
+    await p.click(row('two') + ' .orgName', { modifiers: [process.platform === 'darwin' ? 'Meta' : 'Control'] });
+    await until(p, () => document.querySelectorAll('#organize .orgRow.sel').length === 2);
+    await p.click(row('two') + ' .orgName', { button: 'right' });
+    await until(p, () => !document.getElementById('itemMenu').hidden);
+    const many = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
+    check(t, many[0] === 'Delete 2 files…' && many.some((x) => /^Tag…/.test(x)), `on one of two picked: the menu for both (${many.join(' · ')})`);
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === 'Delete 2 files…').click());
+    await until(p, () => !document.getElementById('gate').hidden && [...document.querySelectorAll('#gate button')].some((b) => b.textContent === 'Delete 2'));
+    const asked = await p.evaluate(() => [...document.querySelectorAll('#gate .deleteList li')].map((li) => li.title));
+    check(t, asked.length === 2 && asked.includes('bulkdel/bulk one.md') && asked.includes('bulkdel/bulk two.md'), `  asked once, both named (${asked.join(', ')})`);
+    await p.evaluate(() => [...document.querySelectorAll('#gate button')].find((b) => b.textContent === 'Delete 2').click());
+    await until(p, () => /2 files deleted/.test(document.querySelector('#gate h2')?.textContent || ''), null, 15000);
+    const left = (await api('/api/docs')).map((d) => d.path).filter((x) => x.startsWith('bulkdel/'));
+    check(t, left.join() === 'bulkdel/bulk three.md', `  both off the hub, the third left (${left.join(', ')})`);
+    const lines = await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow[data-path^="bulkdel/"]').length === 1, null, 10000).then(() => true, () => false);
+    check(t, lines, '  and out of the table');
+    await p.evaluate(() => [...document.querySelectorAll('#gate button')].find((b) => b.textContent === 'OK')?.click());
+    await p.click('#organize .orgClose');
+  }],
   ['add under a tag', async (t) => {
     // 12 November 2026: a tag has "+ Add…" as a collection has (a name typed, put under it at once), picking into it
     // marks what is there already and takes a book's line, the pick bar is small, one "+" stands for the four buttons

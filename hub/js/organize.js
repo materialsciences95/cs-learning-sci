@@ -392,10 +392,26 @@ export const rowSets = (d) => ({ removing: new Set(d.remove), inColl: new Set([.
 // terms between ", ", each found as a string or as keywords in a file's path, name, new name, type, tags and details;
 // a term "#name" asks for what carries that tag (a parent its children); every term must be found, or with `any` one
 // (the draft's view has `any` on unless every term was chosen: validDraft).
-export function filterRows(rows, f = {}) {
+// What the find box asks, read once: its #tags and its terms between ", ".
+function asked(f) {
   const raw = String(f.q || '').split(/,\s+/).map((x) => x.trim()).filter(Boolean);
   const tagsAsked = raw.filter((x) => x.startsWith('#') && x.length > 1).map((x) => x.slice(1).toLowerCase());
-  const terms = parseTerms(raw.filter((x) => !x.startsWith('#')).join(', ')), asked = tagsAsked.length + terms.length, any = !!f.any;
+  const terms = parseTerms(raw.filter((x) => !x.startsWith('#')).join(', '));
+  return { tagsAsked, terms, n: tagsAsked.length + terms.length };
+}
+// How many of what is asked (#tags and terms) a line holds.
+function hitsOf(r, a) {
+  const live = [...r.tags.filter((t) => !t.off).map((t) => t.tag), ...r.adds];
+  let hits = 0;
+  for (const t of a.tagsAsked) if (live.some((x) => isUnder(x, t) || fold(x).includes(fold(t)))) hits++;
+  if (a.terms.length) {
+    const hay = [r.path, r.name, r.newName || '', r.type, r.keptBy || '', ...live.map((x) => '#' + x), ...Object.values(r.details)].join(' ').toLowerCase();
+    for (const t of a.terms) if (termIn(t, hay)) hits++;
+  }
+  return hits;
+}
+export function filterRows(rows, f = {}) {
+  const a = asked(f), any = !!f.any;
   return rows.filter((r) => {
     if (f.kind && r.kind !== f.kind) return false;
     if (f.top === '/' ? r.top !== '' : f.top && r.top !== f.top) return false;
@@ -407,15 +423,19 @@ export function filterRows(rows, f = {}) {
       case 'similar': if (r.similar < 0) return false; break;
       default: break;
     }
-    if (!asked) return true;
-    let hits = 0;
-    for (const t of tagsAsked) if (live.some((x) => isUnder(x, t) || fold(x).includes(fold(t)))) hits++;
-    if (terms.length) {
-      const hay = [r.path, r.name, r.newName || '', r.type, r.keptBy || '', ...live.map((x) => '#' + x), ...Object.values(r.details)].join(' ').toLowerCase();
-      for (const t of terms) if (termIn(t, hay)) hits++;
-    }
-    return any ? hits > 0 : hits === asked;
+    if (!a.n) return true;
+    const hits = hitsOf(r, a);
+    return any ? hits > 0 : hits === a.n;
   });
+}
+// Several terms asked (1 December 2026, asked: "when more than one search term is used separated by comma, prioritize
+// at the top files that match the most terms at once"): the lines holding the most of them at once first, each such
+// group in the order it came (sortRows' order, so the column chosen orders within it). One term, or none: as they came.
+export function byTermsHeld(rows, f = {}) {
+  const a = asked(f);
+  if (a.n < 2) return rows;
+  const held = new Map(rows.map((r) => [r.path, hitsOf(r, a)]));
+  return rows.map((r, i) => [r, i]).sort(([x, i], [y, j]) => held.get(y.path) - held.get(x.path) || i - j).map(([r]) => r);
 }
 // In the order asked: `sort` { col (one of COLUMNS), dir (1 or -1) }. A size or a time not known goes last either way;
 // ties by the path, so the order is the same each time.

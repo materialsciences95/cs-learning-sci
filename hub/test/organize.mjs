@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 //   node test/organize.mjs
 import {
   emptyDraft, validDraft, addTags, dropTags, setFields, renameInDraft, through, newCollection, addToNew, sayAlike, markRemove, keepHash, hashFresh,
-  rowOf, filterRows, sortRows, sameSize, exactSets, keeperOf, planApply, tagsAfter, overLimits, HUB_COLLS_MOST, collectionsOf, draftCount, changeLines, dropChange, forgetPath,
+  rowOf, filterRows, byTermsHeld, sortRows, sameSize, exactSets, keeperOf, planApply, tagsAfter, overLimits, HUB_COLLS_MOST, collectionsOf, draftCount, changeLines, dropChange, forgetPath,
   afterApply, keepable, nextApply, editCollection, collectionsEdited, APPLY_STEPS, PATHS_MOST, typeOf, rowSets, setNames, keepPattern, keepOne, matchSet, pickLines,
 } from '../js/organize.js';
 import { keptBy, keptSays, holdsKept, withoutKept } from '../js/keptby.js';
@@ -78,6 +78,11 @@ check(eq(filterRows(rows, { top: '/' }).map((r) => r.path), ['top.md']) && filte
 check(eq(filterRows(rows, { q: 'b/3, m/1' }).map((r) => r.path), []) && eq(filterRows(rows, { q: 'b/3, m/1', any: true }).map((r) => r.path), ['b/3.md', 'm/1.mp3']), 'two terms: a file with both, or with either when any will do');
 check(eq(filterRows(rows, { q: 'blue mp3' }).map((r) => r.path), ['m/1.mp3']), 'a term\'s words as keywords, in any order, across the name and the details');
 check(eq(filterRows(rows, { q: '#papers, a/1' }).map((r) => r.path), ['a/1.md']) && filterRows(rows, { q: '#papers, a/1', any: true }).length === 2, 'a #tag term with a words term: both, or either');
+{   // several terms (1 December 2026, asked): the lines holding the most of them first, the column's order within
+  const q = { q: 'md, #papers, a/1', any: true }, got = byTermsHeld(sortRows(filterRows(rows, q), { col: 'name', dir: 1 }), q).map((r) => r.path);
+  check(got[0] === 'a/1.md' && got[1] === 'a/2.md' && got.slice(2).every((p) => p.endsWith('.md')), 'any of several terms: a/1 (three at once) first, a/2 (two) next, then the files with one');
+  check(eq(byTermsHeld(rows, { q: 'blue' }), rows) && eq(byTermsHeld(rows, {}), rows), '  one term, or none: the order as it came');
+}
 check(validDraft({ view: { any: true } }).view.any === true && validDraft({ view: {} }).view.any === true && validDraft({ view: { any: false } }).view.any === false, 'every or any is kept for picking up; any term unless every term was chosen');
 check(eq(filterRows(rows, { show: 'exact' }).map((r) => r.path), ['x/copy.mp3']) && filterRows(rows, { show: 'changed' }).length >= 4, 'exact copies, and what has changes');
 const bySize = sortRows(rows, { col: 'size', dir: -1 }).map((r) => r.path);

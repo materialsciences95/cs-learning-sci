@@ -20,10 +20,10 @@ import { bringCollections, collChangesOf, renameAsks, addAsks, askKey, keptBoth 
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf, isGroup, groupMembers, translate as translateCollection, placeIn as placeInGroup, cleanTags } from './js/collections.js';
 import { asTag, innerFolders, mostlySound, innerTag, freeFolder, existingTag, folderTargets, mergedTargets, worthAsking } from './js/uploads.js';
 import { moveReport, reviewed, moveWrites, withTags, locksDue, lockedAway, STARTER_TAG, INNER_TICKED_MOST, SKIP_TOPS } from './js/moveover.js';
-import { validDraft, keepable as orgKeepable, draftCount as orgCount, addTags, dropTags, setFields, renameInDraft, through as orgThrough, newCollection, addToNew, sayAlike, markRemove, keepOne, matchSet, pickLines, keepHash, hashFresh, rowOf, rowSets, filterRows, sortRows, sameSize, setNames, keepPattern, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, editCollection, collectionsEdited, changeLines, dropChange, forgetPath, afterApply, topOf, overLimits, SELECTED_MOST, PATHS_MOST, COLLS_MOST } from './js/organize.js';
+import { validDraft, keepable as orgKeepable, draftCount as orgCount, addTags, dropTags, setFields, renameInDraft, through as orgThrough, newCollection, addToNew, sayAlike, markRemove, keepOne, matchSet, pickLines, keepHash, hashFresh, rowOf, rowSets, filterRows, byTermsHeld, sortRows, sameSize, setNames, keepPattern, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, editCollection, collectionsEdited, changeLines, dropChange, forgetPath, afterApply, topOf, overLimits, SELECTED_MOST, PATHS_MOST, COLLS_MOST } from './js/organize.js';
 import { CODEC_FIELD, audioMeta, detailsOf, applyEdit, cleanField, shared as sharedDetails, SEVERAL, FIELDS, NUMBER_FIELDS, FIELD_MOST, EDITS_AT_ONCE, albumsOf, trackOrder, STUDIO, studioPanels, valueOf, NAME_FIELD, LENGTH_FIELD } from './js/meta.js';
 import { findableNames, authorsKey } from './js/names.js';
-import { parse as parseFind, found as foundFind, where as whereFind, markupAway, said as saidFind, fold as foldFind, QUERY_MOST } from './js/find.js';
+import { parse as parseFind, found as foundFind, which as whichFind, where as whereFind, markupAway, said as saidFind, fold as foldFind, QUERY_MOST } from './js/find.js';
 const FIND_HEAD = 2 << 20;   // how much of a kept copy is searched with the hub out of reach: the hub's own 2 MB
 import { compile as compileName, partsOf as nameParts, plan as namePlan, format as formatName, templateNames, detailsFrom, cleanName as cleanFileName, placeOf as namePlace, tailOf as nameTail, artistOff } from './js/rename.js';
 import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
@@ -7221,9 +7221,19 @@ function drawFound() {
     for (const c of collsFound.slice(0, 6)) row(c.name, 'collection', collLocks()[c.id] ? 'locked' : isGroup(c) ? `a group of ${countOf((c.tags || []).length, 'tag')}` : countOf((c.items || []).length, 'item'), (e) => openDoc(collPath(c.id), { side: aside(e) }), { path: collPath(c.id) });
     if (tagsFound.length > 8 || collsFound.length > 6) foundEl.append(el('div', 'sub', `and ${[tagsFound.length > 8 ? countOf(tagsFound.length - 8, 'tag') : '', collsFound.length > 6 ? countOf(collsFound.length - 6, 'collection') : ''].filter(Boolean).join(' and ')} more: type more of the name`));
   }
+  // Several terms: a file holding more of them at once comes first (1 December 2026, asked; js/find.js, `which`), its
+  // name and every line found inside it counted together, so a file whose name has one term and whose text has another
+  // holds two. Then the closer find (nameScore, `strong`), then freshness.
+  const fileTerms = new Map(), unitOf = (p) => (isBookPage(p) ? bookOf(p) : p);
+  const termsHeld = (p) => fileTerms.get(unitOf(p))?.size || 0;
+  if (!findTag && findTerms.length > 1) {
+    const add = (p, idx) => { if (!idx.length) return; const k = unitOf(p), set = fileTerms.get(k) || fileTerms.set(k, new Set()).get(k); for (const i of idx) set.add(i); };
+    for (const h of (inside && inside.q === finding ? inside.hits : [])) add(h.path, whichFind(findTerms, h.text));
+    for (const d of docs) if (!gateOf(d.path)) add(d.path, whichFind(findTerms, d.title + ' ' + givenName(d.path) + ' ' + d.path + ' · ' + findableBy(d.path)));
+  }
   const nameScore = (d) => (findTag || !findTerms.length ? 0 : foundFind(findTerms, (d.book ? d.title : d.title + ' ' + givenName(d.path)) + ' ' + d.path + ' · ' + findableBy(d.book || d.path), findAny()));
   // One line for each set of the same bytes (step 8b), shown at the path picked for it; locked paths were left out already.
-  const names = foldSame(asItems(docs.filter((d) => matchesFind(d) && inView(d))), (d) => setOf(d.book || d.path), shownPicker()).sort((a, b) => nameScore(b) - nameScore(a) || byFresh(a.path, b.path)), most = findTag ? 50 : 20;   // the closer finds first, then the latest
+  const names = foldSame(asItems(docs.filter((d) => matchesFind(d) && inView(d))), (d) => setOf(d.book || d.path), shownPicker()).sort((a, b) => termsHeld(b.book || b.path) - termsHeld(a.book || a.path) || nameScore(b) - nameScore(a) || byFresh(a.path, b.path)), most = findTag ? 50 : 20;   // the closer finds first, then the latest
   for (const d of names.slice(0, most)) {
     // A book is one line: found by its own name, it opens where it was last read; found by a page's name, at that page.
     if (d.book) {
@@ -7240,7 +7250,7 @@ function drawFound() {
   // What was found inside is for the words it was asked with: typed on since, it is not drawn under the new words (it
   // was, until the next answer came: MIGRATION-READINESS.md, G5, "a result drawn over a newer query").
   const ins = inside && inside.q === finding ? inside : null;
-  const q = ins?.q, hitSeen = new Set(), hits = (ins?.hits || []).filter((h) => docOf(h.path) && !gateOf(h.path) && (asideShown.on || !putAway(h.path))).map((h, i) => [h, i]).sort(([a, i], [b, j]) => strong(b) - strong(a) || byFresh(a.path, b.path) || i - j).map(([h]) => h)
+  const q = ins?.q, hitSeen = new Set(), hits = (ins?.hits || []).filter((h) => docOf(h.path) && !gateOf(h.path) && (asideShown.on || !putAway(h.path))).map((h, i) => [h, i]).sort(([a, i], [b, j]) => termsHeld(b.path) - termsHeld(a.path) || strong(b) - strong(a) || byFresh(a.path, b.path) || i - j).map(([h]) => h)
     .filter((h) => { const k = sameKey(h.path) + '\n' + (h.item ?? h.line); return !hitSeen.has(k) && !!hitSeen.add(k); });   // a line found in each of two files with the same bytes: once
   const newest = (a, b) => byFresh(a.doc, b.doc) || String(b.ts || '').localeCompare(String(a.ts || ''));
   const mine = (ins?.mine || []).filter((n) => docOf(n.doc)).sort(newest);
@@ -18338,10 +18348,7 @@ function askDelete(path) {
       let done;
       try { done = await api('/api/file?path=' + encodeURIComponent(path), 'DELETE'); }
       catch (e) { go.disabled = no.disabled = false; say.textContent = e.offline ? 'The hub went out of reach: nothing was deleted.' : e.message; return; }
-      await afterTakenOff([path]);
-      await loadDocs();
-      renderTree(); renderNet(); paintFolderKeeps(); autoRun();
-      for (let i = 0; i < views.length; i++) { const p = state.panes[i]?.active; if (p && (isFront(p) || p.startsWith('collection:') || p.startsWith('tag:') || p.startsWith('kind:') || docOf(p)?.gallery)) showDoc(i, null, true); }
+      await afterDeleted([path]);
       showGate(`“${name}” was deleted`, (c2) => {
         c2.classList.add('deleteDone');
         const back = el('button', '', 'Put it back'), ok = el('button', 'main', 'OK'), w = el('p', 'say');
@@ -21472,6 +21479,7 @@ function openOrganize() {
     e.stopPropagation();
     if (e.key === 'Escape' && !e.defaultPrevented && !gateOpen() && !(e.target.matches?.('input[type="search"]') && e.target.value)) { e.preventDefault(); if (org?.side && !org.side.hidden) orgCloseSide(); else closeOrganize(); }
   });
+  root.addEventListener('contextmenu', orgContextMenu);   // every line of it has the hub's own menu (orgContextMenu)
   document.body.append(root);
   document.body.classList.add('organizing');
   $('app').inert = true;   // the reader behind it takes no press or focus while it is open (the small dialogs it opens are beside it)
@@ -21515,6 +21523,141 @@ function closeOrganize() {
   document.body.classList.remove('organizing');
   $('app').inert = false;
   org = null;
+}
+// ---- Organize: the hub's own menu on every line (1 December 2026, asked: "Allow deleting from everything in the
+// Organize tab, in bulk etc via right click - give all organize items the regular file context menu that exists in the
+// regular hub"; REVIEW.md 247). A right click (a long press, on a touch screen, outside the Files table, whose long press
+// picks) on a line of any tab opens the same menu the reader gives that thing (itemActions): a file's or a book's line
+// in Files or under Duplicates, a folder's under Folders → tags, a tag's under Tags, a collection's under Collections.
+// What it does is done at once, as from the reader, not put in the draft (the draft's own buttons stay for that); a
+// line that opens a page closes Organize first, its draft and place kept, as its own "Open" does; "Edit in Organize…"
+// is left out (it is here). In Files, a right click on a line not picked picks it alone first, as a file manager does;
+// on one of several picked it opens the menu for all of them (orgManyActs): Delete…, kept on this device or not, put
+// away, and the draft's Tag…, Untag…, Details…, Collection…. The same menu is "More…" on the bar over the table, so a
+// phone has it too. A file the reader does not list (a .zip) has Download and Delete… only.
+function orgContextMenu(e) {
+  if (e.defaultPrevented || e.target.closest('input, textarea, select, [contenteditable]')) return;
+  const line = e.target.closest('.orgRow[data-path]:not(.orgHead), [data-org-path], [data-org-folder], [data-org-tag], [data-org-coll]');
+  if (!line) return;
+  const touchy = phone.matches || touch.matches;
+  if (line.matches('.orgRow') && touchy) { e.preventDefault(); return; }   // its long press picks the line (orgFiles): the bar over the table has "More…"
+  e.preventDefault();
+  const x = e.clientX, y = e.clientY;
+  if (line.matches('.orgRow')) {
+    const path = line.dataset.path;
+    if (keptBy(path)) return showMenu([[`It is ${keptSays(path)}: nothing is done to it here`, null]], x, y);
+    const sel = org.selected?.() || [];
+    if (sel.length > 1 && sel.includes(path)) return showMenu(orgManyActs(sel), x, y);
+    if (!sel.includes(path) || sel.length !== 1) org.pickOne?.(path);
+    return showMenu(orgOneActs(path), x, y);
+  }
+  if (line.dataset.orgPath) return showMenu(orgOneActs(line.dataset.orgPath), x, y);
+  if (line.dataset.orgFolder) return showMenu(orgWrapActs(itemActions({ kind: 'folder', path: line.dataset.orgFolder })), x, y);
+  if (line.dataset.orgTag) return showMenu(orgWrapActs(itemActions({ kind: 'tag', tag: line.dataset.orgTag })), x, y);
+  if (line.dataset.orgColl) return showMenu(orgWrapActs(itemActions({ kind: 'collection', id: line.dataset.orgColl })), x, y);
+}
+// The reader's lines for one thing, as Organize offers them: a line that opens a page closes Organize first (its draft
+// kept), "Edit in Organize…" left out, and the table drawn again after (a tag given, a copy kept, a file deleted).
+function orgWrapActs(acts) {
+  return acts.filter(([label]) => label !== 'Edit in Organize…').map(([label, go, ask, why]) => [label, go && (async () => {
+    if (/^Open/.test(label)) closeOrganize();
+    const again = () => { orgRowsAt = null; if (org) orgRepaint(); };
+    await go();
+    again();
+    // A line that asks first (Tag…, Details…, Delete…) changes things when its dialog is done: drawn again then too.
+    if (!gate.hidden) { const mo = new MutationObserver(() => { if (gate.hidden) { mo.disconnect(); again(); } }); mo.observe(gate, { attributes: true, attributeFilter: ['hidden'] }); }
+  }), ask, why]);
+}
+function orgOneActs(path) {
+  const it = itemFromPath(path);
+  if (it && (it.kind === 'file' || it.kind === 'book')) return orgWrapActs(itemActions(it));
+  // A file the hub keeps that the reader does not list (no Kind): what can be done with any file.
+  const acts = [['Look at it here', () => orgOpenSide(path)]];
+  if (!isPending(path)) acts.push(['Download', () => openOut(rawUrl(path), path.split('/').pop())]);
+  if (deletable(path)) acts.push(['Delete…', () => askDeleteMany([path])]);
+  return acts;
+}
+// The lines for several files picked in Files.
+function orgManyActs(paths) {
+  const n = paths.length, can = paths.filter((p) => deletable(p)), keepable = paths.filter((p) => docOf(p) && canKeep(p) && !gateOf(p) && !isPending(p));
+  const acts = [];
+  acts.push([`Delete ${n === can.length ? '' : `${can.length} of `}${countOf(n, 'file')}…`, can.length ? () => askDeleteMany(paths) : null, false, 'None of these can be deleted from here']);
+  if (net.online && keepable.some((p) => !kept.has(p))) acts.push(['Keep on this device', async () => { for (const p of keepable) if (!kept.has(p)) await keepCopy(p, true); renderTree(); renderNet(); paintKeepBtns(); orgSay(`Kept on this device: ${countOf(keepable.length, 'file')}.`); }]);
+  if (keepable.some((p) => kept.has(p))) acts.push(['Remove the copies from this device', async () => { for (const p of keepable) if (kept.has(p)) await dropCopy(p); renderTree(); renderNet(); paintKeepBtns(); orgSay('The copies on this device were removed; the files stay on the hub.'); }, true]);
+  acts.push(['Put away on this device', () => { putAside(paths); orgSay(`${countOf(n, 'file')} put away on this device.`); }]);
+  acts.push(['Tag… (in the draft)', () => orgAskTag(paths)], ['Untag… (in the draft)', () => orgAskUntag(paths)], ['Details… (in the draft)', () => orgAskDetails(paths)], ['Collection… (in the draft)', () => orgAskCollection(paths)]);
+  return acts;
+}
+// Several files deleted at once (1 December 2026, asked: "in bulk"): asked once with every file named (the first
+// dozen, and how many more), then DELETE /api/file for each in turn, as "Delete…" does one: kept aside seven days,
+// "Put them all back" at once or "removed files and folders…" in the settings. What cannot be deleted from here
+// (replaceCannot) is named and left. Stops if the hub goes away part way, saying how many went.
+const nameForDelete = (path) => (bookSet.has(path) ? givenName(path) : docOf(path) && !isBinary(path) ? titleOf(docOf(path)) : showName(path));
+function askDeleteMany(paths) {
+  const list = [...new Set(paths)], can = list.filter((p) => deletable(p)), cannot = list.filter((p) => !deletable(p));
+  if (list.length === 1 && can.length === 1 && docOf(list[0])) return askDelete(list[0]);
+  showGate(can.length === 1 ? `Delete “${nameForDelete(can[0])}”?` : `Delete ${countOf(can.length || list.length, 'file')}?`, (card) => {
+    card.classList.add('deleteAsk');
+    card.append(el('p', '', `${can.length === 1 ? 'It is' : 'They are'} taken off the hub and out of every list, on every device. Copies kept on this device go now; other devices let theirs go when they next reach the hub. The hub keeps what it removes aside for seven days, and “removed files and folders…” in the settings puts it back.`));
+    const ul = el('ul', 'deleteList');
+    for (const p of can.slice(0, 12)) { const li = el('li', '', nameForDelete(p)); li.title = p; ul.append(li); }
+    if (can.length > 12) ul.append(el('li', 'sub', `and ${can.length - 12} more`));
+    if (can.length) card.append(ul);
+    const n = can.reduce((k, p) => k + notesUnder(p).length, 0);
+    if (n) card.append(el('p', 'sub', `${countOf(n, 'note')} on them stay${n === 1 ? 's' : ''} with them, out of sight, and come back if they are put back.`));
+    if (cannot.length) card.append(el('p', 'sub', `Left as ${cannot.length === 1 ? 'it is' : 'they are'}: ${cannot.slice(0, 5).map((p) => `“${p.split('/').pop()}” (${hub.url ? 'it is on another hub' : replaceCannot(p)})`).join('; ')}${cannot.length > 5 ? `; and ${cannot.length - 5} more` : ''}.`));
+    if (!can.length) { card.append(el('p', 'say', 'Nothing here can be deleted from here.')); return; }
+    if (!net.online) { card.append(el('p', 'say', 'The hub is out of reach: files can be deleted only while it answers.')); return; }
+    const go = el('button', 'danger', can.length === 1 ? 'Delete' : `Delete ${can.length}`), no = el('button', '', 'Cancel'), say = el('p', 'say');
+    no.onclick = closeGate;
+    go.onclick = async () => {
+      go.disabled = no.disabled = true;
+      const gone = [], undos = [], failed = [];
+      let away = false;
+      for (const [i, p] of can.entries()) {
+        say.textContent = `Deleting ${i + 1} of ${can.length}…`;
+        try { const done = await api('/api/file?path=' + encodeURIComponent(p), 'DELETE'); gone.push(p); if (done?.undo) undos.push(done.undo); }
+        catch (e) { if (e.offline) { away = true; break; } failed.push(`“${p.split('/').pop()}”: ${e.message}`); }
+      }
+      if (gone.length) await afterDeleted(gone);
+      showGate(`${countOf(gone.length, 'file')} deleted`, (c2) => {
+        c2.classList.add('deleteDone');
+        const ok = el('button', 'main', 'OK'), back = el('button', '', gone.length === 1 ? 'Put it back' : 'Put them all back'), w = el('p', 'say');
+        if (away) c2.append(el('p', 'say', `The hub went out of reach part way: ${countOf(can.length - gone.length - failed.length, 'file')} not deleted.`));
+        if (failed.length) c2.append(el('p', 'say', `Not deleted: ${failed.slice(0, 5).join('; ')}${failed.length > 5 ? `; and ${failed.length - 5} more` : ''}.`));
+        if (gone.length) c2.append(el('p', 'sub', undos.length === gone.length ? 'Kept aside on the hub for seven days; “removed files and folders…” in the settings puts them back later too.' : undos.length ? `${countOf(undos.length, 'file')} kept aside for seven days; the hub could not keep the rest aside: they are gone for good.` : 'The hub could not keep them aside: they are gone for good.'));
+        c2.append(ok);
+        if (undos.length) c2.append(back);
+        c2.append(w);
+        ok.onclick = closeGate;
+        back.onclick = async () => {
+          back.disabled = true;
+          try {
+            for (const [i, undo] of undos.entries()) { w.textContent = `Putting back ${i + 1} of ${undos.length}…`; await api('/api/folder/restore', 'POST', { undo }); }
+            await loadConfig(); await loadDocs(); await locksChanged();
+            renderTree(); if (org) { orgRowsAt = null; orgSizes.at = null; orgFetchSizes(); orgRepaint(); }
+            closeGate();
+          } catch (e) { back.disabled = false; w.textContent = e.offline ? 'The hub is out of reach.' : e.message; }
+        };
+        ok.focus();
+      }, true);
+    };
+    card.append(go, no, say);
+  }, true);
+}
+// What follows files deleted, on this device: as after "Delete…" (afterTakenOff, the list again, the pages that list
+// them drawn again), and in Organize: their lines, what the draft said of them and their picking let go of.
+async function afterDeleted(paths) {
+  await afterTakenOff(paths);
+  await loadDocs();
+  renderTree(); renderNet(); paintFolderKeeps(); autoRun();
+  for (let i = 0; i < views.length; i++) { const p = state.panes[i]?.active; if (p && (isFront(p) || p.startsWith('collection:') || p.startsWith('tag:') || p.startsWith('kind:') || docOf(p)?.gallery)) showDoc(i, null, true); }
+  const d = orgDraft(), gone = new Set(paths);
+  for (const p of paths) { forgetPath(d, p); orgSizes.got.delete(p); }
+  d.view.sel = (d.view.sel || []).filter((p) => !gone.has(p));
+  if (gone.has(d.view.open)) { d.view.open = ''; if (org) orgCloseSide(); }
+  orgRowsAt = null;
+  orgChanged();
 }
 // Said under the dialog for a while (what was put in the draft, what could not be).
 function orgSay(text) {
@@ -21698,6 +21841,8 @@ function orgFiles(host) {
   // keys move, with Shift they stretch; ⌘A / Ctrl+A picks every line shown; Escape lets go. On a phone a tap opens the
   // line's side as before, a long press picks it, and while anything is picked a tap picks or lets go.
   org.pickAt ||= { anchor: '', cursor: '' };
+  org.selected = () => v.sel.slice();   // for the right click's menu (orgContextMenu)
+  org.pickOne = (path) => pickAct({ how: 'one', path });
   const pickAct = (act, open = false) => {
     const r = pickLines(shown.map((x) => x.path), { sel: v.sel, ...org.pickAt }, act, { can: (p) => !keptBy(p), at: placeOf });
     org.pickAt = { anchor: r.anchor, cursor: r.cursor };
@@ -21752,6 +21897,8 @@ function orgFiles(host) {
       orgBtn('Untag…', '', () => orgAskUntag(paths), 'Take a tag off the picked files'),
       orgBtn('Details…', '', () => orgAskDetails(paths), 'Write the details of the picked files (title, artist, album…); the files themselves are never changed'),
       orgBtn('Collection…', '', () => orgAskCollection(paths), 'Put the picked files in a collection: one on the hub, one new in the draft, or a new one'),
+      orgBtn('Delete…', '', () => askDeleteMany(paths), 'Take the picked files off the hub, on every device, at once (not a draft; kept aside seven days)'),
+      orgBtn('More…', '', (e) => { const r = e.currentTarget.getBoundingClientRect(); showMenu(orgManyActs(paths), r.left, r.bottom + 4); }, 'Everything that can be done with the picked files, as a right click on one of them'),
       orgBtn('Clear', 'quiet', () => setSel(new Set())));
   };
   allBox.onchange = () => { if (allBox.checked) pickAct({ how: 'all' }); else { const s = sel(); for (const r of shown) s.delete(r.path); setSel(s); } };
@@ -21833,7 +21980,7 @@ function orgFiles(host) {
   scroll.addEventListener('scroll', () => requestAnimationFrame(paint), { passive: true });
   org.paintTable = () => {
     const rows = orgRows(), s = sel();
-    shown = sortRows(filterRows(rows, v), v.sort, pat.on ? { tags: (r) => newNameOf(patOf(r)) || null } : {});   // with the pattern, the last column is the new name
+    shown = byTermsHeld(sortRows(filterRows(rows, v), v.sort, pat.on ? { tags: (r) => newNameOf(patOf(r)) || null } : {}), v);   // several terms: the lines holding the most of them first   // with the pattern, the last column is the new name
     if (pat.on) {
       const before = shown.length;
       const matching = patC?.tokens ? shown.filter((r) => patOf(r)) : [];
@@ -22287,6 +22434,7 @@ function orgCollsTab(host) {
       ...putHere(() => { const n = editCollection(d, c.id, { paths: sel }); orgChanged(); orgSay(`${countOf(n, 'file')} put in “${c.name}” in the draft.`); }),
       ...(e ? [orgBtn('Take back', 'quiet', () => { dropChange(d, { kind: 'edit', id: c.id }); orgChanged(); orgSay(`The changes to “${c.name}” taken out of the draft.`); })] : []),
     ]);
+    b.dataset.orgColl = c.id;   // its menu on a right click (orgContextMenu)
     if (why) b.append(el('p', 'sub', why));
     else {
       const stays = (c.tags || []).map((t) => orgThrough(t, d.renames)), drop = e?.drop || [];
@@ -22338,6 +22486,7 @@ function orgFoldersTab(host) {
   doneBox.append(el('summary', '', `Done: ${countOf(doneRows.length, 'folder')} held by ${doneRows.length === 1 ? 'its tag' : 'their tags'}`));
   for (const x of rows) {
     const { f, r } = x, row = el('div', 'orgFolder' + (x.due ? ' pending' : '')), headLine = el('div', 'orgFolderHead');
+    row.dataset.orgFolder = f.name;   // its menu on a right click (orgContextMenu)
     headLine.append(el('b', '', f.name + '/'), el('small', 'sub', [countOf(f.count, 'file'), sizeText(sizeIn(f.name)), f.locked ? 'locked' : '', f.served ? 'served where it is' : '', f.front ? 'has a front page' : ''].filter((t) => t && t !== '—').join(' · ')));
     const status = x.held.length && !x.due ? `held by ${x.held.map((t) => '#' + t).join(' ')}` : r.skip ? 'left as it is' : x.lockDue && x.held.length && x.confirmed ? 'its lock goes on its tag when applied' : x.confirmed ? 'confirmed: applied with the rest' : 'suggested';
     headLine.append(el('span', 'orgStatus ' + (x.due ? 'due' : x.confirmed ? 'ok' : ''), status));
@@ -22411,6 +22560,7 @@ function orgTagsTab(host) {
     for (const nd of nodes) {
       const t = was.get(nd.path.toLowerCase()), c = coming.get(nd.path.toLowerCase()), line = el('div', 'orgTagLine');
       line.style.paddingLeft = 8 + depth * 16 + 'px';
+      if (t) line.dataset.orgTag = t.tag;   // its menu on a right click (orgContextMenu)
       const tick = el('input');
       tick.type = 'checkbox';
       tick.setAttribute('aria-label', 'Tick #' + nd.path);
@@ -22483,6 +22633,7 @@ function orgSameTab(host) {
     const ul = el('ul', 'orgList');
     for (const p of s.paths) {
       const li = el('li'), n = ctx.notes(p), removing = d.remove.includes(p);
+      li.dataset.orgPath = p;   // its menu on a right click (orgContextMenu)
       li.append(orgBtn(p, 'qlink', () => { orgTab('files'); orgOpenSide(p); }, 'Look at this one'), el('small', 'sub', [p === keeper ? 'kept' : '', n ? countOf(n, 'note') : '', keptHere(p) ? 'on this device' : '', removing ? 'taken off when applied' : ''].filter(Boolean).join(' · ')));
       if (p !== keeper || removing) {
         // A copy with notes is taken off only with its notes moved onto the one kept (keepOne; the hub checks the two
@@ -22507,7 +22658,7 @@ function orgSameTab(host) {
   const saidSame = (paths) => d.alike.same.some((l) => paths.every((p) => l.includes(p))), saidApart = (paths) => paths.slice(1).every((p) => d.alike.apart.some(([a, b]) => (a === paths[0] && b === p) || (b === paths[0] && a === p)));
   for (const s of alike.slice(0, ORG_SETS_AT_ONCE)) {
     const paths = s.items.map((x) => x.path), box = el('div', 'orgSet'), ul = el('ul', 'orgList');
-    for (const p of paths) { const li = el('li'), r = byPath.get(p); li.append(orgBtn(p, 'qlink', () => { orgTab('files'); orgOpenSide(p); }), el('small', 'sub', [r ? sizeText(r.size) : '', r ? dayText(r.changed) : '', ctx.notes(p) ? countOf(ctx.notes(p), 'note') : ''].filter((t) => t && t !== '—').join(' · '))); ul.append(li); }
+    for (const p of paths) { const li = el('li'), r = byPath.get(p); li.dataset.orgPath = p; li.append(orgBtn(p, 'qlink', () => { orgTab('files'); orgOpenSide(p); }), el('small', 'sub', [r ? sizeText(r.size) : '', r ? dayText(r.changed) : '', ctx.notes(p) ? countOf(ctx.notes(p), 'note') : ''].filter((t) => t && t !== '—').join(' · '))); ul.append(li); }
     const same = saidSame(paths), apart = saidApart(paths);
     box.append(ul, el('small', 'sub', same ? 'Versions of one document, in the draft.' : apart ? 'Not the same, in the draft.' : ''),
       orgBtn('versions of one document', same ? 'main' : '', () => { sayAlike(d, paths, true); orgChanged(); }, 'Said to be one document: shown as one, its versions behind it'),
