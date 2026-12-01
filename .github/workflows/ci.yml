@@ -99,6 +99,8 @@ jobs:
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/rename.mjs
       - name: The search's terms (hub/js/find.js), each a keyword or a string, every term or any
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/find.mjs
+      - name: People's names in either order (hub/js/names.js), "Hickel, Jason" found as "Jason Hickel" and back
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/names.mjs
       - name: Scanning, photos into a PDF with its words (hub/js/scan.js), read back by PDF.js
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/scan.mjs
       - name: One scale for the sizes in the page's stylesheet

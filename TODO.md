@@ -1,3 +1,15 @@
+## Authors found in either order (30 November 2026, asked; `REVIEW.md` 233)
+
+Asked: "For author fields, if the format is Hickel, Jason, then also provide, at least on the backend support for a transformation to Jason Hickel so it can be found both or either way?"
+
+- [x] `hub/js/names.js`: every way of writing an author field (`nameForms`), the text the search looks in (`findableNames`), one key for a person or a field of people however written (`personKey`, `authorsKey`); several people, suffixes, particles, one-word names; `npm run test:names` (CI).
+- [x] The find box searches a book's author and a file's Author/artist details in every form (`findableBy` in `app.js`), from what the device holds, so with the hub away too (`test:offline` part `authors`); in `SHELL` (`sw.js`).
+- [x] The Books page's "Authors": one panel a person, however each book writes them (`authorsKey`).
+- [ ] The Music page's artists the same way ("Beatles, The"), if wanted: left as they are, since an artist's name is seldom inverted.
+- [ ] Organize's find box and its Author column's sort by surname: not touched.
+- [ ] The server: nothing searches names there now; if `/api/search` ever finds books or files by their details, it takes the same rules in C++ (keep the two the same, as `find.js` and `search_terms`).
+- [ ] Seen on the iPhone.
+
 ## Songs in two formats; the artist off the front of a name (29 November 2026, asked; `REVIEW.md` 232)
 
 
