@@ -2045,6 +2045,13 @@
   #seek .seekGear { width: 30px; height: 30px; padding: 6px; }
   #seek .seekGear.attn { position: relative; }
   #seek .seekGear.attn::after { content: ''; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--bad); }   /* something needs attention: the line under the settings says what */
+  /* The refresh (refreshHub): turns while the hub is asked; what it found is the line under the box (#seekSaid). */
+  #seek .seekRefresh.busy svg { animation: seekSpin 0.9s linear infinite; }
+  @keyframes seekSpin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { #seek .seekRefresh.busy svg { animation: none; } #seek .seekRefresh.busy { opacity: 0.5; } }
+  #seek .seekSaid { flex: none; margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+  #seek .seekSaid.wait { color: var(--wait); }
+  #seek .seekSaid[hidden] { display: none; }
   #seek #netBrief { margin: 2px 0 8px; }
   #seek > #fresh, #seek > #moved, #seek > #keptOnly { flex: none; margin: 6px 0 0; }   /* the notices, under the box while the search is open (seekNoticesIn) */
   #seek .seekBody { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin-top: 6px; }

@@ -1,3 +1,13 @@
+## A refresh in the search (1 December 2026, asked; `REVIEW.md` 241)
+
+"Button on the search mode modal to refresh icon, that reloads any uploads/updates to the server files any other device has made etc, without doing an app reload."
+
+- [x] `#seekRefresh` on the search's first line, before the gear; `refreshHub` in `app.js` takes the hub's settings, list, notes, details, sets, affirmations and apps' files again and draws in place what they change (panes kept where they were scrolled to; an unchanged document, an app, the console and the player left alone).
+- [x] Said under the box (`#seekSaid`): what was new, changed or removed; with the hub out of reach, in amber, and nothing taken away.
+- [x] `npm run test:offline`, part `refresh` (phone, iPhone user agent; the hub's process stopped for its second half).
+- [ ] Seen on the iPhone (a page woken from sleep, the button pressed).
+- [ ] A check that a document open in a pane and changed elsewhere is drawn again by the press.
+
 ## Authors found in either order (30 November 2026, asked; `REVIEW.md` 238)
 
 Asked: "For author fields, if the format is Hickel, Jason, then also provide, at least on the backend support for a transformation to Jason Hickel so it can be found both or either way?"

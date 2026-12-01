@@ -8084,7 +8084,25 @@ seekSettings.setAttribute('aria-controls', 'settings');
 seekSettings.setAttribute('aria-expanded', 'false');
 seekSettings.append($('settingsBtn').querySelector('svg').cloneNode(true));
 seekSettings.onclick = () => { setSettingsOpen($('settings').hidden); if (!$('settings').hidden) seekBody.scrollTop = 0; };
-seekHead.append(seekSettings, seekX);
+// Refresh (1 December 2026, asked: "Button on the search mode modal to refresh icon, that reloads any uploads/updates to
+// the server files any other device has made etc, without doing an app reload"): the hub's view of things fetched
+// again and drawn in place (refreshHub). The hub tells an open page of each change as it is made (listen), but a page
+// asleep on a phone misses what was said meanwhile; this is the press that catches up, not a reload of the reader.
+const seekRefresh = el('button', 'ic seekGear seekRefresh');
+seekRefresh.id = 'seekRefresh';
+seekRefresh.type = 'button';
+seekRefresh.title = 'Refresh: fetch what other devices added or changed on the hub';
+seekRefresh.setAttribute('aria-label', seekRefresh.title);
+seekRefresh.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
+seekRefresh.onclick = () => refreshHub();
+// What the last refresh found, under the box (`.wait` while the hub is out of reach); taken away as the search closes.
+const seekSaid = el('div', 'seekSaid');
+seekSaid.id = 'seekSaid';
+seekSaid.setAttribute('role', 'status');
+seekSaid.hidden = true;
+let refreshing = false, refreshSaidTimer = 0;
+seekHead.append(seekRefresh, seekSettings, seekX);
+seekHead.after(seekSaid);
 const seekBtn = (label, title, onclick) => { const b = el('button', '', label); b.type = 'button'; b.title = title; b.onclick = onclick; return b; };
 const seekBrowse = seekBtn('browse', 'The front page: the folders, opened one level at a time', () => { const f = docs.find((d) => d.front); if (f) openDoc(f.path); });
 const seekNotes = seekBtn('notes', 'Show or hide the notes beside the page', () => { setNotesOpen(!state.notesOpen); save(); });
@@ -8163,6 +8181,7 @@ function closeSeek() {
   seekNoticesIn(false);
   seekEl.classList.remove('full');
   paintSeekFull();
+  if (!refreshing) sayRefresh('');
   if (!$('settings').hidden) setSettingsOpen(false);   // asked for each time: the search opens on what is found
   if (findBox.value) clearFind();   // and opens empty next time, on where you were, lately and the groups (past searches are on the front page)
   document.body.classList.remove('seeking', 'm-add');
@@ -27142,6 +27161,81 @@ async function applyChanges() {
     renderTabs(i);
     await showDoc(i, null, true);
     if (i === state.active) renderOutline();
+  }
+}
+
+// The search's refresh (seekRefresh): what applyChanges does for the files the hub names, done for everything at one
+// press. What waits here is sent first (flush, as cameBack does), then the settings (the tags, the collections, the
+// sheets with them), the list, the notes, the details and the sets of the same bytes (both through loadDocs), the
+// affirmations and the apps' own files (appsNet) are taken again from the hub, and what is drawn is drawn again in
+// place: the file list, the search, and every pane showing a page the reader draws or a document whose `changed` moved
+// (kept where it was scrolled to). A document that did not change, an app, the console and the player are left as they
+// are, so nothing being read, typed or played is lost. With the hub out of reach nothing is taken away: the lists stay
+// the copies on this device, and it says so (`.wait`). The live line (listen) is opened again if it had closed.
+function sayRefresh(text, wait = false) {
+  clearTimeout(refreshSaidTimer);
+  seekSaid.textContent = text;
+  seekSaid.classList.toggle('wait', wait);
+  seekSaid.hidden = !text;
+  if (text && !wait) refreshSaidTimer = setTimeout(() => sayRefresh(''), 8000);
+}
+const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+async function refreshHub() {
+  if (refreshing) return;
+  refreshing = true;
+  seekRefresh.classList.add('busy');
+  seekRefresh.disabled = true;
+  seekRefresh.setAttribute('aria-busy', 'true');
+  sayRefresh('Looking at the hub…');
+  try {
+    const before = new Map(allDocs.filter((d) => !d.made && !d.pendingAt).map((d) => [d.path, d.changed || 0]));
+    await probe();   // one look first: known to be away, an answer brings it back (setOnline → cameBack); thought in reach, no answer says so
+    if (!net.online) return sayRefresh('⚠ The hub is not reachable. Showing what is kept on this device; what you add here is sent when it answers.', true);
+    await flush();
+    const rest = () => JSON.stringify({ ...config, tags: 0, groups: 0, collections: 0 }), was = rest();
+    await loadConfig();
+    const settings = rest() !== was;
+    groupsChanged(); collectionsChanged(); sheetsChanged(); thumbsOffChanged(); folderPicksChanged(); autoKeepChanged(); alikeIdx = null;
+    const fromHub = await loadDocs();
+    if (!fromHub || !net.online) return sayRefresh('⚠ The hub stopped answering part way. Showing what is kept on this device.', true);
+    await loadNotes({ quiet: true });
+    loadSame(true);
+    syncAffirmations();
+    appsNet(true);
+    if (!hub.url && (!events || events.readyState === EventSource.CLOSED)) listen();
+    let added = 0, changed = 0;
+    const now = new Set();
+    for (const d of allDocs) {
+      if (d.made || d.pendingAt) continue;
+      now.add(d.path);
+      if (!before.has(d.path)) added++;
+      else if (before.get(d.path) !== (d.changed || 0)) changed++;
+    }
+    let gone = 0;
+    for (const p of before.keys()) if (!now.has(p)) gone++;
+    if (!editing) {
+      if (settings) await locksChanged();
+      else for (let i = 0; i < state.panes.length; i++) {
+        const p = state.panes[i].active, d = p && docOf(p), app = p && hubAppOf(p);
+        if (!p || p === CONSOLE || p === MOVEOVER || isAudio(p) || (app && !app.drawn)) continue;
+        const drawn = !d || d.gallery || d.made || isCollPath(p);   // a page the reader draws from the list, or one gone from it
+        if (!drawn && before.get(p) === (d.changed || 0)) continue;
+        renderTabs(i);
+        await showDoc(i, null, true);
+        if (i === state.active) renderOutline();
+      }
+    }
+    if (finding && !findTag && finding.length >= 3) runFind(); else drawFound();
+    if (!seekEl.hidden) drawNow();
+    const parts = [added && plural(added, 'new file'), changed && `${changed} changed`, gone && `${gone} removed`].filter(Boolean);
+    sayRefresh(parts.length ? `Up to date: ${parts.join(', ')}.` : 'Up to date: nothing new on the hub.');
+  } catch (e) {
+    sayRefresh(e?.offline ? '⚠ The hub is not reachable. Showing what is kept on this device.' : '⚠ Could not refresh: ' + (e?.message || e), true);
+  } finally {
+    refreshing = false;
+    seekRefresh.classList.remove('busy');
+    seekRefresh.disabled = false;
+    seekRefresh.removeAttribute('aria-busy');
   }
 }
 

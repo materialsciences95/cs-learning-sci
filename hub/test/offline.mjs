@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=lockaway,internallinks,chooser,scanned,edited,added,heldup,kept,linked,pinned,sheets,collection,tags,nested,groups,inboxgroups,seek,kinds,names,authors,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
+// HUB_TEST_ONLY=lockaway,internallinks,chooser,scanned,edited,added,heldup,kept,linked,pinned,sheets,collection,tags,nested,groups,inboxgroups,seek,kinds,names,authors,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,room,refresh runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -5036,6 +5036,55 @@ async function internalLinksOff(phoneMode) {
     rmSync(join(ws, 'Shut'), { recursive: true, force: true });
   }
 }
+// The search's refresh (1 December 2026, asked: "Button on the search mode modal to refresh icon, that reloads any
+// uploads/updates to the server files any other device has made etc, without doing an app reload"; refreshHub). The
+// hub's live line is cut, as a phone asleep misses what it said; a file written on the hub meanwhile is fetched by the
+// press, the page not loaded again; then with the hub's process stopped the press says so and nothing goes.
+async function refreshOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  const made = join(ws, 'inbox', 'from-another-device.md');
+  rmSync(made, { force: true });
+  await startHub();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  await ctx.route('**/api/events', (r) => r.abort());   // nothing said live: only the press can bring it
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const shot = async (file) => { if (shots) await p.screenshot({ path: join(shots, file) }); };
+  try {
+    await p.goto(base + '/');
+    await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000);
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    await p.evaluate(async () => { const { store } = await import('/local.js'); store.set('view', { ...(store.get('view') || {}), nav: 'search' }); });
+    await p.reload();
+    await until(() => document.getElementById('seek') && !document.getElementById('seek').hidden && document.getElementById('seekRefresh'), null, 20000);
+    await p.evaluate(() => { window.__stillHere = true; });
+    mkdirSync(join(ws, 'inbox'), { recursive: true });
+    writeFileSync(made, '# From another device\n\nWritten on the hub while this page was not told.\n');
+    await p.waitForTimeout(1500);
+    const before = await p.evaluate(() => !!document.querySelector('#tree [data-path="inbox/from-another-device.md"]'));
+    await p.tap('#seekRefresh');
+    const said = await until(() => { const s = document.getElementById('seekSaid'); return !s.hidden && /^Up to date/.test(s.textContent) && s.textContent; }).then((h) => h.jsonValue(), () => null);
+    check(!before && /1 new file/.test(said || ''), `the refresh brings a file another device put on the hub, and says so (${said})`);
+    await p.fill('#find', 'from another device');
+    const found = await until(() => document.querySelector('#found .hit[data-path="inbox/from-another-device.md"], #found [data-path="inbox/from-another-device.md"]')).then(() => true, () => false);
+    const still = await p.evaluate(() => window.__stillHere === true);
+    check(found && still, `it is found in the search at once, and the page was not loaded again (found: ${found}, same page: ${still})`);
+    await shot('refreshed-phone.png');
+    await stopHub();
+    await p.tap('#seekRefresh');
+    const off = await until(() => { const s = document.getElementById('seekSaid'); return !s.hidden && s.classList.contains('wait') && /not reachable/.test(s.textContent) && s.textContent; }, null, 20000).then((h) => h.jsonValue(), () => null);
+    const kept = await p.evaluate(() => ({ found: !!document.querySelector('#found [data-path="inbox/from-another-device.md"]'), busy: document.getElementById('seekRefresh').disabled, same: window.__stillHere === true }));
+    check(!!off && kept.found && !kept.busy && kept.same, `with the hub's process stopped the press says so and keeps what is shown (${off}; still listed: ${kept.found})`);
+    await shot('refresh-server-off-phone.png');
+  } finally {
+    await ctx.close();
+    await stopHub();
+    rmSync(made, { force: true });
+  }
+}
 const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => { const yes = !only.length || only.includes(what); if (yes) mark(what); return yes; };
 try {
   if (runs('internallinks')) { await internalLinksOff(false); await internalLinksOff(true); }
@@ -5064,6 +5113,8 @@ try {
   if (runs('groups')) await groupsOff('[groups of tags, as an iPhone] ', IPHONE);
   if (runs('seek')) await seekOff('[search panels] ', null);
   if (runs('seek')) await seekOff('[search panels, as an iPhone] ', IPHONE);
+  if (runs('refresh')) await refreshOff('[refresh in the search] ', null);
+  if (runs('refresh')) await refreshOff('[refresh in the search, as an iPhone] ', IPHONE);
   if (runs('kinds')) await kindsOff('[kinds] ', null);
   if (runs('kinds')) await kindsOff('[kinds, as an iPhone] ', IPHONE);
   if (runs('inboxgroups')) await inboxGroupsOff('[inbox groups] ', null);
