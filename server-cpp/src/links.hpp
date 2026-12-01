@@ -19,7 +19,9 @@
 // What an address points at is told from its ending (the kinds of file a
 // browser shows or plays), or from what it says of itself ("format=jpg",
 // "mime=video%2Fmp4"): a picture, a video, sound. Anything else is a page,
-// under whichever name it was saved; only direct media becomes a card.
+// under whichever name it was saved; only direct media becomes a card, and
+// a page that is a video on a site that plays it (YouTube, Vimeo, …: see
+// video_page), shown by its still and watched on its site.
 //
 // The page made from the items (`cards`) is a gallery like the reader's own
 // for a folder of pictures, with the addresses that are only pages in a table
@@ -107,6 +109,77 @@ inline bool is_clip(const std::string &url) {
   std::string path = url.substr(0, url.find_first_of("?#"));
   while (!path.empty() && path.back() == '/') path.pop_back();
   return path.size() > 5 && (path.compare(path.size() - 5, 5, ".webm") == 0 || path.compare(path.size() - 5, 5, ".WEBM") == 0);
+}
+
+// A page that is a video on a site that plays it (1 December 2026, asked: "video urls cards should show in the rendered
+// cards, not just images"): YouTube, Vimeo, TikTok, an Instagram reel, Dailymotion, Twitch, Facebook's videos,
+// Streamable, Rumble, Loom. Such a page is a card (badge "video") rather than a line of the table of pages. It cannot be
+// played in the card (the gallery's policy loads no frame from another site): its card shows its picture, YouTube's
+// own still where the address names the video, and the viewer has a link to watch it on its site. `site` is empty for
+// any other address; `still` is the picture, where one can be had from the address alone.
+struct VideoPage { std::string site, id, still; };
+inline VideoPage video_page(const std::string &url) {
+  VideoPage out;
+  if (!is_https(url)) return out;
+  const size_t slash = url.find('/', 8);
+  std::string host = url.substr(8, slash == std::string::npos ? std::string::npos : slash - 8);
+  const std::string rest = slash == std::string::npos ? "/" : url.substr(slash);
+  for (char &c : host) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
+  const size_t at = host.rfind('@');
+  if (at != std::string::npos) host = host.substr(at + 1);
+  const size_t colon = host.find(':');
+  if (colon != std::string::npos) host = host.substr(0, colon);
+  auto is = [&](const char *h) { const std::string s = h; return host == s || (host.size() > s.size() && host.compare(host.size() - s.size() - 1, s.size() + 1, "." + s) == 0); };
+  const std::string path = rest.substr(0, rest.find_first_of("?#"));
+  auto starts = [&](const char *p) { return path.compare(0, std::char_traits<char>::length(p), p) == 0; };
+  // The characters of a YouTube video's id, eleven of them, from `from` in `s`.
+  auto yt_id = [](const std::string &s, size_t from) {
+    std::string id;
+    for (size_t i = from; i < s.size() && id.size() < 12; i++) {
+      const char c = s[i];
+      if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') id += c; else break;
+    }
+    return id.size() == 11 ? id : std::string();
+  };
+  if (is("youtube.com") || is("youtube-nocookie.com")) {
+    std::string id;
+    if (path == "/watch") {
+      const std::string q = rest.substr(0, rest.find('#'));
+      for (size_t k = q.find("v="); k != std::string::npos && id.empty(); k = q.find("v=", k + 1))
+        if (k > 0 && (q[k - 1] == '?' || q[k - 1] == '&')) id = yt_id(q, k + 2);
+      if (id.empty()) return out;
+    } else {
+      for (const char *p : {"/shorts/", "/live/", "/embed/", "/v/"}) if (id.empty() && starts(p)) id = yt_id(path, std::char_traits<char>::length(p));
+      if (id.empty()) return out;
+    }
+    out = {"YouTube", id, "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg"};
+  } else if (host == "youtu.be") {
+    const std::string id = yt_id(path, 1);
+    if (!id.empty()) out = {"YouTube", id, "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg"};
+  } else if (is("vimeo.com")) {
+    // vimeo.com/<number>, …/channels/<name>/<number>, player.vimeo.com/video/<number>: a run of digits as the last part.
+    std::string last = path;
+    while (!last.empty() && last.back() == '/') last.pop_back();
+    last = last.substr(last.rfind('/') + 1);
+    if (!last.empty() && last.size() < 16 && std::all_of(last.begin(), last.end(), [](char c) { return c >= '0' && c <= '9'; })) out = {"Vimeo", last, ""};
+  } else if (is("tiktok.com")) {
+    if (path.find("/video/") != std::string::npos || host == "vm.tiktok.com" || host == "vt.tiktok.com") out = {"TikTok", "", ""};
+  } else if (is("instagram.com")) {
+    if (starts("/reel/") || starts("/reels/") || starts("/tv/")) out = {"Instagram", "", ""};
+  } else if (is("dailymotion.com") || host == "dai.ly") {
+    if (host == "dai.ly" || starts("/video/")) out = {"Dailymotion", "", ""};
+  } else if (is("twitch.tv")) {
+    if (host == "clips.twitch.tv" || starts("/videos/") || path.find("/clip/") != std::string::npos) out = {"Twitch", "", ""};
+  } else if (is("facebook.com") || host == "fb.watch") {
+    if (host == "fb.watch" || starts("/watch") || starts("/reel/") || path.find("/videos/") != std::string::npos) out = {"Facebook", "", ""};
+  } else if (host == "streamable.com" || host == "www.streamable.com") {
+    if (path.size() > 1) out = {"Streamable", "", ""};
+  } else if (is("rumble.com")) {
+    if (starts("/v") && path.size() > 3) out = {"Rumble", "", ""};
+  } else if (is("loom.com")) {
+    if (starts("/share/")) out = {"Loom", "", ""};
+  }
+  return out;
 }
 
 // One address as an item: a picture shows itself, media plays, a page is a link.
@@ -371,6 +444,7 @@ body.listed .list{display:block}
 .stage img,.stage video{display:block;flex:1 1 0;width:100%;min-height:0;object-fit:contain}
 .stage img{cursor:zoom-in}.stage.full{display:block}.stage.full img{width:auto;margin:auto;cursor:zoom-out}
 .stage video{background:#000}.stage audio{flex:none;width:min(90%,480px)}
+.stage .watch{flex:none;margin:8px;padding:6px 14px;border:1px solid var(--rule);background:var(--paper);text-decoration:none;font-size:14px}
 .step{position:absolute;top:50%;transform:translateY(-50%);z-index:1;width:40px;height:60px;display:flex;align-items:center;justify-content:center;font-size:28px;line-height:1;text-decoration:none;border:1px solid var(--rule);background:color-mix(in srgb,var(--paper) 82%,transparent);color:var(--ink)}
 .step.prev{left:8px}.step.next{right:8px}
 .reel{flex:none;display:flex;gap:6px;justify-content:center;padding:6px 12px;border-top:1px solid var(--rule);overflow-x:auto}
@@ -553,7 +627,7 @@ document.addEventListener('click', (e) => {
   if (img) img.parentNode.classList.toggle('full');
   if (!b) return;
   if (b.classList.contains('prev') || b.classList.contains('next')) { show(page + (b.classList.contains('next') ? 1 : -1)); scrollTo(0, 0); }
-  if (b.id === 'listBtn') document.body.classList.toggle('listed');
+  if (b.id === 'listBtn') b.setAttribute('aria-pressed', String(document.body.classList.toggle('listed')));
   if (b.classList.contains('play')) playHere(b.closest('.card'));
   if (b.classList.contains('shut')) { const t = b.closest('.card'); shut(); t.querySelector('.play')?.focus(); }
   if (b.dataset.url) { if (b.classList.contains('on')) shut(); else playHere(b.closest('.card'), b); }
@@ -603,7 +677,7 @@ if (size) {
   size.addEventListener('input', () => { set(); parent.postMessage({ cardSize: Number(size.value) }, '*'); });
   set();
 }
-if (innerWidth >= 760 && list.children.length > 1) document.body.classList.add('listed');
+// The list at the side is off until "list" is pressed (1 December 2026, asked: it was out by itself on a wide window).
 let lastView = null;
 function arrive() {
   // What was playing in the viewer left stops, and gives up its address. (Only it: pause() on a player not yet loaded
@@ -665,9 +739,10 @@ addEventListener('keydown', (e) => {
 
 // The page made from a file's items, laid out as the reader lays out a folder
 // of pictures: a grid of cards for what can be seen or played, a page at a
-// time, and, under it, a table of the addresses that are only pages. At the
-// side, see-through, is a list of everything in the file: what there is, and
-// a way to it. Pressing a card opens a viewer over the page, with an arrow to
+// time, and, under it, a table of the addresses that are only pages (a video
+// on a site that plays it is a card, not a line there). At the side, behind
+// "list" (off until pressed), see-through, is a list of everything in the
+// file: what there is, and a way to it. Pressing a card opens a viewer over the page, with an arrow to
 // the one before and the one after and a reel of those nearby; the address is
 // a link in the viewer's bar, and that is what opens in a new tab. A video can
 // also be played where it is, by the play button on its card. The viewer's
@@ -677,7 +752,9 @@ addEventListener('keydown', (e) => {
 // Every address and name is written out escaped; the one script is the
 // server's own and carries the `nonce` the policy asks for.
 inline std::string cards(const std::string &title, const std::vector<Item> &list, bool more, const std::string &nonce, const Look &look) {
-  struct Seen { const Item *item; const Link *video, *audio; std::string name; };
+  // `watch`: the page of a video on a site that plays it (video_page), where the item has no video of its own to play;
+  // `thumb`: what stands for the item, its picture or, for such a page, the site's still.
+  struct Seen { const Item *item; const Link *video, *audio; std::string name, watch, site, thumb; };
   std::vector<Seen> media;
   std::vector<const Item *> pages;
   for (const Item &it : list) {
@@ -686,8 +763,11 @@ inline std::string cards(const std::string &title, const std::vector<Item> &list
       if (std::string(l.kind) == "audio") { if (!audio) audio = &l; }
       else if (!video) video = &l;
     }
-    if (!video && !audio && it.thumb.empty()) { if (!it.page.empty()) pages.push_back(&it); continue; }
-    media.push_back({&it, video, audio, !it.title.empty() ? it.title : name_of(video ? video->url : audio ? audio->url : it.thumb)});
+    const VideoPage vp = video || audio ? VideoPage{} : video_page(it.page);
+    if (!video && !audio && it.thumb.empty() && vp.site.empty()) { if (!it.page.empty()) pages.push_back(&it); continue; }
+    const std::string thumb = !it.thumb.empty() ? it.thumb : vp.still;
+    std::string name = !it.title.empty() ? it.title : !vp.site.empty() ? vp.site + (vp.id.empty() ? " · " + name_of(it.page) : " · " + vp.id) : name_of(video ? video->url : audio ? audio->url : it.thumb);
+    media.push_back({&it, video, audio, name, vp.site.empty() ? "" : it.page, vp.site, thumb});
   }
   auto lowered = [](std::string t) { for (char &c : t) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32); return t; };
   std::stable_sort(pages.begin(), pages.end(), [&](const Item *x, const Item *y) {
@@ -725,7 +805,7 @@ inline std::string cards(const std::string &title, const std::vector<Item> &list
             "<span class=\"pager\"><button class=\"prev\" aria-label=\"The page before\">‹</button><span class=\"pageno\"></span><button class=\"next\" aria-label=\"The next page\">›</button></span>"
             "<select id=\"kind\" aria-label=\"Show only one kind\"><option value=\"\">everything</option><option value=\"image\">pictures</option><option value=\"video\">video</option><option value=\"webm\">webm</option><option value=\"sound\">sound</option></select>" + entries +
             "<input id=\"find\" type=\"search\" placeholder=\"filter by name or address\" aria-label=\"Show only what has these words in its name or in one of its addresses\"><span id=\"count\"></span>"
-            "<button id=\"listBtn\" title=\"Show or hide the list of everything in this file\">list</button>"
+            "<button id=\"listBtn\" aria-pressed=\"false\" title=\"Show or hide the list of everything in this file\">list</button>"
             "<label class=\"order\">Order <select id=\"orderSel\" data-rev=\"" + std::string(look.reversed ? "1" : "0") + "\" title=\"The order of the cards (the table of pages stays by site)\">" + order_options(look) + "</select></label></div>"
             "<h5>Pictures, video and sound · " + std::to_string(n) + "</h5><div class=\"thumbs\" id=\"grid\">";
     for (size_t i = 0; i < n; i++) {
@@ -737,11 +817,12 @@ inline std::string cards(const std::string &title, const std::vector<Item> &list
       // Past the first page a card arrives hidden: thousands of them are not laid out before the script shows one page (of 60).
       html += "<div class=\"card\" id=\"g" + std::to_string(i) + "\"" + std::string(i >= 60 ? " hidden" : "") + " data-has=\"" + has + "\"><div class=\"thumb\"><a href=\"#v" + std::to_string(i) + "\" title=\"" + escaped(m.name) + "\">";
       // What stands for it: its picture; else its own moving thumbnail; else the video itself, showing its first frame (a clip plays).
-      if (!m.item->thumb.empty()) html += "<img loading=\"lazy\" referrerpolicy=\"no-referrer\" alt=\"\" src=\"" + escaped(m.item->thumb) + "\">";
+      if (!m.thumb.empty()) html += "<img loading=\"lazy\" referrerpolicy=\"no-referrer\" alt=\"\" src=\"" + escaped(m.thumb) + "\">";
       else if (!m.item->preview.empty()) html += "<video muted loop playsinline preload=\"metadata\" data-peek data-src=\"" + escaped(m.item->preview) + "\"></video>";
       else if (m.video) html += "<video muted playsinline preload=\"metadata\"" + std::string(is_clip(m.video->url) ? " loop data-peek" : "") + " data-src=\"" + escaped(first_frame(m.video->url)) + "\"></video>";
+      else if (!m.watch.empty()) html += "<i>" + escaped(m.site) + "</i>";
       else html += "<i>sound</i>";
-      if (m.video || m.audio) html += std::string("<u>") + (m.video ? (is_clip(m.video->url) ? "webm" : "video") : "sound") + "</u>";
+      if (m.video || m.audio || !m.watch.empty()) html += std::string("<u>") + (m.video ? (is_clip(m.video->url) ? "webm" : "video") : m.audio ? "sound" : "video") + "</u>";
       html += "<b>" + escaped(m.name) + "</b></a></div>";
       // An item that groups several addresses lists them under its picture. Pressing one shows it in the card; a page opens in a tab.
       if (m.item->all.size() > 1) {
@@ -770,16 +851,17 @@ inline std::string cards(const std::string &title, const std::vector<Item> &list
 
   // Everything in the file, as one line each.
   html += "<aside class=\"list\" id=\"list\" aria-label=\"Everything in this file\"><h5>" + std::to_string(list.size()) + (more ? "+" : "") + " in this file</h5>";
-  for (size_t i = 0; i < n; i++) html += "<a href=\"#g" + std::to_string(i) + "\" data-i=\"" + std::to_string(i) + "\"><small>" + (media[i].video ? (is_clip(media[i].video->url) ? "webm" : "video") : media[i].audio ? "sound" : "image") + "</small>" + escaped(media[i].name) + "</a>";
+  for (size_t i = 0; i < n; i++) html += "<a href=\"#g" + std::to_string(i) + "\" data-i=\"" + std::to_string(i) + "\"><small>" + (media[i].video ? (is_clip(media[i].video->url) ? "webm" : "video") : media[i].audio ? "sound" : !media[i].watch.empty() ? "video" : "image") + "</small>" + escaped(media[i].name) + "</a>";
   if (!pages.empty()) html += "<h5>Pages</h5>";
   for (size_t j = 0; j < pages.size(); j++) html += "<a href=\"#p" + std::to_string(j) + "\"><small>" + escaped(host_of(pages[j]->page)).substr(0, 40) + "</small> " + page_name(pages[j]) + "</a>";
   html += "</aside>";
 
   for (size_t i = 0; i < n; i++) {
     const Seen &m = media[i];
-    const std::string at = std::to_string(i), thumb = escaped(m.item->thumb);
+    const std::string at = std::to_string(i), thumb = escaped(m.thumb);
     // The address in the bar is that of what the stage shows, exactly: the video, else the picture, else the sound. (Not the page it came from: that is in the list under the bar.)
-    const std::string &address = m.video ? m.video->url : !m.item->thumb.empty() ? m.item->thumb : m.audio ? m.audio->url : m.item->page;
+    // A video on a site that plays it is that page: what is shown is only its still.
+    const std::string &address = m.video ? m.video->url : !m.watch.empty() ? m.watch : !m.item->thumb.empty() ? m.item->thumb : m.audio ? m.audio->url : m.item->page;
     html += "<section class=\"view\" id=\"v" + at + "\"><div class=\"bar\"><span>" + escaped(m.name) + "</span><small>" + std::to_string(i + 1) + " of " + std::to_string(n) + "</small>"
             "<a class=\"url\" href=\"" + escaped(address) + "\" target=\"_blank\" rel=\"noopener noreferrer\" title=\"Open in a new tab: " + escaped(address) + "\">" + escaped(address) + "</a>"
             "<a class=\"close\" href=\"#g" + at + "\">close</a></div>";
@@ -795,6 +877,7 @@ inline std::string cards(const std::string &title, const std::vector<Item> &list
     if (m.video) html += "<video controls playsinline" + std::string(is_clip(m.video->url) ? " loop data-auto" : "") +
                          (thumb.empty() ? " preload=\"metadata\" data-src=\"" + escaped(first_frame(m.video->url)) + "\"" : " preload=\"none\" data-poster=\"" + thumb + "\" data-src=\"" + escaped(m.video->url) + "\"") + "></video>";
     else if (!thumb.empty()) html += "<img loading=\"lazy\" referrerpolicy=\"no-referrer\" alt=\"\" title=\"Press for full size\" src=\"" + thumb + "\">";
+    if (!m.video && !m.watch.empty()) html += "<a class=\"watch\" href=\"" + escaped(m.watch) + "\" target=\"_blank\" rel=\"noopener noreferrer\" title=\"" + escaped(m.watch) + "\">\u25B6 Watch on " + escaped(m.site) + "</a>";
     if (m.audio) html += "<audio controls preload=\"none\" data-src=\"" + escaped(m.audio->url) + "\"></audio>";
     html += "</div>";
     if (i > 0) html += "<a class=\"step prev\" href=\"#v" + std::to_string(i - 1) + "\" title=\"Previous\">‹</a>";

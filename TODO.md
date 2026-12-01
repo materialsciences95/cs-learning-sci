@@ -1,3 +1,14 @@
+## The gallery of a file of links: the list at the side off, video pages as cards (1 December 2026, asked; `REVIEW.md` 247)
+
+Asked: "for direct image gallery view with its cards etc, The list panel on the side should be off by default, and video urls cards should show in the rendered cards, not just images".
+
+- [x] The list at the side of the gallery (`/cards/<file>`, `cards()` in `server-cpp/src/links.hpp`) is off until "list" is pressed; it came out by itself on a window 760 px wide or more. The button says whether it is out (`aria-pressed`). Not remembered between visits.
+- [x] A page that is a video on a site that plays it (YouTube watch, shorts, live, embed and youtu.be; Vimeo; TikTok; an Instagram reel; Dailymotion; Twitch; Facebook's videos; Streamable; Rumble; Loom: `video_page` in `links.hpp`) is a card with the badge "video", not a line of the table of pages. A YouTube card shows the video's still (`i.ytimg.com/vi/<id>/hqdefault.jpg`, made from the address alone); the others show the site's name until a picture was saved with the item. Its name with no title is the site and the id. Its viewer shows the still and "▶ Watch on <site>", a link out (asked about first in the reader, `goOutside`); the bar's address is the page. It does not play in the card: the gallery's policy loads no frame from another site, and that is left so.
+- [x] The kind filter and the "Kind" order count such a card as video; the list at the side names it "video".
+- [x] Checked: `make test` (a new fixture `b/videos.txt` and its lines, "video pages as cards": seven video addresses, of which a YouTube watch address with a bad id and a channel page stay pages) and the small profile (only the quota differs); `npm run test:changed`.
+- [ ] Not seen in a browser with real stills (the container reaches no YouTube), on the iPhone, or on Windows.
+- [ ] Maybe: play a YouTube or Vimeo video in its card through the sites' embed players (`frame-src` in `csp_cards` for `youtube-nocookie.com` and `player.vimeo.com`). Not done: it widens what the gallery loads; ask first.
+
 ## Everything in the inbox under #fav; locked things in the inbox; where a tag comes from in Organize (1 December 2026, asked; `REVIEW.md` 246)
 
 Asked: "Every added file automatically gets saved under #fav? That's false"; "on the inbox, everything is under fav for some reason, and when you go to edit in organize, it has #fav as an uneditable tag"; "If items are in a locked tag, they shouldnt show in the inbox by default, only in a folder card for that tag/collection which has to be unlocked and is only viewable from inside the unlocked tag"; "Edit in organize should show where an items inherited tag comes from on hover".
