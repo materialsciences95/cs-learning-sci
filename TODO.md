@@ -1,3 +1,13 @@
+## The inbox: an album's or an artist's tracks as one line (1 December 2026, asked; `REVIEW.md` 241)
+
+Asked: "Albums shown in inbox if their metadata says they're an album or an artist, can be grouped together, not all individual tracks - if its adding to an already existing artist/album artist/album, then pull it up to be its latest palce in the inbox".
+
+- [x] A track on the inbox's page whose details name an album is one item with every track of that album the hub lists (album artist, else artist, and album, as `albumsOf` tells them apart), outside the inbox too, in the album's order; one with an artist and no album, with that artist's tracks that name no album, the latest first (`inboxFolded`, `musicKeyOf` in `app.js`). A song in two formats is one track (`songOf`/`songFile`), the same bytes at two paths one (`sameKey`). A group of one track stays a card.
+- [x] It stands where its latest file came (a track added to an album already on the hub pulls the album up there), worked out from every file of it, a second format too; it is one upload under Latest (`inboxUploads`), and under "Before that" a line inside its time's line (`inboxPeriod`, `.inboxMusicIn`). Its line (`inboxMusic`, `details.inboxMusic[data-music=album|artist]`): picture, name, whose, how many tracks, how many came with the latest ("1 added 30 minutes ago"), "play" in its order, "open" to the Music page, two rows and "show N more"; opened and marked when it holds something just added (`musicFresh`).
+- [x] Details not read yet name nothing, so the inbox's page reads them for what came in the last two weeks while it is open (`inboxReadTracks`: `readAllDetails` with `whileOpen` a function, at most `INBOX_READ_MOST` = 300 a visit, stopping when the page is left), and `detailsChanged` draws the inbox's page again.
+- [x] `npm run test:offline` part `inboxmusic` (the hub's process stopped; a phone's size and as an iPhone).
+- [ ] Not seen on the iPhone or in WebKit. Not decided: whether an artist's group should bring in the artist's tracks already on the hub that are on albums (it does not: only those with no album).
+
 ## Word documents (.docx) read as any finished document (1 December 2026, asked; `REVIEW.md` 240)
 
 Asked: "Can this read docx? I want to build that support, same as any other type of finished doc". Before this a `.docx` uploaded fine and lay on the hub's disk, but the list left it out (`listed` in `hub.cpp` took text, code, media, PDF and EPUB only), so the reader never showed it: no line, no card, no page, no search, no notes.
