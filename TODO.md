@@ -1,4 +1,4 @@
-## Everything in the inbox under #fav; locked things in the inbox; where a tag comes from in Organize (1 December 2026, asked; `REVIEW.md` 240)
+## Everything in the inbox under #fav; locked things in the inbox; where a tag comes from in Organize (1 December 2026, asked; `REVIEW.md` 246)
 
 Asked: "Every added file automatically gets saved under #fav? That's false"; "on the inbox, everything is under fav for some reason, and when you go to edit in organize, it has #fav as an uneditable tag"; "If items are in a locked tag, they shouldnt show in the inbox by default, only in a folder card for that tag/collection which has to be unlocked and is only viewable from inside the unlocked tag"; "Edit in organize should show where an items inherited tag comes from on hover".
 
@@ -9,7 +9,7 @@ Asked: "Every added file automatically gets saved under #fav? That's false"; "on
 - [x] Checked: browser check "inbox: #fav and locks" (new; fails on the code before: #fav still holding the inbox folder, its button saying "In #fav. Press to take it out." on the inbox's page), `test:scale`; and `npm run test:changed`: browser 30 checks and server-off parts chooser, added, heldup, inboxgroups, merged, kept, tagsug, collmaker, organize; "tag suggestions" and "organize" failed at first because the new check left a tag behind (it puts the tags back now), and the part kept failed once as an iPhone (listed as flaky); `--failed` then: all 2 passed
 - [ ] Not seen on the iPhone; not tried in Safari or on Windows
 
-## Code blocks follow the text size (1 December 2026, asked; `REVIEW.md` 239)
+## Code blocks follow the text size (1 December 2026, asked; `REVIEW.md` 245)
 
 Asked: "On desktop, when user uses ctrl + or - zoom with native browser controls, the code blocks in markdown dont change size - they should change size proportional to the regular markdown text".
 
@@ -17,6 +17,33 @@ Asked: "On desktop, when user uses ctrl + or - zoom with native browser controls
 - [x] Checked: browser check "code follows the text size" (new: at 18px the code is about 12px as before; four Ctrl + and eight Ctrl − later, it is larger and smaller in the same proportion to the text; fails on the old stylesheet, the code staying at 12px), `npm run test:scale`; and `npm run test:changed`: browser 30 checks and server-off parts chooser, added, heldup, inboxgroups, merged, kept, tagsug, collmaker, organize; "tag suggestions" and "organize" failed at first because the new check left a tag behind (it puts the tags back now), and the part kept failed once as an iPhone (listed as flaky); `--failed` then: all 2 passed
 - [ ] A note's code block in the notes panel is 13px (`.note .text pre`): the notes panel does not follow the reader's text size at all, so it is left as it is
 - [ ] Not tried in Safari or on Windows
+
+## Word documents (.docx) read as any finished document (1 December 2026, asked; `REVIEW.md` 240)
+
+Asked: "Can this read docx? I want to build that support, same as any other type of finished doc". Before this a `.docx` uploaded fine and lay on the hub's disk, but the list left it out (`listed` in `hub.cpp` took text, code, media, PDF and EPUB only), so the reader never showed it: no line, no card, no page, no search, no notes.
+
+- [x] The server makes a Word document into HTML (`server-cpp/src/docx.hpp`, read with `zip.hpp` and the tags taken as they go by, as `epub.hpp` does; no tree held): headings by the style's name or outline level, in any language ("Kop1" named "heading 1"), paragraphs, quotes, lists (bullets or numbers from `numbering.xml`, nested, numbers going on), tables (joined across and down, header rows), bold, italic, underline, struck, raised and lowered (`vertAlign`, and `position` as LibreOffice writes it), links to http, https and mailto only, pictures, footnotes and endnotes under "Footnotes". Escaped throughout; nested past 16 links or 8 tables it is not followed down (a made file of 200,000 nested links took the server down before that guard).
+- [x] Listed as a document (`is_word`, `listed`, `list_entry`); `/api/doc`, `/api/blocks` and `/api/search` read the HTML (`word_html`); its pictures are sent from inside it at `<name>.docx/word/media/<file>` (`in_word`: pictures under `word/media/` only); `mime_of` names `.docx`. `server-cpp/API.md`, "A Word document".
+- [x] The reader draws that HTML as it draws a markdown document, in its own column (`isWord`; `safeHtml`'s `html`, no markdown pass; `fetchDoc` returns it as it is), so highlights and notes, the find bar, the outline and the contents dial are the same. Its Kind is Documents (`js/kinds.js` already gave anything unknown that). Its thumbnail is its first part drawn small (`thumbable`, `pageThumb`, from `/api/doc` as its bytes are a zip). Notes carried between versions use its HTML's blocks (`htmlBlocks`).
+- [x] Kept on a device as that HTML (through `/api/doc`, read back before it counts), its pictures beside it (`partsOf`, `keepParts`, `catchUpParts`), removed with it (`dropQuiet`); found by the search on the device (`markupAway`); handed to the share sheet as `<name>.html` (`keptFile`), since the copy here is the page, not the Word file.
+- [x] Checked: `make test` (with six new requests and a Word fixture in `test/contract.sh`) and the small profile; malformed files (random bytes, empty, cut in half, nested links and tables, bad numbers, a `javascript:` link, markup in the text) answered with 500 or plain text, the server up after each; `npm run test:offline` part `word` (a phone and as an iPhone: listed, found by search, drawn whole, a highlight on its words, kept from its ⋯ menu with its picture, then opened with the hub's process stopped, picture and highlight there); the quick checks `anchors`, `kept`, `service-worker`, `shell`, `organize`, `kinds`, `thumbs`, `scale`. Files from python-docx, pandoc and LibreOffice looked at by hand. The whole browser suite and server-off suite (`test:changed --all`): every failure was a known one (`test/known-failures.json`: keys, seek, auto, held, back; the browser's full screen and YouTube Shelf) or `wrjoin`, which fails the same on `claude/new-system`, or passed when run alone (`focus`, `quick`, the browser's "shuffle and clear").
+- [ ] Seen on the iPhone, and with Word's own files (only files written by other programs were tried).
+- [ ] Not shown: text boxes, shapes, SmartArt, charts, comments, equations beyond their words, page layout (columns, headers and footers); pictures in EMF, WMF or TIFF are a line saying one was left out. Colours and fonts are left out by design, as for a book.
+- [ ] Each search reads every Word document again (nothing is kept between searches); fine at a few hundred, worth an index of their words if there are thousands.
+- [ ] `.doc` (Word 97 to 2003, not a zip), `.odt`, `.rtf`, `.pages`: not read. `.dotx` and `.docm` neither (the same insides; left out until asked).
+- [ ] A document's own title and author (`docProps/core.xml`) are not read into its details, as a book's are; it goes by its file's name.
+
+## Scanned pages as photographed: never in the theme's colours, sharpened (1 December 2026, asked; `REVIEW.md` 239)
+
+Blocky dark patches over a photographed scan under a dark theme were the engine's recolouring guessing the photo's
+pictures tile by tile, not the file.
+
+- [x] `scanLooks` in `hub/js/scan.js`: each page's clean-up from the recipe alone, a few small reads (`scanObjects` shared with `readScan`).
+- [x] `scanLooksOf` in `app.js` (the copy here, else ranges from the hub); `drawPdf` draws a page "as photographed" as it is (`.asPhoto`: no recolouring, no inversion) and sharpened (`sharpen`). Pages cleaned up as a scan or black and white keep the theme.
+- [x] Existing scans get it with no rescan: it is done as the page is drawn.
+- [x] Checked: `test:scan`, `test:offline` part `scanned` (hub off, and from the hub), `test:changed`.
+- [ ] Seen on the iPhone, where it was reported; the sharpening's strength judged on a real photo and its time on a phone measured.
+- [ ] Maybe: a switch for the sharpening, if it is ever too much on a page.
 
 ## Authors found in either order (30 November 2026, asked; `REVIEW.md` 238)
 
@@ -41,7 +68,7 @@ Asked: "For author fields, if the format is Hickel, Jason, then also provide, at
 - [ ] Seen on the iPhone.
 - [ ] Joins the Inbox grouping thread's tag and collection panels (`claude/project-thread-xl19rs`): a panel holding a `wasJustAdded` path opens and is marked as `inboxGroup` does; checked once the two are merged.
 
-## The inbox's page grouped by collection and tag (30 November 2026, asked; `REVIEW.md` 236)
+## The inbox's page: Latest uploads, then by time (30 November to 1 December 2026, asked; `REVIEW.md` 236)
 
 Asked: "Group by tags and collections cards expandable in Inbox for tagged items, not showing each individual".
 
@@ -53,6 +80,8 @@ Asked: "Group by tags and collections cards expandable in Inbox for tagged items
 - [ ] Not seen on the iPhone or in WebKit; no computer-sized picture taken.
 - [ ] Open question for Klyle: one line per thing (chosen) or the same thing shown under each of its tags.
 - [x] Then (asked: "Loose ones can be loose, not nested together, but collected ones should be collected, auto default expanded collection/tag up to a certain amount of items, enough to fit two rows on the page"): what has no tag and no collection is a card of its own, its folder or not (the inbox's folder lines, `inboxGroup`, taken out); each collection's or tag's line is open to begin with (`inboxShut`, `inboxGroupOpen`), showing two rows of its cards, as many as the page's width holds at the slider's size (`INBOX_ROWS`, `inboxCols`), and "show N more" for the rest (`.inboxMore`). Browser checks "inbox groups and loose files" (was "inbox folders") and "a file does not take its folder’s picture" (the folder's picture now seen as its tile on a collection's page) and `test:offline` part `kept` follow it.
+- [x] Then, 1 December 2026 (asked: "Not sure how I feel about the organization system I asked for - any suggestions?", then "I still want things in order of when I uploaded them - Maybe still show the latest 5-10 uploads, and not items, but set of uploaded files?", then "Yeah group by time - with a latest category like I described"): the grouping by collection and tag is taken out (`inboxSorted`, `inboxTagGroup` gone; a card on the inbox's page no longer has "Remove from collection"). The page is "Latest": the last 8 uploads (`INBOX_UPLOADS`), the latest first, an upload being the files that reached the hub one after another at most 3 minutes apart (`inboxUploads`, `UPLOAD_GAP`: the hub keeps no record of a sending, so the times tell), what waits to be sent one of its own before all; an upload of one file a card, of more one line (`inboxUpload`) named by the tag all its files carry, else their folder, else "N files added together", open at two rows and "show N more", drawn past them to the last thing just added (`showUploaded`'s marks). Then "Before that": the rest by when it came, Today, Yesterday, Earlier this week, Earlier (`inboxPeriods`, `inboxPeriod`, `details.inboxPeriod[data-period]`), a line each, open the same way (`inboxFill`). The order switch turns "Before that" around, never Latest. `test:offline` part `inboxgroups` rewritten (times set with `utimes`, ahead of the workspace's own files); browser check "inbox latest uploads and times" (was "inbox groups and loose files"), and "a file does not take its folder’s picture" finds its cards anywhere on the page, each brought into sight in turn.
+- [ ] Not seen on the iPhone or in WebKit; no computer-sized picture taken. Whether 8 is the right number under Latest (asked for 5 to 10).
 
 ## The tags first under the inbox in the search (30 November 2026, asked; `REVIEW.md` 235)
 
@@ -66,6 +95,7 @@ Asked: "Cmd shift I to jump to Inbox page, cmd shift H to jump to home page"; "a
 
 - [x] `inbox` ⌘⇧I (Ctrl+Shift+I), beside it ⌥⇧I (Alt+Shift+I); `home` ⌘⇧H (Ctrl+Shift+H), beside it ⌥⇧H, in `SHORTCUTS` (`hub/js/keys.js`), scope `pane` (they open in the pane in focus), their phone way in `TOUCH`, why a browser may keep them in `GONE` (`devtools`: Ctrl+Shift+I is the developer tools in Chrome, Edge and Firefox away from a Mac, never given to a page; Safari may keep ⌘⇧I for Email This Page; `homeKey`: ⌘⇧H is Chrome's and Safari's Home on a Mac, Firefox's history elsewhere). "?" lists them by itself. `runKey`'s `inbox`/`home`: the search put away, a phone's drawer shut, then `openDoc` of `inbox/` or `config.front`; with no inbox (nothing added, or locked) or no front page it says so. They count while typing (no box has them); an app's frame may hand them over (`hubKey`).
 - [x] Any item menu (`#itemMenu`, `showMenu`) is walked by ↑ ↓ (← → too), round at the ends, Home and End, greyed lines passed over; Enter and Space are the button's own. ⌘I already put its first line in focus.
+- [x] (1 December 2026, asked: "I cant use arrow keys on the context once its open with cmd I?") The arrows did nothing while ⌘ or Ctrl was still held from ⌘I (the menu's own listener let a modified key pass, and Ctrl+← went back). Now `menuKey` takes them first of all keys while a menu is up, held modifiers or not, from inside a document's frame too (`keysIn`), and marks the line it is on (`.cur`, as the pointer's) so Enter takes it where the focus could not follow. `test:offline` part `keys` checks it with Ctrl held.
 - [x] Where a menu came from is marked while it is up (`menuSource` in `app.js`): the "+" glows in the accent (`.menuSrc`, a slow pulse without reduced motion); with the "+" out of sight (the list shut: the menu in the middle) the menu carries a glowing "+" at its top left corner (`#itemMenu.fromAdd::before`). Let go of in `closeItemMenu` and at every `showMenu`.
 - [x] Checked: `npm run test:keys` (179); `HUB_TEST_ONLY=keys node test/offline.mjs` with the hub stopped: the arrows, the mark and Ctrl+Shift+I / Ctrl+Shift+H / Alt+Shift+I pass (the part's three known failures, the yt-shelf frame, are the base's); `test:scale`.
 - [ ] Not tried on a Mac (whether Chrome and Safari give ⌘⇧H and ⌘⇧I to the page), in an installed window, or on the iPhone (no keys there; the menu's glow not seen in WebKit).

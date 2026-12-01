@@ -38,6 +38,7 @@
 #include "marginalia-anchor.hpp"  // the engine's text anchors, from its installed package (Makefile: ENGINE)
 #include "engine.hpp"
 #include "epub.hpp"
+#include "docx.hpp"
 #include "http.hpp"
 #include "links.hpp"
 
@@ -357,7 +358,7 @@ static const char *mime_of(const string &name) {
       // AIFF plays in WebKit alone (a Mac's Safari, every browser on an iPhone); elsewhere the reader rewraps it as
       // WAV on the device (hub/js/aiff.js). ".opus" is Opus in an Ogg file.
       {".aiff", "audio/aiff"}, {".aif", "audio/aiff"}, {".flac", "audio/flac"}, {".aac", "audio/aac"},
-      {".opus", "audio/ogg"}, {".oga", "audio/ogg"}};
+      {".opus", "audio/ogg"}, {".oga", "audio/ogg"}, {".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}};
   string ext = lower(ext_of(name));
   for (const auto &t : types) if (ext == t.first) return t.second;
   return "text/plain";
@@ -777,6 +778,33 @@ static bool in_book(const Strings &parts, string &book, string &inner) {
   return false;
 }
 // One file of a book. 0, or the status to answer with.
+// A Word document (.docx; 1 December 2026, asked; docx.hpp): listed as a document of its own and read as HTML made from
+// it (/api/doc, /api/blocks, search). Its pictures are sent from inside it: "folder/name.docx/word/media/image1.png"
+// names that file in the zip (/raw/ only, and only a picture under word/media/), as a book's pictures are named.
+static bool is_word(const string &name) { return lower(ext_of(name)) == ".docx"; }
+static bool in_word(const Strings &parts, string &file, string &inner) {
+  for (size_t i = 0; i + 1 < parts.size(); i++) {
+    if (!is_word(parts[i])) continue;
+    const auto cut = parts.begin() + static_cast<std::ptrdiff_t>(i) + 1;
+    file = ROOT + "/" + join(Strings(parts.begin(), cut));
+    inner = join(Strings(cut, parts.end()));
+    static const Strings pictures = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"};
+    return is_file(file) && starts_with(inner, "word/media/") && std::find(pictures.begin(), pictures.end(), lower(ext_of(inner))) != pictures.end();
+  }
+  return false;
+}
+// The document as HTML. 0, or the status to answer with: 404 not there, 413 its text is more than is held at once,
+// 500 not a Word document this can read (or a damaged one).
+static int word_html(const string &abs, string &out) {
+  std::vector<zip::Entry> entries;
+  if (!is_file(abs)) return 404;
+  if (!zip::list(abs, entries, most_in_memory())) return 500;
+  const zip::Entry *body = zip::find(entries, "word/document.xml");
+  if (!body) return 500;
+  if (body->size > most_in_memory()) return 413;
+  return docx::to_html(abs, entries, basename_of(abs), out, most_in_memory()) ? 0 : 500;
+}
+static http::Response word_error(int status) { return http::error(status, status == 413 ? "too large to read" : status == 500 ? "not a Word document that can be read, or a damaged one" : "no such doc"); }
 static int book_item(const string &book, const string &inner, string &out) {
   std::vector<zip::Entry> entries;
   if (!zip::list(book, entries, most_in_memory())) return 404;
@@ -1004,7 +1032,7 @@ static void walk(const string &dir, const string &rel, Listing &ls);
 static bool listed(bool is_dir, const string &name, const string &r, const string &abs, const Listing &ls) {
   if (name[0] == '.' || matches(r, ls.ignore) || link_out(abs) || kept_by_another(r)) return false;   // another program's folder: not documents
   if (is_dir) return name != "node_modules" && name != "notes" && abs != WWW;
-  return readable(name) || is_media(name) || lower(ext_of(name)) == ".epub" || is_link_file(name);
+  return readable(name) || is_media(name) || lower(ext_of(name)) == ".epub" || is_word(name) || is_link_file(name);
 }
 // One document of the list. `changed`, in seconds, is left out when negative (a book's pages carry the book file's).
 // `tags`, if any, are those its front matter gives (see read_front).
@@ -1076,7 +1104,7 @@ static void list_book(const string &abs, const string &rel, Listing &ls, int64_t
 static void list_entry(const string &dir, const string &rel, const string &name, bool is_dir, int64_t time, uint64_t size, Listing &ls) {
   string r = rel.empty() ? name : rel + "/" + name, abs = dir + "/" + name;
   if (is_dir) { walk(abs, r, ls); return; }
-  const bool doc = readable(name) || is_media(name);
+  const bool doc = readable(name) || is_media(name) || is_word(name);
   if (!doc && lower(ext_of(name)) == ".epub") { list_book(abs, r, ls, time); return; }
   // What needs the start of the file read (a title; whether it holds web addresses) comes from the last list
   // when the file is unchanged.
@@ -4285,10 +4313,13 @@ static void search_tree(const string &dir, const string &rel, const Strings &ign
       return;
     }
     if (is_link_file(name) ? has_addresses(abs) : is_html(name) && is_bookmarks(abs)) { search_links(abs, name, r, terms, any, out); return; }
-    if (!readable(name)) return;
+    if (!readable(name) && !is_word(name)) return;
     string text;
-    if (!read_start(abs, text, static_cast<size_t>(std::min<uint64_t>(size, std::min<size_t>(2u << 20, most_in_memory()))))) return;
-    if (is_html(name)) markup_away(text);   // its words, not its markup
+    if (is_word(name)) {   // a Word document by the HTML made from it, its first 2 MB as any document's
+      if (word_html(abs, text)) return;
+      if (text.size() > (2u << 20)) text.resize(2u << 20);
+    } else if (!read_start(abs, text, static_cast<size_t>(std::min<uint64_t>(size, std::min<size_t>(2u << 20, most_in_memory()))))) return;
+    if (is_html(name) || is_word(name)) markup_away(text);   // its words, not its markup
     const string low = folded(text);
     const int strength = terms_found(terms, low, any);   // the document as a whole: every term (or one) somewhere in it
     if (!strength || !out.room(strength)) return;
@@ -5171,6 +5202,14 @@ static http::Response answer(http::Request &req) {
     // A file inside a book: sent whole, from the zip.
     string book, inner;
     if (in_book(parts, book, inner)) {
+      http::Response r;
+      if (int bad = book_item(book, inner, r.body)) return book_error(bad);
+      r.type = mime_of(parts.back());
+      r.extra = CSP_RAW;
+      return r;
+    }
+    // A picture inside a Word document: likewise.
+    if (in_word(parts, book, inner)) {
       http::Response r;
       if (int bad = book_item(book, inner, r.body)) return book_error(bad);
       r.type = mime_of(parts.back());
@@ -6529,11 +6568,13 @@ static http::Response answer(http::Request &req) {
   if (p == "/api/blocks" && m == "GET") {
     Strings parts;
     auto it = req.query.find("path");
-    if (it == req.query.end() || !clean_parts(it->second, parts, true) || !readable(parts.back()) || !inside(ROOT + "/" + join(parts))) return http::error(404, "no such doc");
+    if (it == req.query.end() || !clean_parts(it->second, parts, true) || !(readable(parts.back()) || is_word(parts.back())) || !inside(ROOT + "/" + join(parts))) return http::error(404, "no such doc");
     const string abs = ROOT + "/" + join(parts);
     string text, book, inner;
     if (in_book(parts, book, inner)) {
       if (int bad = book_item(book, inner, text)) return book_error(bad);
+    } else if (is_word(parts.back())) {
+      if (int bad = word_html(abs, text)) return word_error(bad);
     } else {
       struct stat st;
       if (::stat(abs.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return http::error(404, "no such doc");
@@ -6542,7 +6583,7 @@ static http::Response answer(http::Request &req) {
     }
     const string &name = parts.back();
     // Anything that is neither markdown nor a page is shown as one block of code.
-    const std::vector<string> texts = ends_with(name, ".md") ? anchor::markdown_blocks(text) : is_html(name) ? anchor::html_blocks(text) : std::vector<string>{text};
+    const std::vector<string> texts = ends_with(name, ".md") ? anchor::markdown_blocks(text) : is_html(name) || is_word(name) ? anchor::html_blocks(text) : std::vector<string>{text};
     Json out(cJSON_CreateObject());
     cJSON *list = cJSON_AddArrayToObject(out.p, "blocks");
     for (const anchor::Block &b : anchor::blocks(texts)) {
@@ -6896,12 +6937,19 @@ static http::Response answer(http::Request &req) {
   if (p == "/api/doc") {
     Strings parts;
     auto it = req.query.find("path");
-    if (it == req.query.end() || !clean_parts(it->second, parts, true) || !readable(parts.back()) || !inside(ROOT + "/" + join(parts))) return http::error(404, "no such doc");
+    if (it == req.query.end() || !clean_parts(it->second, parts, true) || !(readable(parts.back()) || is_word(parts.back())) || !inside(ROOT + "/" + join(parts))) return http::error(404, "no such doc");
     string book, inner;
     if (in_book(parts, book, inner)) {
       http::Response page;
       page.type = "text/plain";
       if (int bad = book_item(book, inner, page.body)) return book_error(bad);
+      return page;
+    }
+    // A Word document: the HTML made from it (docx.hpp), as text, as a page's is.
+    if (is_word(parts.back())) {
+      http::Response page;
+      page.type = "text/plain";
+      if (int bad = word_html(ROOT + "/" + join(parts), page.body)) return word_error(bad);
       return page;
     }
     http::Response r = file_response(ROOT + "/" + join(parts), "text/plain");

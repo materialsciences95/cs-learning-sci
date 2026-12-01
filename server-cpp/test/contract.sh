@@ -59,6 +59,31 @@ with zipfile.ZipFile(sys.argv[1], 'w') as z:
     z.writestr('OEBPS/text/ch2.xhtml', page % ('Two', 'Second', '<p>Not packed.</p>'), zipfile.ZIP_STORED)
     z.writestr('OEBPS/img/dot.png', b'not really a png either', zipfile.ZIP_STORED)
 PYEOF
+  # A Word document (docx.hpp): a title, a heading by a style named in another language, bold, a list, a table joined
+  # across, a picture, a link, a footnote; a picture inside it is sent, nothing else inside it is.
+  mkdir -p "$1/w"
+  "$PY" - "$1/w/paper.docx" <<'PYEOF'
+import sys, zipfile
+W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+body = ('<w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>A Word Paper</w:t></w:r></w:p>'
+        '<w:p><w:r><w:t xml:space="preserve">Same </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>Words</w:t></w:r><w:r><w:t xml:space="preserve"> &amp; more &lt;here&gt;.</w:t></w:r>'
+        '<w:r><w:footnoteReference w:id="1"/></w:r></w:p>'
+        '<w:p><w:pPr><w:pStyle w:val="Kop1"/></w:pPr><w:r><w:t>Part</w:t></w:r></w:p>'
+        '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>item one</w:t></w:r></w:p>'
+        '<w:p><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>inside</w:t></w:r></w:p>'
+        '<w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p><w:r><w:t>across</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>c1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>c2</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'
+        '<w:p><w:r><w:drawing><wp:docPr xmlns:wp="wp" id="1" name="p" descr="a dot"/><a:blip xmlns:a="a" r:embed="rPic"/></w:drawing></w:r>'
+        '<w:hyperlink r:id="rLink"><w:r><w:t>a link</w:t></w:r></w:hyperlink><w:hyperlink r:id="rBad"><w:r><w:t xml:space="preserve"> not a link</w:t></w:r></w:hyperlink></w:p>'
+        '<w:p></w:p>')
+with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED) as z:
+    z.writestr('word/document.xml', '<?xml version="1.0"?><w:document %s><w:body>%s</w:body></w:document>' % (W, body))
+    z.writestr('word/_rels/document.xml.rels', '<Relationships><Relationship Id="rPic" Target="media/dot.png"/><Relationship Id="rLink" Target="https://example.com/w?a=1&amp;b=2" TargetMode="External"/><Relationship Id="rBad" Target="javascript:alert(1)" TargetMode="External"/></Relationships>')
+    z.writestr('word/styles.xml', '<w:styles %s><w:style w:styleId="Kop1"><w:name w:val="heading 1"/></w:style><w:style w:styleId="Title"><w:name w:val="Title"/></w:style></w:styles>' % W)
+    z.writestr('word/numbering.xml', '<w:numbering %s><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/></w:lvl><w:lvl w:ilvl="1"><w:numFmt w:val="bullet"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>' % W)
+    z.writestr('word/footnotes.xml', '<w:footnotes %s><w:footnote w:type="separator" w:id="0"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> The note.</w:t></w:r></w:p></w:footnote></w:footnotes>' % W)
+    z.writestr('word/media/dot.png', b'not really a png', zipfile.ZIP_STORED)
+PYEOF
+  printf 'not a zip\n' > "$1/w/broken.docx"
   printf '# ignored\n' > "$1/CLAUDE.md"
   printf '# Refs\n' > "$1/references.md"
   printf 'secret\n' > "$1/.hidden.md"
@@ -310,6 +335,12 @@ run() { # run <port> <root> <log>: the request script
   req "book, not a page"      body "$B/api/doc?path=b/book.epub/OEBPS/content.opf"
   req "book, no such file"    body "$B/raw/b/book.epub/OEBPS/none.png"
   req "book, hidden name"     body "$B/raw/b/book.epub/.secret"
+  req "word document"         body "$B/api/doc?path=w/paper.docx"
+  req "word document blocks"  body "$B/api/blocks?path=w/paper.docx"
+  hreq "word picture"                  "$B/raw/w/paper.docx/word/media/dot.png"
+  req "word, not a picture"   body "$B/raw/w/paper.docx/word/document.xml"
+  req "word, damaged"         body "$B/api/doc?path=w/broken.docx"
+  req "word, found by search" body "$B/api/search?q=inside"
   req "not a book"            body "$B/raw/a/1-doc.md/x.xhtml"
   ID="$(curl -s -b "$JAR" "$B/api/notes" | "$PY" -c 'import sys,json; print([n for n in json.load(sys.stdin) if n["status"] == "highlight"][0]["id"])' | tr -d '\r')"
   req "highlight gets text"   body -X PUT "${J[@]}" -d '{"text":"now annotated ünïcode"}' "$B/api/notes/$ID"

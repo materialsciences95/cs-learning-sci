@@ -185,11 +185,11 @@ function withoutFront(md) {
   }
   return md;   // never closed: a rule, then the document
 }
-function safeHtml(markdown) {
+function safeHtml(markdown, { html = false } = {}) {   // `html`: the text is HTML already (a Word document's), not markdown
   const box = document.createElement('template');
   // `[words](ann:<id>)`, a link to a note by its id (a piece published from Writings cites so), as a note's text is
   // read (forMarkdown): the cleaning would drop the scheme; onDocClick follows it.
-  box.innerHTML = DOMPurify.sanitize(marked.parse(forMarkdown(markdown)), CLEAN);
+  box.innerHTML = DOMPurify.sanitize(html ? markdown : marked.parse(forMarkdown(markdown)), CLEAN);
   // Pictures and media on other sites are not fetched: loading them would tell
   // that site what you are reading. A link is left in their place.
   for (const m of box.content.querySelectorAll('img, video, audio, source, track')) {
@@ -241,6 +241,10 @@ const isAudio = (path) => /\.(mp3|m4a|wav|ogg|weba|aiff?|flac|aac|opus|oga)$/i.t
 const isMedia = (path) => isImage(path) || isVideo(path) || isAudio(path);
 const isPdf = (path) => /\.pdf$/i.test(path);
 const isBinary = (path) => isMedia(path) || isPdf(path);   // kept on the device as the file itself, not as text
+// A Word document (1 December 2026, asked): the server makes it HTML (/api/doc; server-cpp/src/docx.hpp), and the reader
+// draws that as it draws a markdown document, in its own column, so highlights, notes, find and the outline are the
+// same; kept on a device as that HTML, its pictures ("<name>.docx/word/media/…", sent from inside it) kept beside it.
+const isWord = (path) => /\.docx$/i.test(path);
 // Source code, by the file's name: what the server lists as code (CODE_EXT in hub.cpp), and the build files it lists too.
 const SOURCE = /\.(c|h|cpp|hpp|cc|cxx|hh|py|pyi|js|mjs|cjs|jsx|ts|tsx|rs|go|java|kt|kts|swift|m|mm|rb|php|cs|fs|scala|lua|sh|bash|zsh|fish|ps1|bat|sql|r|pl|hs|ml|mli|ex|exs|erl|clj|cljs|dart|zig|nim|jl|vue|svelte|astro|css|scss|sass|less|yaml|yml|toml|ini|cfg|cmake|gradle|proto|graphql|tf|nix|dockerfile|asm|s|v|sv|vhd|glsl|wgsl|cu)$|(^|\/)(Makefile|Dockerfile|CMakeLists\.txt)$/;
 const isSource = (path) => SOURCE.test(path);
@@ -3929,6 +3933,8 @@ function partsOf(path, text) {
     const d = parsePage(path, text);
     for (const l of d.querySelectorAll('link[href]')) if (/stylesheet/i.test(l.getAttribute('rel') || '')) add(l.getAttribute('href'));
     for (const m of d.querySelectorAll('img[src], image')) add(m.getAttribute(hrefOf(m) || 'src'));
+  } else if (isWord(path)) {
+    for (const m of text.matchAll(/<img\b[^>]*?\bsrc\s*=\s*"([^"]+)"/gi)) add(m[1]);   // its pictures, inside it
   } else if (/\.md$/i.test(path)) {
     for (const m of text.matchAll(/!\[[^\]]*\]\(\s*<?([^)\s>]+)/g)) add(m[1]);
     for (const m of text.matchAll(/<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)/gi)) add(m[1]);
@@ -3937,7 +3943,7 @@ function partsOf(path, text) {
 }
 const partsBusy = new Set();
 async function keepParts(path, text) {
-  if (!net.online || text == null || !(isHtml(path) || /\.md$/i.test(path))) return;
+  if (!net.online || text == null || !(isHtml(path) || /\.md$/i.test(path) || isWord(path))) return;
   const one = async (p) => {
     if (kept.has(p) || partsBusy.has(p)) return;
     const u = copyUnit(p);
@@ -4002,7 +4008,7 @@ async function catchUpParts() {
   if (!net.online || store.get('parts:' + config.root)) return;
   for (const d of docs) {
     if (!net.online) return;
-    if (!kept.has(d.path) || !(isHtml(d.path) || /\.md$/i.test(d.path))) continue;
+    if (!kept.has(d.path) || !(isHtml(d.path) || /\.md$/i.test(d.path) || isWord(d.path))) continue;
     await keepParts(d.path, (await idb.get('docs', keyOf(d.path)))?.text);
   }
   store.set('parts:' + config.root, 1);
@@ -4436,6 +4442,7 @@ async function dropQuiet(path) {
   if (isAudio(path)) await dropArt(path);
   if (docOf(path)?.links && !hub.url) await dropCards(path);
   if (isHtml(path) && !hub.url) await dropPage(path);
+  if (isWord(path)) for (const p of [...records]) if (p.startsWith(path + '/') && !dropping.has(p)) await dropQuiet(p).catch(() => {});   // its pictures, kept from inside it
   records.delete(path);
   dropping.delete(path);
   if (blobUrls.has(path)) { URL.revokeObjectURL(blobUrls.get(path)); blobUrls.delete(path); }
@@ -5863,6 +5870,37 @@ async function isHubScan(path) {
     return yes;
   } catch { return false; }
 }
+// How each page of a scan the hub made was cleaned up (scan.js's scanLooks: "none" for as photographed), for drawPdf:
+// a page as photographed is drawn as it is, sharpened a little, never in the theme's colours or turned inside out
+// (they made blocky patches over a photo's shadows and pictures: REVIEW.md 239). Read from the copy on this device,
+// else a few small requests for its recipe; `null` for any other PDF, or when neither can be had. Remembered for the
+// page's life, by the file's size, as isHubScan is.
+const scanLookSeen = new Map();   // path -> { size, looks }
+async function scanLooksOf(path) {
+  try {
+    if (!(await isHubScan(path))) return null;
+    const dec = new TextDecoder('latin1');
+    let size, text;
+    if (onDevice(path)) {
+      const blob = (await readKept(path))?.blob;
+      if (!blob) return null;
+      size = blob.size;
+      text = async (a, b) => dec.decode(await blob.slice(a, b).arrayBuffer());
+    } else if (net.online) {
+      size = scanSeen.get(path)?.size;
+      if (!size) return null;
+      text = async (a, b) => {
+        const r = await call(rawUrl(path), { headers: { Range: `bytes=${a}-${b - 1}` }, quiet: true });
+        if (r.status !== 206) throw new Error('the server answered ' + r.status);
+        return dec.decode(await r.arrayBuffer());
+      };
+    } else return null;
+    if (scanLookSeen.get(path)?.size === size) return scanLookSeen.get(path).looks;
+    const looks = await (await scanLib()).scanLooks(size, text);
+    scanLookSeen.set(path, { size, looks });
+    return looks;
+  } catch { return null; }
+}
 // The file's SHA-256, in hex, as the hub and the document engine give it. Reads the whole file.
 async function sha256Of(blob) {
   const d = new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()));
@@ -7013,7 +7051,7 @@ async function findInside(q, terms = parseFind(q), any = findAny()) {
     const copy = await readKept(d.path);
     if (!copy?.text) continue;
     const start = copy.text.length > FIND_HEAD ? copy.text.slice(0, FIND_HEAD) : copy.text;   // its first 2 MB, as the hub searches (REVIEW.md 167)
-    const text = isHtml(d.path) ? markupAway(start) : start;
+    const text = isHtml(d.path) || isWord(d.path) ? markupAway(start) : start;
     if (!foundFind(terms, text, any)) continue;
     const lines = text.split('\n');
     let n = 0;
@@ -9021,6 +9059,8 @@ function viewAs(pane, path, page) {
 async function fetchDoc(path) {
   if (docOf(path)?.made) return `# ${config.title}\n`;   // the front page made for a workspace that has none
   let text = await docText(path);
+  // A Word document is drawn from HTML (safeHtml's `html`): what is said in its place is HTML too.
+  if (isWord(path)) return text == null ? '<h1>Not on this device</h1>\n<p>The server is not reachable, and no copy of this document was kept here.</p>\n' : text.startsWith('# Not found\n') ? '<h1>Not found</h1>\n<p>This file is no longer in the folder, or it is not a Word document the hub can read.</p>\n' : text;
   if (text == null) return '# Not on this device\n\nThe server is not reachable, and no copy of this document was kept here.\n';
   if (path.endsWith('.md')) return text;
   const fence = '`'.repeat(Math.max(3, ...(text.match(/`+/g) || []).map((t) => t.length + 1)));
@@ -9408,7 +9448,7 @@ async function drawDoc(pane, hash, keepScroll) {
   // Pictures written into the document itself (data: addresses: a transcript's frames, 15 MB of them) are taken out of
   // the text before it is drawn, and shown only while near the screen (js/pictures.js; heldPictures).
   const own = /\.md$/i.test(path) ? withoutFront(md) : md, lifted = /\.md$/i.test(path) ? liftPictures(own) : { text: own, pics: [] };
-  article.replaceChildren(safeHtml(lifted.text));
+  article.replaceChildren(safeHtml(lifted.text, { html: isWord(path) }));
   if (isHtml(path)) {
     // Its code, being in a codebase: the page it makes, a press away.
     const says = el('p', 'viewAs', 'In a codebase, so shown as its code. '), page = el('button', 'link', 'show the page');
@@ -11925,6 +11965,8 @@ async function drawPdf(pane, path, box, bar, copy) {
   const first = await doc.getPage(1), shape = first.getViewport({ scale: 1 });
   status.remove();
   const holders = [], jobs = new Map();
+  // A scan the hub made: how each page was cleaned up, waited for at most a few seconds before the first page is drawn.
+  const scanPages = Promise.race([scanLooksOf(path), new Promise((ok) => setTimeout(() => ok(null), 4000))]);
   let zoom = 1, line = Promise.resolve();
   const seen = new IntersectionObserver((all) => {
     if (!scroller.isConnected) { seen.disconnect(); shut(); forget(); doc.destroy(); return; }   // the pane shows something else now
@@ -11948,9 +11990,13 @@ async function drawPdf(pane, path, box, bar, copy) {
       await job.promise;
       jobs.delete(h);
       const theme = mg ? box.theme : null;
-      const done = !!theme && await recolour(canvas, view, Number(h.dataset.n) - 1, theme).then(() => true, () => false);   // not recoloured: the page is turned inside out instead, as before
+      // A scan's page as photographed: as it is, sharpened a little, never recoloured or turned inside out (scanLooksOf).
+      const photo = (await scanPages)?.[Number(h.dataset.n) - 1] === 'none';
+      if (photo) { try { (await scanLib()).sharpen(canvas.getContext('2d'), canvas.width, canvas.height); } catch { /* drawn as it is */ } }
+      const done = !photo && !!theme && await recolour(canvas, view, Number(h.dataset.n) - 1, theme).then(() => true, () => false);   // not recoloured: the page is turned inside out instead, as before
       if (h.dataset.far === '1' || canvasOf(h)) { canvas.width = canvas.height = 0; return; }
       h.classList.toggle('recoloured', done);
+      h.classList.toggle('asPhoto', photo);
       h.style.background = done ? `rgb(${theme.bg.join(' ')})` : '';
       h.prepend(canvas);
       pdfLinks(h, page, flat);
@@ -13017,7 +13063,7 @@ async function folderThumb(root) {
 // there with the server off for whatever is kept; else from the server, reading only what it needs (a sound file's tag,
 // not its sound; a page's first 64 KB). Made once per visit, as a small JPEG; at most THUMBS_HELD are held, the oldest
 // let go first. '' when the file has none, or it cannot be had now (then asked again the next time it is wanted).
-const thumbable = (path) => !!path && !isBookPage(path) && (isAudio(path) || /\.(md|markdown)$/i.test(path) || isHtml(path) || isSource(path));
+const thumbable = (path) => !!path && !isBookPage(path) && (isAudio(path) || /\.(md|markdown)$/i.test(path) || isHtml(path) || isWord(path) || isSource(path));
 const THUMBS_HELD = 240;
 const fileThumbs = new Map();   // path → Promise<{ url, own } or { folder }>: own, a picture made here (let go with it); folder, the album's picture (folderArt)
 // A sound file in an album takes the album's picture (audioThumb, folderArt). Any other file with no
@@ -13235,12 +13281,18 @@ async function pageThumb(path) {
     const copy = await readKept(path).catch(() => null);
     text = copy?.text != null ? copy.text.slice(0, PAGE_READ) : copy?.blob ? await copy.blob.slice(0, PAGE_READ).text() : null;
   }
+  if (text == null && isWord(path)) {   // a Word document's bytes are a zip: the page made from it, as it is read
+    if (!net.online) return null;
+    text = await call('/api/doc?path=' + encodeURIComponent(path), { quiet: true }).then((r) => (r.ok ? r.text() : null)).catch(() => null);
+    if (text == null) return null;
+    text = text.slice(0, PAGE_READ);
+  }
   if (text == null) {
     if (!net.online) return null;
     const r = byteReader(path);
     text = new TextDecoder().decode(await r.read(0, PAGE_READ)).replace(/�$/, '');   // a character cut at the end
   }
-  const blocks = isHtml(path) ? htmlPage(parsePage(path, text)) : /\.(md|markdown)$/i.test(path) ? markdownPage(text) : codePage(text);
+  const blocks = isHtml(path) || isWord(path) ? htmlPage(parsePage(path, text)) : /\.(md|markdown)$/i.test(path) ? markdownPage(text) : codePage(text);
   if (!blocks.length) return NONE;
   let pic = null;
   const src = blocks.find((b) => b.k === 'img')?.src;
@@ -16512,20 +16564,26 @@ function actsTop(article, acts) {
   h1.after(acts);
 }
 // The inbox's page: everything in it, at any depth and of any kind, and whatever else reached the hub in the last two
-// weeks, from any device (uploaded, or changed on the hub's own disk), the latest first (what is still waiting to be
-// sent before all). A file on its own is a card: a picture or a video shows itself, a book or a PDF its cover, and
-// anything else the sign of its kind; pressing it opens it, a sound file plays. What is in a collection or carries a tag
-// is under one line for that collection or tag (inboxSorted, inboxTagGroup; 30 November 2026, asked: "Group by tags and
-// collections cards expandable in Inbox for tagged items, not showing each individual"), open to begin with and showing
-// two rows of its cards, the rest a press away ("collected ones should be collected, auto default expanded
-// collection/tag up to a certain amount of items, enough to fit two rows on the page"); what has neither is a card on
-// its own, never put under its folder ("Loose ones can be loose, not nested together": the lines for folders,
-// `inboxGroup`, are gone from this page since). At most 150 entries, and 150 cards under a line.
+// weeks, from any device (uploaded, or changed on the hub's own disk). 1 December 2026, asked: "I still want things in
+// order of when I uploaded them - Maybe still show the latest 5-10 uploads, and not items, but set of uploaded files?",
+// then "group by time - with a latest category like I described". First "Latest": the last INBOX_UPLOADS uploads, the
+// latest first (what is still waiting to be sent before all). An upload is the files that reached the hub together: one
+// after another with no more than UPLOAD_GAP between them (`inboxUploads`; the hub keeps no record of a sending, so its
+// times are what tells). One of a single file is a card; one of more is a line (foldPanel, `inboxUpload`), named by the
+// tag all its files carry, else the folder they came in, else how many they are, open to begin with at two rows of its
+// cards and "show N more" (30 November 2026, asked: "auto default expanded … enough to fit two rows on the page"). Then
+// "Before that": the rest by when it came, Today, Yesterday, Earlier this week, Earlier (`inboxPeriods`), a line each,
+// open the same way; the order switch turns those around, never Latest. A card: a picture or a video shows itself, a
+// book or a PDF its cover, anything else the sign of its kind; pressing it opens it, a sound file plays. (From 30
+// November to 1 December the page grouped by collection and tag: `inboxSorted`, taken out; before that by folder,
+// `inboxGroup`.)
 const LATELY = 14 * 86400;   // seconds: what changed on the hub since then is new
-const INBOX_MAX = 150;
-const inboxOpen = new Set();   // the folders opened on the inbox's page, while the reader is open (kept over a re-draw)
-// The collections' and tags' lines closed on the inbox's page, while the reader is open: they are open until closed,
-// so foldPanel is handed this set seen the other way about.
+const INBOX_MAX = 150;   // cards under one upload's line
+const UPLOAD_GAP = 180;   // seconds between two files that reached the hub in one upload, at most
+const INBOX_UPLOADS = 8;   // the uploads under Latest
+const inboxOpen = new Set();   // kept for the uploads' thread's showUploaded (folders opened before: no folder lines now)
+// The uploads' lines closed on the inbox's page, while the reader is open: they are open until closed, so foldPanel is
+// handed this set seen the other way about.
 const inboxShut = new Set(), inboxGroupOpen = { has: (k) => !inboxShut.has(k), add: (k) => inboxShut.delete(k), delete: (k) => inboxShut.add(k) };
 // After an upload, the inbox with what was added marked (30 November 2026, asked: "On upload, always jump to the inbox
 // and highlight the uploaded files"). Files from the "Add files" dialog and folders from "Upload a folder" (one or
@@ -16562,54 +16620,72 @@ function inboxFolderOf(p) {
   if (parts[0] === INBOX) return parts.length > 2 ? INBOX + '/' + parts[1] : '';
   return parts.length > 1 ? parts[0] : '';
 }
+// The page's things (the latest first, `when` their time) as uploads: lists of things, the latest upload first. What is
+// still waiting to be sent is one upload of its own, before all.
+function inboxUploads(all, when) {
+  const out = [];
+  let cur = null, last = 0;
+  for (const d of all) {
+    const t = when(d), wait = t === Number.MAX_VALUE;
+    // A lock's card (inboxBody: `{ lock, t }`) is an upload of its own, never joined with the files around it.
+    if (d.lock) { out.push({ wait: false, items: [d] }); cur = null; last = t; continue; }
+    if (!cur || cur.wait !== wait || (!wait && last - t > UPLOAD_GAP)) { cur = { wait, items: [] }; out.push(cur); }
+    cur.items.push(d);
+    last = t;
+  }
+  return out;
+}
 function inboxBody(article, pane, folder) {
-  const when = (d) => (d.book ? Math.max(...d.pages.map((p) => p.changed || 0)) : isPending(d.path) ? Number.MAX_VALUE : d.changed || 0);
+  const when = (d) => (d.lock ? d.t : d.book ? Math.max(...d.pages.map((p) => p.changed || 0)) : isPending(d.path) ? Number.MAX_VALUE : d.changed || 0);
   const since = Date.now() / 1000 - LATELY;
   const newest = sortFor('inbox').desc;
   const fresh = (d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since || isPending(d.path) || wasJustAdded(d.path)) && !isFront(d.path) && !d.front && !d.made && !d.gallery && inView(d);
   // What is behind a lock (a locked tag, collection or folder) is never a card of its own here, open or shut (1 December
   // 2026, asked: "If items are in a locked tag, they shouldnt show in the inbox by default, only in a folder card for
   // that tag/collection which has to be unlocked and is only viewable from inside the unlocked tag"): one card for the
-  // lock stands where the latest of its things would be, and opens its page (the password first, where it is shut).
+  // lock stands where the latest of its things would be, an upload of its own, and opens its page (the password first, where it is shut).
   // Worked out from the whole list, `allDocs`, so a lock kept shut on this device has its card too (heldBehindLocks).
   const raw = allDocs.filter(fresh), lockOfPath = anyLock() ? lockKeysOf(raw) : new Map();
   const locksHere = new Map();   // lock key → the latest time of its things
   for (const d of raw) { const k = lockOfPath.get(d.path); if (k) locksHere.set(k, Math.max(locksHere.get(k) || 0, isPending(d.path) ? Number.MAX_VALUE : d.changed || 0)); }
-  const all = asItems(raw.filter((d) => !lockOfPath.has(d.path) && !gateOf(d.path))).sort((a, b) => when(b) - when(a));
-  // Into entries: a collection's or a tag's line where the latest of its things is, a lock's card, or a file on its own.
-  const entries = [], placed = new Set(), under = inboxSorted(all);
-  const lockCards = [...locksHere].sort((a, b) => b[1] - a[1]);
-  for (const d of all) {
-    while (lockCards.length && lockCards[0][1] >= when(d)) entries.push({ lock: lockCards.shift()[0] });
-    const g = under.get(d);
-    if (g) { if (!placed.has(g.key)) { placed.add(g.key); entries.push({ group: g }); } continue; }
-    entries.push({ item: d });
-  }
-  for (const [k] of lockCards) entries.push({ lock: k });
-  entries.splice(INBOX_MAX);   // the 150 latest, shown either way round
-  if (!newest) { entries.reverse(); for (const e of entries) if (e.group) e.group = { ...e.group, items: [...e.group.items].reverse() }; }
-  article.append(el('p', 'sub', `What is in the inbox, and whatever reached the hub in the last two weeks, from any device: ${newest ? 'the latest' : 'the oldest'} first. What is in a collection or carries a tag is under it.`));
+  const all = [...asItems(raw.filter((d) => !lockOfPath.has(d.path) && !gateOf(d.path))), ...[...locksHere].map(([lock, t]) => ({ lock, t }))]
+    .sort((a, b) => when(b) - when(a));
+  article.append(el('p', 'sub', 'What reached the hub in the last two weeks, from any device, and what is in the inbox: the latest uploads first, each as the files sent together, then the rest by when it came. What a lock holds is one card for the lock.'));
   const away = asideShown.on ? 0 : asItems(docs.filter((d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since || isPending(d.path) || wasJustAdded(d.path)) && !isFront(d.path) && !d.front && !d.made && !d.gallery && putAway(d.path))).length;
   if (away) article.append(asideNote(away, () => showDoc(pane, null, true)));
-  if (!entries.length) { article.append(el('p', 'empty', 'Nothing here yet. What is added with “add files”, or anywhere from any device, shows here.')); return; }
-  // One bar over it all, staying in sight as it scrolls: the order, and the size of the cards (marked as the page's own
-  // slider, so ensureSlider adds no other before the first run of cards, which may be inside a folder opened).
+  if (!all.length) { article.append(el('p', 'empty', 'Nothing here yet. What is added with “add files”, or anywhere from any device, shows here.')); return; }
+  // One bar over it all, staying in sight as it scrolls: the order of the times, and the size of the cards (marked as
+  // the page's own slider, so ensureSlider adds no other before the first run of cards, which may be inside a line).
   const bar = el('div', 'listBar');
   if (all.length > 1) bar.append(sortToggle('inbox', () => showDoc(pane, null, true)));
   bar.append(sizeSlider(' auto'));
   article.append(bar);
-  // Files on their own one after another share a run of cards; a collection's or a tag's line breaks the run.
+  // Latest: the last INBOX_UPLOADS uploads, the latest first whatever the order chosen (it is what came last). An
+  // upload of one file is a card, uploads of one file one after another sharing a run of cards; one of more is a line.
+  const ups = inboxUploads(all, when), latest = ups.slice(0, INBOX_UPLOADS);
+  const head = el('h2', 'inboxHead', 'Latest');
+  head.dataset.part = 'latest';
+  article.append(head, el('p', 'sub inboxHeadSub', countOf(latest.filter((u) => !u.wait).length, 'upload') + (latest.some((u) => u.wait) ? ', and what waits to be sent' : '') + ', the latest first'));
   let grid = null;
-  for (const e of entries) {
-    if (e.group) { grid = null; article.append(inboxTagGroup(e.group, pane, when, article)); continue; }
-    if (!grid) { grid = el('div', 'thumbs'); grid.style.setProperty('--card', cardSize() + 'px'); article.append(grid); }
-    grid.append(e.lock ? inboxLockCard(e.lock, pane) : inboxCard(e.item, pane));
+  for (const u of latest) {
+    if (u.items.length > 1) { grid = null; article.append(inboxUpload(u, pane, when, article)); continue; }
+    if (!grid) { grid = el('div', 'thumbs inboxLatest'); grid.style.setProperty('--card', cardSize() + 'px'); article.append(grid); }
+    grid.append(u.items[0].lock ? inboxLockCard(u.items[0].lock, pane) : inboxCard(u.items[0], pane));
   }
   // The first of what was just added brought into sight, once (showUploaded); a redraw after leaves the scroll as it is.
   if (!justAdded.scrolled && justAdded.paths.size) {
     justAdded.scrolled = true;
     requestAnimationFrame(() => article.querySelector('.justAdded')?.scrollIntoView({ block: 'center' }));
   }
+  // The rest by when it came (inboxPeriods): a line each, open to begin with at two rows of cards.
+  const rest = ups.slice(INBOX_UPLOADS).flatMap((u) => u.items);
+  if (!rest.length) return;
+  const periods = inboxPeriods(rest, when);
+  if (!newest) { periods.reverse(); for (const p of periods) p.items.reverse(); }
+  const h = el('h2', 'inboxHead', 'Before that');
+  h.dataset.part = 'earlier';
+  article.append(h);
+  for (const p of periods) article.append(inboxPeriod(p, pane, article));
 }
 // Whether any lock is set (a folder's, a tag's or a collection's), for what has no need to look when none is.
 const anyLock = () => allLocks().some((l) => l?.hash);
@@ -16634,44 +16710,34 @@ function inboxLockCard(key, pane) {
   card.onkeydown = (e) => { if (e.key === 'Enter' && e.target === card) go(e); };
   return card;
 }
-// Which collection or tag each thing on the inbox's page goes under (30 November 2026, asked): a Map from the item to
-// its group `{ key, coll | tag, items }`, the items in the page's order; what has neither is not in it. Each thing goes
-// under one group only, so nothing is shown twice: a collection before a tag (collections are the neat groupings: REVIEW.md
-// 197), the one holding most of the page's things first (collsHolding; the one last added to among equals); else the
-// tag it carries that most of the page's things carry, the deeper one among equals, then by name. A locked collection
-// holds nothing here (membersIn), and a tag shut on this device is not one (tagShut): what only they hold stays a card.
-// A group of one is still a line: a tagged thing is never a card of its own here.
-function inboxSorted(all) {
-  const out = new Map(), keyOf = (d) => d.book || d.path;
-  if (!all.length) return out;
-  const colls = collsHolding(all.map(keyOf)), names = new Map(tagsShown().map((t) => [t.tag.toLowerCase(), t.tag]));
-  const tagsOf = new Map(), count = new Map();
-  for (const d of all) {
-    if (colls.some(({ held }) => held.has(keyOf(d)))) continue;
-    const ts = [...docTags(keyOf(d))].filter((t) => names.has(t) && !tagShut(t));
-    tagsOf.set(d, ts);
-    for (const t of ts) count.set(t, (count.get(t) || 0) + 1);
-  }
-  const depth = (t) => t.split(':').length, made = new Map();
-  const put = (d, key, what) => { const g = made.get(key) || made.set(key, { key, ...what, items: [] }).get(key); g.items.push(d); out.set(d, g); };
-  for (const d of all) {
-    const c = colls.find(({ held }) => held.has(keyOf(d)))?.c;
-    if (c) { put(d, 'coll:' + c.id, { coll: c }); continue; }
-    const ts = tagsOf.get(d) || [];
-    if (!ts.length) continue;
-    const t = ts.sort((a, b) => count.get(b) - count.get(a) || depth(b) - depth(a) || a.localeCompare(b))[0];
-    put(d, '#' + t, { tag: names.get(t) });
-  }
-  return out;
+// Things (the latest first) by when they came, in the hub's local time: today, yesterday, the last seven days, earlier.
+const INBOX_PERIODS = [['today', 'Today'], ['yesterday', 'Yesterday'], ['week', 'Earlier this week'], ['earlier', 'Earlier']];
+function inboxPeriods(items, when) {
+  const day = new Date(); day.setHours(0, 0, 0, 0);
+  const today = day.getTime() / 1000, yesterday = today - 86400, week = today - 6 * 86400;
+  const of = (t) => (t >= today ? 'today' : t >= yesterday ? 'yesterday' : t >= week ? 'week' : 'earlier');
+  const by = new Map();
+  for (const d of items) { const k = of(when(d)); if (!by.has(k)) by.set(k, []); by.get(k).push(d); }
+  return INBOX_PERIODS.filter(([k]) => by.has(k)).map(([k, name]) => ({ key: k, name, items: by.get(k) }));
 }
-// What was added lately (the uploads' thread: `wasJustAdded`, beside `inboxOpen`), where that is in the reader.
+function inboxPeriod(p, pane, article) {
+  const key = 'time:' + p.key, fresh = p.items.filter(inboxJustAdded).length;
+  if (fresh) inboxShut.delete(key);
+  const det = foldPanel({
+    key, opened: inboxGroupOpen, sign: CLOCK_SIGN, name: p.name,
+    sub: countOf(p.items.length, 'file') + (fresh ? ` · ${fresh} just added` : ''),
+    fill: (d) => inboxFill(d, p.items, pane, article),
+  });
+  det.classList.add('inboxPeriod');
+  det.dataset.period = p.key;
+  if (fresh) det.classList.add('justAdded');
+  return det;
+}
+// What reached the hub lately (the uploads' thread: `wasJustAdded`, beside `inboxOpen`), where that is in the reader.
 const inboxJustAdded = (d) => typeof wasJustAdded === 'function' && (wasJustAdded(d.path) || !!d.book && d.pages?.some((p) => wasJustAdded(p.path)));
-// A collection or a tag on the inbox's page: its picture, its name, how many of the page's things are under it and when
-// the latest came, and "open" to its own page; opened, those things as small cards (kindCards: a collection's with
-// data-in-coll and data-item, so their menus end with "Remove from collection"; a tag's with the way out from under
-// it, where the thing was put under it itself). Open to begin with, until closed (inboxGroupOpen), and again by itself
-// while it holds something just added; opened, two rows of cards, as many as the page's width holds at the size the
-// slider gives (INBOX_ROWS, inboxCols), and "show N more" for the rest. `article`: the page, whose width is measured.
+// Opened, a line of the inbox's page shows two rows of cards, as many as the page's width holds at the slider's size
+// (INBOX_ROWS, inboxCols), and "show N more" for the rest, drawn past the two rows as far as the last thing just added.
+// `article`: the page, whose width is measured.
 const INBOX_ROWS = 2;
 // How many of the small cards (`.thumbs.inner`: columns of max(40px, card × .85 − 20px), 6px apart, inside a line's
 // 8px on each side) stand side by side across `article`; 4 where it is not laid out (a pane out of sight).
@@ -16679,47 +16745,60 @@ function inboxCols(article) {
   const w = (article?.clientWidth || 0) - 2 * 8 - 2, col = Math.max(40, cardSize() * 0.85 - 20);
   return w > 0 ? Math.max(1, Math.floor((w + 6) / (col + 6))) : 4;
 }
-function inboxTagGroup(g, pane, when, article) {
-  const items = g.items, c = g.coll, tag = g.tag;
+// The cards under a line `d` of the inbox's page. `folder`: the folder the line is named by (the cards then leave it
+// out of their names); `own`: the tag it is named by, whose own items' cards get the way out from under it.
+function inboxFill(d, items, pane, article, { folder = '', own = null } = {}) {
+  const keyOf = (x) => x.book || x.path, at = new Map();
+  for (const it of own?.items || []) { let p; try { p = decodeURIComponent(it.target); } catch { continue; } at.set(p, it); }
+  const lastFresh = items.findLastIndex(inboxJustAdded) + 1;
+  const grid = innerGrid(), most = Math.min(items.length, INBOX_MAX), first = Math.min(most, Math.max(inboxCols(article) * INBOX_ROWS, lastFresh));
+  const cards = (from, to) => {
+    for (const x of items.slice(from, to)) {
+      if (x.lock) { grid.append(inboxLockCard(x.lock, pane)); continue; }
+      const card = inboxCard(x, pane, folder), it = at.get(keyOf(x));
+      if (it) Object.assign(card.dataset, { target: it.target, tag: own.tag, label: it.label || '' });
+      grid.append(card);
+    }
+  };
+  cards(0, first);
+  panelRest(d, grid, items.length);
+  if (first < most) {   // the rest, at a press, in the same run of cards
+    const more = el('button', 'qlink kindMore inboxMore', `show ${most - first} more`);
+    more.type = 'button';
+    more.onclick = () => { cards(first, most); more.remove(); };
+    grid.after(more);
+  }
+}
+// An upload of more than one file under Latest: one line, named by the tag every file of it carries (not one shut on
+// this device), else the folder they all came in (inboxFolderOf), else how many; under the name how many, of what
+// kinds, and when (or "waiting to be sent"); "open" to the tag's or the folder's page where it is named by one. Open to
+// begin with, until closed (inboxGroupOpen), and again by itself while it holds something just added.
+function inboxUpload(u, pane, when, article) {
+  const items = u.items, keyOf = (d) => d.book || d.path, key = 'up:' + (u.wait ? 'waiting' : keyOf(u.items[0]));
+  // A tag every one of them carries: the deepest, then the first by name.
+  let tags = null;
+  for (const d of items) { const ts = new Set([...docTags(keyOf(d))].filter((t) => !tagShut(t))); tags = tags ? new Set([...tags].filter((t) => ts.has(t))) : ts; if (!tags.size) break; }
+  const names = new Map(tagsShown().map((t) => [t.tag.toLowerCase(), t.tag]));
+  const lower = [...(tags || [])].filter((t) => names.has(t)).sort((a, b) => b.split(':').length - a.split(':').length || a.localeCompare(b))[0];
+  const tag = lower && names.get(lower), folders = new Set(items.map((d) => inboxFolderOf(keyOf(d)))), folder = !tag && folders.size === 1 ? [...folders][0] : '';
   const latest = Math.max(...items.map((d) => (when(d) === Number.MAX_VALUE ? Date.now() / 1000 : when(d))));
-  const waiting = items.filter((d) => isPending(d.path)).length, fresh = items.filter(inboxJustAdded).length;
-  if (fresh) inboxShut.delete(g.key);
-  const sub = (c ? 'Collection · ' : '') + countOf(items.length, 'thing') + (waiting ? `, ${waiting} waiting to be sent` : latest > 0 ? ` · latest ${agoSaid(latest * 1000).replace(/ \(.*\)$/, '')}` : '') + (fresh ? ` · ${fresh} just added` : '');
-  const own = !c && groups.find((x) => x.tag.toLowerCase() === tag.toLowerCase());
+  const fresh = items.filter(inboxJustAdded).length;
+  if (fresh) inboxShut.delete(key);
+  const kinds = [...new Set(items.map((d) => kindById(itemKind({ path: keyOf(d), links: !!d.links, source: !d.book && isSource(d.path) }))?.name).filter(Boolean))];
+  const sub = countOf(items.length, 'file') + (kinds.length && kinds.length < 3 ? ` (${kinds.join(', ').toLowerCase()})` : '')
+    + (u.wait ? ', waiting to be sent' : latest > 0 ? ` · ${agoSaid(latest * 1000).replace(/ \(.*\)$/, '')}` : '') + (fresh ? ` · ${fresh} just added` : '');
+  const own = tag && groups.find((x) => x.tag.toLowerCase() === lower);
+  const page = folder ? pageOf(folder) : null;
   const det = foldPanel({
-    key: g.key, opened: inboxGroupOpen, data: c ? { path: collPath(c.id) } : { chip: tag },
-    sign: c ? KIND_ICONS.coll : HASH_SIGN, cover: () => (c ? collCoverUrl(c.id) : tagCoverUrl(tag)),
-    name: c ? c.name : '#' + tag, sub,
-    go: (e) => openDoc(c ? collPath(c.id) : tagPath(tag), { pane, side: e.metaKey || e.ctrlKey || e.altKey }),
-    goTitle: c ? 'Open the collection’s own page: everything in it' : 'Open the tag’s own page: everything carrying it',
-    fill: (d) => {
-      // A tag's own items by path: the way out from under it, on a card put under it itself (not one carrying it through
-      // its folder, its front matter or a collection: there is nothing of it to take out there).
-      const at = new Map();
-      for (const it of own?.items || []) { let p; try { p = decodeURIComponent(it.target); } catch { continue; } at.set(p, it); }
-      if (c) d.dataset.inColl = c.id;   // each card's menu: "Remove from collection" (collectionOut), by its `data-item`
-      const grid = innerGrid(), most = Math.min(items.length, INBOX_MAX), first = Math.min(most, inboxCols(article) * INBOX_ROWS);
-      const cards = (from, to) => {
-        for (const x of items.slice(from, to)) {
-          const card = inboxCard(x, pane), p = x.book || x.path, it = at.get(p);
-          if (c) card.dataset.item = encPath(p);
-          else if (it) Object.assign(card.dataset, { target: it.target, tag: own.tag, label: it.label || '' });
-          grid.append(card);
-        }
-      };
-      cards(0, first);
-      panelRest(d, grid, items.length);
-      if (first < most) {   // the rest, at a press, in the same run of cards (what is past INBOX_MAX is on its own page)
-        const more = el('button', 'qlink kindMore inboxMore', `show ${most - first} more`);
-        more.type = 'button';
-        more.onclick = () => { cards(first, most); more.remove(); };
-        grid.after(more);
-      }
-    },
+    key, opened: inboxGroupOpen, data: tag ? { chip: tag } : folder ? { folder } : {},
+    sign: tag ? HASH_SIGN : folder ? FOLDER_SIGN : KIND_ICONS.notes, cover: tag ? () => tagCoverUrl(tag) : folder ? () => folderCoverUrl(folder) : null,
+    name: tag ? '#' + tag : folder ? (folder.startsWith(INBOX + '/') ? givenName(folder) : lineName(folder)) : `${items.length} files added together`, sub,
+    go: tag ? (e) => openDoc(tagPath(tag), { pane, side: aside(e) }) : page ? (e) => openDoc(page, { pane, side: aside(e) }) : null,
+    goTitle: tag ? 'Open the tag’s own page: everything carrying it' : 'Open the folder’s own page: everything in it',
+    fill: (d) => inboxFill(d, items, pane, article, { folder, own }),
   });
-  det.classList.add('inboxGroupOf');
+  det.classList.add('inboxUpload');
   if (fresh) det.classList.add('justAdded');
-  det.title = c ? `Collection: ${c.name}` : '#' + tag;
   return det;
 }
 // A panel that opens where it is (the inbox's folders, 12 November 2026; the front page's folders and collections, 14
@@ -17253,9 +17332,9 @@ async function keptFile(path) {
   let rec;
   try { rec = await readKept(path); } catch (e) { copyUnread(path, e); return null; }
   if (!rec) return null;
-  const type = rec.blob?.type || (/\.html?$/i.test(path) ? 'text/html' : /\.md$/i.test(path) ? 'text/markdown' : 'text/plain');
+  const type = rec.blob?.type || (/\.html?$/i.test(path) || isWord(path) ? 'text/html' : /\.md$/i.test(path) ? 'text/markdown' : 'text/plain');
   const blob = rec.blob ? await keptBlob(path) : typeof rec.text === 'string' ? new Blob([rec.text], { type }) : null;
-  return blob && new File([blob], givenName(path), { type });
+  return blob && new File([blob], isWord(path) && !rec.blob ? givenName(path).replace(/\.docx$/i, '.html') : givenName(path), { type });   // a Word document is kept as the page made from it
 }
 async function handOver(path) {
   const file = await keptFile(path);
@@ -17343,7 +17422,9 @@ function showMenu(acts, x, y) {
   const w = itemMenu.offsetWidth, h = itemMenu.offsetHeight;
   itemMenu.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + 'px';
   itemMenu.style.top = Math.max(8, Math.min(y, innerHeight - h - 8)) + 'px';
-  itemMenu.querySelector('button:not(:disabled)')?.focus();
+  const first = itemMenu.querySelector('button:not(:disabled)');
+  first?.classList.add('cur');
+  first?.focus();
 }
 // Where a menu came from, marked while it is up (30 November 2026, asked: "put the + sign glowing behind/at the source
 // point of the context menu to make it clear what it is"): the button it came from glows (`.menuSrc`); with that button
@@ -17355,20 +17436,32 @@ function menuSource(btn, off) {
   if (off) itemMenu.classList.add('fromAdd'); else btn.classList.add('menuSrc');
 }
 // Its lines by the keys (30 November 2026, asked: "after Cmd I, arrow keys should navigate the upload context menu"):
-// ↑ ↓ (and ← →) from line to line, round at the ends, Home and End; greyed lines are passed over; Enter and Space are
-// the focused button's own.
-itemMenu.addEventListener('keydown', (e) => {
-  if (e.altKey || e.ctrlKey || e.metaKey) return;
+// ↑ ↓ (and ← →) from line to line, round at the ends, Home and End; greyed lines are passed over. Taken first of all the
+// keys while the menu is up (`shortcutKey`, so inside a document's frame too, through `keysIn`), whatever has the focus
+// and with ⌘ or Ctrl still held from the ⌘I that opened it (1 December 2026: "I cant use arrow keys on the context once
+// its open with cmd I?": the arrows came with ⌘ down and were let pass, and Ctrl+← was back). The line the arrows are
+// on is marked (`.cur`), so Enter takes it even where the focus could not follow (a frame keeping it).
+itemMenu.addEventListener('pointerover', (e) => { const b = e.target.closest?.('button:not(:disabled)'); if (b) { itemMenu.querySelectorAll('button.cur').forEach((x) => x.classList.remove('cur')); b.classList.add('cur'); } });   // one line marked: the pointer's, or the arrows'
+function menuKey(e) {
+  if (itemMenu.hidden || e.altKey || e.shiftKey) return false;
   const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key], end = { Home: 'first', End: 'last' }[e.key];
-  if (!step && !end) return;
   const btns = [...itemMenu.querySelectorAll('button:not(:disabled)')];
-  if (!btns.length) return;
+  if (!btns.length) return false;
+  const at = btns.indexOf(itemMenu.contains(document.activeElement) ? document.activeElement : itemMenu.querySelector('button.cur'));
+  if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !itemMenu.contains(document.activeElement)) {
+    e.preventDefault(); e.stopImmediatePropagation();
+    btns[Math.max(0, at)].click();
+    return true;
+  }
+  if (!step && !end) return false;
   e.preventDefault();
-  e.stopPropagation();
-  const at = btns.indexOf(document.activeElement);
+  e.stopImmediatePropagation();
   const to = end === 'first' ? 0 : end === 'last' ? btns.length - 1 : at < 0 ? (step > 0 ? 0 : btns.length - 1) : (at + step + btns.length) % btns.length;
+  itemMenu.querySelectorAll('button.cur').forEach((b) => b.classList.remove('cur'));
+  btns[to].classList.add('cur');
   btns[to].focus();
-});
+  return true;
+}
 // The context menu on a computer; the ⋯ that follows the pointer; a long press on a touch screen.
 document.addEventListener('contextmenu', (e) => {
   if (e.target.closest('input, textarea, [contenteditable]')) return;   // a box of text has the browser's own menu
@@ -17895,7 +17988,7 @@ function carryOffers(doc) {
 async function planCarries(list, to) {
   const r = await call('/api/doc?path=' + encodeURIComponent(to), { quiet: true });
   if (!r.ok) throw new Error('the document could not be read');
-  const src = await r.text(), texts = /\.md$/i.test(to) ? markdownBlocks(withoutFront(src)) : isHtml(to) ? htmlBlocks(src) : textBlocks(src);   // the blocks drawn: front matter is not
+  const src = await r.text(), texts = /\.md$/i.test(to) ? markdownBlocks(withoutFront(src)) : isHtml(to) || isWord(to) ? htmlBlocks(src) : textBlocks(src);   // the blocks drawn: front matter is not
   const v = views.find((x, i) => state.panes[i]?.active === to);
   const heads = (v?.heads || []).map((h) => ({ slug: h.dataset.slug, text: h.textContent.trim() }));
   const mod = { mapOf, blocksOf, place, anchorAt, squeeze };
@@ -18638,6 +18731,7 @@ function outlineKind(pane = state.active) {
   if (isBookPage(path)) return ['book', 'book'];
   if (of?.links) return ['links', 'saved links'];
   if (isHtml(path) && !asCode(path)) return ['doc', 'page'];
+  if (isWord(path)) return ['doc', 'Word document'];
   return /\.(md|markdown|txt)$/i.test(path) ? ['doc', 'document'] : ['code', 'file'];
 }
 // The name a card, a line or a panel of a page shows, and the small words beside it (a count, where it is).
@@ -24385,7 +24479,7 @@ function targetThumb(target) {
   else if (isVideo(path) && playable(path)) box.replaceChildren(videoThumb(path));
   else if (isPdf(path)) { sign('docs'); later(async () => (await coverUrl(path)) || own()); }
   else {
-    sign(isAudio(path) ? 'audio' : isVideo(path) ? 'video' : /\.(md|markdown|txt)$/i.test(path) ? 'notes' : isHtml(path) ? 'docs' : 'code');
+    sign(isAudio(path) ? 'audio' : isVideo(path) ? 'video' : /\.(md|markdown|txt)$/i.test(path) ? 'notes' : isHtml(path) || isWord(path) ? 'docs' : 'code');
     later(own);
   }
   return box;
@@ -27323,6 +27417,7 @@ addEventListener('blur', () => tapped.reset());
 function shortcutKey(e) {
   tapped.down(e);
   if (e.defaultPrevented) return;
+  if (menuKey(e)) return;   // a menu up: its arrows first, ⌘ or Ctrl held or not
   const id = shortcutOf(e, MAC, typingIn(e));
   if (!id || ['find', 'search'].includes(id)) return;   // ⌘F and ⌘K, / are the find's and the search's own listeners
   if (gateOpen() && !(id === 'help' && keysShown())) return;   // a dialog is up: its keys are its own ("?" closes only the list it opened)
