@@ -40,7 +40,9 @@ export const SHORTCUTS = [
   ['closeTab', ['mod+w', 'ctrl+w', 'alt+w'], 'Close the tab in front; the last tab returns Home', 'close'],
   ['closeRight', ['alt+shift+w'], 'Close the right pane'],
   ['memo', ['mod+v', 'alt+v'], 'Record a voice memo: it starts at once (the microphone beside "+")', 'paste'],
-  ['add', ['mod+i', 'alt+i'], 'Add: the "+" menu (files, a scan, a voice memo, a folder, a tag, a captured page)', 'italic'],
+  ['add', ['mod+i', 'alt+i'], 'Add: the "+" menu (files, a scan, a voice memo, a folder, a tag, a captured page); the arrows go through it, Enter picks', 'italic'],
+  ['inbox', ['mod+shift+i', 'alt+shift+i'], 'The Inbox page, in the pane in focus', 'devtools'],
+  ['home', ['mod+shift+h', 'alt+shift+h'], 'Home: the front page, in the pane in focus', 'homeKey'],
   ['focusMain', ['alt+shift+arrowleft'], 'Focus the main pane: the keys above that act on a pane act there'],
   ['focusRight', ['alt+shift+arrowright'], 'Focus the right pane'],
   ['find', ['mod+f'], 'Find in what is open'],
@@ -51,7 +53,7 @@ export const SHORTCUTS = [
 // Where each shortcut acts (see above). Every shortcut has one (test:keys), and "?" lists them in these three groups.
 export const SCOPES = {
   focus: ['focusMain', 'focusRight'],
-  pane: ['back', 'nextTab', 'prevTab', 'otherSide', 'closeTab', 'tags', 'zoomIn', 'zoomOut', 'zoomReset', 'find'],
+  pane: ['back', 'nextTab', 'prevTab', 'otherSide', 'closeTab', 'tags', 'zoomIn', 'zoomOut', 'zoomReset', 'find', 'inbox', 'home'],
   global: ['nav', 'searchMode', 'listMode', 'fullscreen', 'readFull', 'music', 'themes', 'settings', 'notes', 'apps', 'closeRight', 'memo', 'add', 'search', 'help'],
 };
 export const scopeOf = (id) => Object.keys(SCOPES).find((k) => SCOPES[k].includes(id)) || '';
@@ -90,6 +92,8 @@ export const TOUCH = {
   closeRight: 'Not on a phone: one pane',
   memo: 'The microphone beside "+": over the file list (☰), or at the foot of the search in Search mode',
   add: '"+": over the file list (☰), or at the foot of the search in Search mode',
+  inbox: '"Inbox" in the file list (☰), or at the top of the search in Search mode',
+  home: 'The hub\'s name at the top of the file list (☰)',
   focusMain: 'Not on a phone: one pane',
   focusRight: 'Not on a phone: one pane',
   find: 'The magnifier in the quick row (or at the top)',
@@ -124,6 +128,11 @@ export const GONE = {
     other: 'Ctrl+V pastes while typing in a box, as ever: there it is never the memo\'s, and Alt+V is. Not from inside an app\'s page' },
   italic: { mac: '⌘I is italics while typing in a note, as ever: there it is never this. ⌥I too (not while typing in a box, where ⌥ types). Not from inside an app\'s page',
     other: 'Ctrl+I is italics while typing in a note, as ever: there it is never this, and Alt+I is. Not from inside an app\'s page' },
+  // ⌘⇧I and ⌘⇧H (30 November 2026, asked: "Cmd shift I to jump to Inbox page, cmd shift H to jump to home page").
+  devtools: { mac: 'Safari may keep ⌘⇧I for itself (Email This Page): there, ⌥⇧I (not while typing in a box, where ⌥ types)',
+    other: 'Ctrl+Shift+I opens the developer tools in Chrome, Edge and Firefox, installed hub too, and never reaches the page: Alt+Shift+I' },
+  homeKey: { mac: '⌘⇧H is the browser\'s Home in Chrome and Safari: the hub takes it where the browser lets it, and ⌥⇧H always (not while typing in a box, where ⌥ types)',
+    other: 'Ctrl+Shift+H is the browser\'s in some (Firefox: its history): there, Alt+Shift+H' },
   space: { mac: '⌘Space is Spotlight\'s, never a page\'s: so ⌘⇧Space',
     other: 'Ctrl+Shift+Space, the same key as on a Mac, where Cmd+Space is Spotlight\'s' },
 };

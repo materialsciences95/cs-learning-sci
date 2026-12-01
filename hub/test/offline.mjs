@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=lockaway,internallinks,chooser,scanned,edited,added,heldup,kept,linked,pinned,sheets,collection,tags,nested,groups,seek,kinds,names,authors,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
+// HUB_TEST_ONLY=lockaway,internallinks,chooser,scanned,edited,added,heldup,kept,linked,pinned,sheets,collection,tags,nested,groups,inboxgroups,seek,kinds,names,authors,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,room runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -532,18 +532,17 @@ async function run(name, userAgent, roomToo) {
     check(o.includes('Timestamps and notes') && o.includes('Start') && o.includes('Near the end'), `the contents button lists the same moments (${o.slice(0, 5).join(', ')})`);
   }
   // A file does not take its folder's picture (14 November 2026): `kept/` has one picture among other things, and from
-  // the copies on this device its sound file, with no artwork of its own, keeps the sign of its kind; the folder's
-  // line keeps the picture.
+  // the copies on this device its sound file, with no artwork of its own, keeps the sign of its kind. On the inbox's
+  // page it is a card of its own, or under a collection's or a tag's line (two rows of it: "show N more" for the rest);
+  // the folder's own line is no longer there (30 November 2026, asked: "Loose ones can be loose, not nested together").
   await p.goto(base + '/?doc=' + encodeURIComponent('inbox/'));
-  await until(() => document.querySelector('.pane.active details.inboxFolder > summary[data-folder="kept"]'), null, 15000).catch(() => {});
-  await p.evaluate(() => { const d = document.querySelector('.pane.active summary[data-folder="kept"]')?.parentElement; if (d && !d.open) d.querySelector('summary .fwords').click(); });
-  await until(() => document.querySelector('.pane.active summary[data-folder="kept"] ~ .thumbs .thumb[data-path="kept/quiet.wav"]'), null, 15000).catch(() => {});
-  await p.evaluate(() => document.querySelector('.pane.active summary[data-folder="kept"]')?.scrollIntoView());
-  await until(() => document.querySelector('.pane.active summary[data-folder="kept"] .fpic img')?.naturalWidth > 0, null, 15000).catch(() => {});
+  await until(() => document.querySelector('.pane.active article .thumb[data-path], .pane.active article .inboxMore'), null, 15000).catch(() => {});
+  await p.evaluate(() => { for (const b of document.querySelectorAll('.pane.active .inboxMore')) b.click(); });
+  await until(() => document.querySelector('.pane.active .thumb[data-path="kept/quiet.wav"]'), null, 15000).catch(() => {});
   await p.evaluate(() => document.querySelector('.pane.active .thumb[data-path="kept/quiet.wav"]')?.scrollIntoView());
   await p.waitForTimeout(1500);   // time for a borrowed picture to arrive, were one still asked for
-  const borrowed = await p.evaluate(() => { const c = document.querySelector('.pane.active .thumb[data-path="kept/quiet.wav"]'); return { card: !!c, sign: !!c?.querySelector('svg'), img: !!c?.querySelector('img'), folder: document.querySelector('.pane.active summary[data-folder="kept"] .fpic img')?.naturalWidth > 0 }; });
-  check(borrowed.card && borrowed.sign && !borrowed.img && borrowed.folder, `a sound file beside a picture keeps the sign of its kind, and the folder its picture (${JSON.stringify(borrowed)})`);
+  const borrowed = await p.evaluate(() => { const c = document.querySelector('.pane.active .thumb[data-path="kept/quiet.wav"]'); return { card: !!c, sign: !!c?.querySelector('svg'), img: !!c?.querySelector('img') }; });
+  check(borrowed.card && borrowed.sign && !borrowed.img, `a sound file beside a picture keeps the sign of its kind (${JSON.stringify(borrowed)})`);
   // The hub back: the timestamps made while it was off reach it, as timestamps.
   await startHub();
   await p.goto(base + '/?doc=' + encodeURIComponent('kept/quiet.wav'));
@@ -707,6 +706,11 @@ async function addedOffline(name, userAgent) {
   const waiting = () => p.evaluate(async () => { const { store } = await import('/local.js'); return (store.get('pending:' + store.get('hub:config')?.root) || []).map((f) => f.path).sort(); });
   for (let i = 0; i < 60 && (await waiting()).length < 5; i++) await p.waitForTimeout(250);
   check((await waiting()).length === 5, `five files added with the hub off are held to be sent (${(await waiting()).join(', ')})`);
+  // Added, the inbox's page is in front with them marked (30 November 2026, asked: "On upload, always jump to the inbox
+  // and highlight the uploaded files"; showUploaded in app.js), held as they are.
+  const marked = await until(() => document.querySelectorAll('#panes .thumb.justAdded').length === 5, null, 10000).then(() => true, () => false);
+  const front = await p.evaluate(async () => { const { store } = await import('/local.js'); return { active: document.querySelector('#panes .pane .tab.on, #panes .tab.active')?.textContent || '', marked: [...document.querySelectorAll('#panes .thumb.justAdded')].map((t) => t.dataset.path).sort(), inSight: (() => { const t = document.querySelector('#panes .thumb.justAdded'); if (!t) return false; const r = t.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; })() }; });
+  check(marked && front.inSight, `with the hub off, the inbox's page comes up with the five added marked, the first in sight (${JSON.stringify(front)})`);
   const opens = async (path, test, what) => {
     try { await p.goto(base + '/?doc=' + encodeURIComponent(path)); await until(test, null, 20000); check(true, what); }
     catch { check(false, what + '  [' + ((await p.evaluate(() => document.getElementById('panes')?.innerText.slice(0, 160)).catch(() => '')) || '').replace(/\s+/g, ' ') + ']'); }
@@ -791,6 +795,11 @@ async function heldUploadOff(name) {
   const waiting = () => p.evaluate(async () => { const { store } = await import('/local.js'); const root = store.get('hub:config')?.root; return { pending: (store.get('pending:' + root) || []).map((f) => f.path).sort(), outbox: (store.get('outbox:' + root) || []).map((o) => o.kind) }; });
   let w = await waiting();
   check(w.pending.join() === 'Held trip/day 1/a.md,Held trip/day 2/b.md,Held trip/dup.md,Held trip/readme.md' && w.outbox.join() === 'file,file,file,file,upload', `the four files are held, and after them what follows the upload (${w.pending.join(', ')} | ${w.outbox.join(',')})`);
+  // Behind the dialog, the inbox's page: the folder's line marked and opened, its four held files marked (showUploaded;
+  // 30 November 2026, asked: "On upload, always jump to the inbox and highlight the uploaded files").
+  const inbox = await until(() => document.querySelector('#panes details.inboxFolder.justAdded[open]') && document.querySelectorAll('#panes .thumb.justAdded').length === 4, null, 10000).then(() => true, () => false);
+  const inboxSays = await p.evaluate(() => ({ line: document.querySelector('#panes details.inboxFolder.justAdded summary')?.innerText.replace(/\s+/g, ' ') || '', marked: [...document.querySelectorAll('#panes .thumb.justAdded')].map((t) => t.dataset.path).sort().join(', ') }));
+  check(inbox && /just added/.test(inboxSays.line), `with the hub off, the inbox's page comes up with the folder held opened and its four files marked (${JSON.stringify(inboxSays)})`);
 
   // A file updated from its menu with the hub off.
   await start('updates/plan.md');
@@ -1797,6 +1806,94 @@ async function namesOff(name, userAgent) {
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
+// The inbox's page groups what carries a tag or is in a collection (30 November 2026, asked: "Group by tags and
+// collections cards expandable in Inbox for tagged items, not showing each individual"; then "Loose ones can be loose,
+// not nested together, but collected ones should be collected, auto default expanded collection/tag up to a certain
+// amount of items, enough to fit two rows on the page"), with the hub's process stopped: one line for each collection or
+// tag, open to begin with, two rows of its cards and "show N more"; what has neither is a card of its own, a folder or not.
+async function inboxGroupsOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  rmSync(join(ws, 'inbox'), { recursive: true, force: true });
+  mkdirSync(join(ws, 'inbox', 'pack'), { recursive: true });
+  const TRIP = Array.from({ length: 12 }, (_, i) => `trip-${String(i + 1).padStart(2, '0')}`);
+  for (const [f, t] of [...TRIP.map((x) => [x, x]), ['read-me', 'Read me'], ['loose', 'Loose'], ['pack/one', 'One'], ['pack/two', 'Two']]) writeFileSync(join(ws, 'inbox', f + '.md'), `# ${t}\n\nIn the inbox.\n`);
+  await startHub();
+  const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  const was = await fetch(base + '/api/config').then((r) => r.json());
+  await json('/api/config', 'PUT', { tags: [...(was.tags || []).filter((g) => g.tag !== 'trip'), { tag: 'trip', ts: Date.now(), items: TRIP.map((x) => ({ label: x, target: `inbox/${x}.md` })) }] });
+  await json('/api/config', 'PUT', { collections: [...(was.collections || []).filter((c) => c.id !== 'cInbox'), { id: 'cInbox', name: 'To read', ts: Date.now(), items: [{ target: 'inbox/read-me.md' }] }] });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  const shot = async (file) => { if (shots) await p.screenshot({ path: join(shots, file) }); };
+  const page = () => p.evaluate(() => {
+    const a = document.querySelector('#panes .pane.active article');
+    const line = (q) => {
+      const s = a?.querySelector(q), d = s?.parentElement;
+      if (!s) return null;
+      const cards = [...d.querySelectorAll('.thumb[data-path]')], cols = new Map();
+      for (const c of cards) { const x = Math.round(c.getBoundingClientRect().left); cols.set(x, (cols.get(x) || 0) + 1); }
+      return { sub: s.querySelector('.fwords small')?.textContent || '', name: s.querySelector('.fwords b')?.textContent || '', open: d.open, cards: cards.map((t) => t.dataset.path), perCol: [...cols.values()], more: d.querySelector('.inboxMore')?.textContent || '' };
+    };
+    return {
+      trip: line('details.inboxFolder > summary[data-chip="trip"]'), coll: line('details.inboxFolder > summary[data-path="collection:cInbox/"]'),
+      folders: a?.querySelectorAll('details.inboxFolder > summary[data-folder]').length ?? -1,
+      alone: [...(a?.querySelectorAll(':scope > .thumbs > .thumb[data-path]') || [])].map((t) => t.dataset.path).filter((x) => x.startsWith('inbox/')).sort(),
+    };
+  });
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    await start('inbox/');
+    await until(() => document.querySelector('#panes .pane.active details.inboxFolder > summary[data-chip="trip"]'), null, 20000).catch(() => {});
+    await stopHub();
+    // The hub's process stopped: the page from what this device holds.
+    await start('inbox/');
+    await until(() => document.querySelector('#panes .pane.active summary[data-chip="trip"] ~ .thumbs .thumb[data-path]'), null, 20000).catch(() => {});
+    let o = await page();
+    const shown = o.trip?.cards.length || 0, left = Number(/^show (\d+) more$/.exec(o.trip?.more || '')?.[1] || 0);
+    check(o.trip && o.trip.name === '#trip' && /^12 things/.test(o.trip.sub) && o.trip.open, `the twelve things under #trip are one line, open to begin with (${JSON.stringify(o.trip && { sub: o.trip.sub, open: o.trip.open })})`);
+    check(shown > 0 && shown < 12 && Math.max(...o.trip.perCol) === 2 && shown === 2 * o.trip.perCol.length && shown + left === 12, `opened, two rows of its cards, as many as the width holds, and "show N more" for the rest (${shown} shown in columns ${JSON.stringify(o.trip.perCol)}, "${o.trip.more}")`);
+    check(o.coll && o.coll.name === 'To read' && /^Collection · 1 thing/.test(o.coll.sub) && o.coll.open && o.coll.cards.join('|') === 'inbox/read-me.md' && !o.coll.more, `what is in a collection is under its line, open, a line even for one (${JSON.stringify(o.coll)})`);
+    check(o.folders === 0 && o.alone.join('|') === 'inbox/loose.md|inbox/pack/one.md|inbox/pack/two.md', `what has no tag and no collection is loose, a card each, its folder or not (${o.folders} folder lines; ${o.alone.join(', ')})`);
+    await p.evaluate(() => document.querySelector('#panes .pane.active summary[data-path="collection:cInbox/"]')?.scrollIntoView());
+    await shot('inbox-groups-two-rows-server-off-phone.png');
+    await p.evaluate(() => document.querySelector('#panes .pane.active summary[data-chip="trip"] ~ .inboxMore').click());
+    o = await page();
+    check(o.trip.cards.length === 12 && !o.trip.more && new Set(o.trip.cards).size === 12, `"show N more" brings the rest into the same run of cards (${o.trip.cards.length})`);
+    const marks = await p.evaluate(() => ({
+      tag: document.querySelector('#panes .pane.active summary[data-chip="trip"] ~ .thumbs .thumb[data-path="inbox/trip-01.md"]')?.dataset.tag,
+      inColl: document.querySelector('#panes .pane.active summary[data-path="collection:cInbox/"]')?.parentElement.dataset.inColl,
+      item: document.querySelector('#panes .pane.active summary[data-path="collection:cInbox/"] ~ .thumbs .thumb')?.dataset.item,
+    }));
+    check(marks.tag === 'trip' && marks.inColl === 'cInbox' && marks.item === 'inbox/read-me.md', `a card under the tag can be taken out from under it, one in the collection removed from it, from its menu (${JSON.stringify(marks)})`);
+    await p.evaluate(() => document.querySelector('#panes .pane.active summary[data-path="collection:cInbox/"] ~ .thumbs .thumb').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 100, clientY: 400 })));
+    const menu = await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].map((b) => b.textContent));
+    check(menu[0] === 'Open' && menu.at(-1) === 'Remove from collection “To read”', `its menu begins with "Open" and ends with the way out of the collection (${menu[0]} … ${menu.at(-1)})`);
+    await p.keyboard.press('Escape');
+    await p.evaluate(() => document.querySelector('#panes .pane.active summary[data-chip="trip"] .fwords').click());
+    o = await page();
+    check(!o.trip.open, 'pressed, its line closes');
+    // A reload opens the reader anew: every line is open again, two rows each.
+    await start('inbox/');
+    await until(() => document.querySelector('#panes .pane.active summary[data-chip="trip"] ~ .thumbs .thumb[data-path]'), null, 20000).catch(() => {});
+    o = await page();
+    check(o.trip?.open && o.trip.cards.length === shown, `after a reload with the hub off it is open again, two rows (${o.trip?.cards.length})`);
+  } finally {
+    await ctx.close();
+    await startHub();
+    const now = await fetch(base + '/api/config').then((r) => r.json());
+    await json('/api/config', 'PUT', { tags: (now.tags || []).filter((g) => g.tag !== 'trip') });
+    await json('/api/config', 'PUT', { collections: (now.collections || []).filter((c) => c.id !== 'cInbox') });
+    await stopHub();
+    rmSync(join(ws, 'inbox'), { recursive: true, force: true });
+  }
+}
 // Authors in either order, with the hub's process stopped (30 November 2026, asked: "Hickel, Jason" found as "Jason
 // Hickel" and the other way about; js/names.js, `findableBy` in app.js): a file whose Author detail is written one way
 // is found by the find box written the other, from what the device holds; a book by its package file's author too.
@@ -1908,7 +2005,7 @@ async function seekOff(name, userAgent) {
     const big = await p.evaluate(() => ({ shade: getComputedStyle(document.getElementById('seekShade')).display, focus: document.activeElement?.id }));
     check(big.focus === 'find', `its box has the keys (${big.focus}); behind it the page is ${big.shade === 'none' ? 'the search itself, the whole screen on a phone' : 'dimmed'}`);
     const shut = await p.evaluate(() => ({ sects: [...document.querySelectorAll('#seekNow > details.seekSect')].map((d) => d.dataset.sect + (d.open ? ':open' : '')), listed: !!document.querySelector('#seekNow .hit, #seekNow .whereRow, #seekNow .tag'), names: [...document.querySelectorAll('#seekNow > details.seekSect > summary b')].map((b) => b.textContent) }));
-    check(shut.sects.join() === 'inbox,where,kinds,apps,tags,colls' && !shut.listed, `with the hub off, the search opens on the inbox's line over five closed panels, the apps among them, nothing listed (${shut.names.join(' | ')})`);
+    check(shut.sects.join() === 'inbox,tags,where,kinds,apps,colls' && !shut.listed, `with the hub off, the search opens on the inbox's line over five closed panels, the tags first under it (30 November 2026, asked), nothing listed (${shut.names.join(' | ')})`);
     // The front page's chosen pictures over the panels, small, in columns (21 November 2026, asked), from this device.
     const pics = await until(() => { const f = [...document.querySelectorAll('#seekNow > .seekPics .fp')]; return f.length && f.every((x) => x.querySelector('img').complete && x.querySelector('img').naturalWidth > 0) && f.map((x) => x.dataset.path); }).then((h) => h.jsonValue(), () => null);
     const first = await p.evaluate(() => document.querySelector('#seekNow').firstElementChild?.className);
@@ -2237,8 +2334,10 @@ async function kindsOff(name, userAgent) {
     tags: [
       { tag: 'older', ts: 1000, items: [{ target: 'kept/paper.pdf', ts: 1000 }, { target: 'names/short.md', ts: 1000 }] },
       { tag: 'Newer', ts: now, items: [{ target: 'names/short.md', ts: now }, { target: 'kept/quiet.wav', ts: now }] },
+      { tag: 'Shelf', ts: 500, items: [] },   // holds nothing itself: the book is under the tag under it
+      { tag: 'Shelf:reading', ts: 500, items: [{ target: 'cs-learning.epub', ts: 500 }] },
     ],
-    collections: [{ id: 'cold', name: 'Made long ago', ts: 1000, items: [{ target: 'kept/paper.pdf', ts: 1000 }] }, { id: 'cnew', name: 'Added to now', ts: 2000, items: [{ target: 'README.md', ts: now }] }],
+    collections: [{ id: 'cold', name: 'Made long ago', ts: 1000, items: [{ target: 'kept/paper.pdf', ts: 1000 }] }, { id: 'cnew', name: 'Added to now', ts: 2000, items: [{ target: 'README.md', ts: now }] }, { id: 'cbook', name: 'Book pile', ts: 500, items: [{ target: 'cs-learning.epub', ts: 500 }] }],
   }) });
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
   ctx.setDefaultTimeout(15000);
@@ -2256,6 +2355,10 @@ async function kindsOff(name, userAgent) {
     await p.goto(base + '/');
     await until(() => document.querySelector('#tree .file, #tree summary') && document.querySelector('.pane.active .kindTile'), null, 20000);
     await p.evaluate(() => navigator.serviceWorker.ready);
+    // The Books gallery seen with the hub in reach: its covers drawn and kept on this device (keepBookArt), the book not kept.
+    await p.evaluate(() => document.querySelector('.pane.active .homeBooks')?.scrollIntoView());
+    const coverKept = await p.evaluate(async () => { const { idb } = await import('/local.js'); for (let i = 0; i < 80; i++) { if (((await idb.keys('docs')) || []).some((k) => String(k).startsWith('art ') && decodeURIComponent(String(k)).endsWith('cs-learning.epub'))) return true; await new Promise((ok) => setTimeout(ok, 250)); } return false; });
+    check(coverKept, 'the Books gallery keeps a book\'s cover on this device as it draws it, the book itself not kept');
     // One document kept from its card on a Kind's page, to open from there once the hub is off.
     await p.goto(base + '/?doc=' + encodeURIComponent('kind:document/'));
     await cardsOn();
@@ -2279,10 +2382,31 @@ async function kindsOff(name, userAgent) {
     const count = Object.fromEntries(home.tiles.map(([path, , n]) => [path, n]));
     check(home.tiles.length >= 6 && home.tiles.every(([path, nm, n]) => /^kind:[a-z]+\/$/.test(path) && nm && n > 0) && count['kind:recording/'] === 1 && count['kind:clip/'] === 1 && count['kind:book/'] >= 1,
       `with the hub off, the front page has a tile for each Kind with what is in it (${home.tiles.map(([, nm, n]) => nm + ' ' + n).join(', ')})`);
-    check(/Inbox/.test(home.inbox) && home.heads.join() === 'Collections,Kinds,Apps' && home.lately.join() === 'Added to now,Made long ago' && home.apps.includes('Page capture') && home.apps.at(-1).startsWith('+ Add'),
+    check(/Inbox/.test(home.inbox) && home.heads.join() === 'Collections,Kinds,Apps,Books' && home.lately.join() === 'Added to now,Made long ago,Book pile' && home.apps.includes('Page capture') && home.apps.at(-1).startsWith('+ Add'),
       `the inbox's line, then the collections last added to, the Kinds, the apps (${home.heads}; ${home.lately}; ${home.apps.length} apps)`);
     check(home.folders === 0 && /Folders, as before/.test(home.sw) && !home.wide, 'no folder is listed on it; "Folders, as before…" is one press away; nothing wider than the screen');
     await shot('home-server-off-phone.png');
+    // The Books gallery at the foot (30 November 2026, asked): books, tags and collections in one grid, the last read
+    // first; a tag's or a collection's card stands with the book read last in it, before it on a tie.
+    const shelf = await p.evaluate(() => {
+      const box = document.querySelector('.pane.active .homeBooks');
+      if (!box) return null;
+      const cards = [...box.querySelectorAll('.thumbs.shelf > .thumb')].map((t) => [t.dataset.holds || 'book', t.dataset.path, t.querySelector('b small')?.textContent || '', t.dataset.target || '']);
+      return { last: box === [...document.querySelectorAll('.pane.active article .library')].at(-1), cards, page: box.querySelector('.homeBooksAll')?.dataset.path };
+    });
+    const iBook = shelf?.cards.findIndex(([k, path]) => k === 'book' && /^cs-learning\.epub\//.test(path)) ?? -1;
+    const iTag = shelf?.cards.findIndex(([k, path]) => k === 'tag' && path === 'tag:Shelf/') ?? -1, iColl = shelf?.cards.findIndex(([k, path]) => k === 'collection' && path === 'collection:cbook/') ?? -1;
+    const iKid = shelf?.cards.findIndex(([k, path]) => k === 'tag' && path === 'tag:Shelf%3Areading/') ?? -1;
+    check(shelf && shelf.last && shelf.page === 'kind:book/' && iBook >= 0 && iTag >= 0 && iKid >= 0 && iColl >= 0 && iColl < iTag && iTag < iBook && iKid < iBook && /1 book/.test(shelf.cards[iTag][2]) && shelf.cards[iTag][3] === '#Shelf' && /collection/.test(shelf.cards[iColl][2]),
+      `with the hub off, the Books gallery is last on the front page, the book, its tags (a parent holding the book under the tag under it, picked as the tag) and its collection cards in one grid (${JSON.stringify(shelf)})`);
+    await p.evaluate(() => document.querySelector('.pane.active .homeBooks').scrollIntoView());
+    const pics = await until(() => { const t = [...document.querySelectorAll('.pane.active .homeBooks .thumbs.shelf > .thumb')]; return t.length && t.every((x) => x.querySelector(':scope > img')) && t.length; }, null, 15000).then((h) => h.jsonValue(), () => 0);
+    check(pics >= 4, `with the hub off, every card of the Books gallery (the book, its tags, its collection) shows the book's cover kept here (${pics})`);
+    await shot('home-books-server-off-phone.png');
+    await p.tap('.pane.active .homeBooks .thumb[data-holds="tag"][data-path="tag:Shelf/"]');
+    await at('tag:Shelf/').then(() => check(true, 'a tag\'s card in the Books gallery opens its page, the hub off'), () => check(false, 'a tag\'s card in the Books gallery opens its page, the hub off'));
+    await p.goto(base + '/?doc=FRONTPAGE.md');
+    await until(() => document.querySelector('.pane.active .kindTile'), null, 20000);
     // A Kind's page.
     await p.tap('.pane.active .kindTile[data-path="kind:document/"]');
     await at('kind:document/');
@@ -3934,6 +4058,8 @@ async function keysOff(name) {
   label = name;
   rmSync(join(work, 'state'), { recursive: true, force: true });
   writeFileSync(join(ws, 'kept', 'reading.md'), '# Reading with keys\n\nThe first paragraph has enough words in it to be selected for a highlight here.\n\nThe second paragraph also has enough words in it to be selected for a note.\n');
+  mkdirSync(join(ws, 'inbox'), { recursive: true });
+  writeFileSync(join(ws, 'inbox', 'dropped in.md'), '# Dropped in\n\nSomething added, waiting in the inbox.\n');
   await startHub();
   const ctx = await browser.newContext({ viewport: { width: 1300, height: 860 }, deviceScaleFactor: 2, serviceWorkers: 'allow' });
   ctx.setDefaultTimeout(15000);
@@ -4049,6 +4175,37 @@ async function keysOff(name) {
       await p.keyboard.press('Escape');
       await settle(200);
       check(/^Add files/.test(addMenu) && focused === addMenu && !(await menuUp()), `Ctrl+I opens the "+" menu, its first line in focus, with the server off; Escape puts it away (${JSON.stringify([addMenu, focused])})`);
+      // The arrows through it, and the "+" glowing where it came from (30 November 2026, asked).
+      await p.keyboard.press('Control+i');
+      await settle(200);
+      const marked = await p.evaluate(() => document.getElementById('newBtn').classList.contains('menuSrc') || document.getElementById('itemMenu').classList.contains('fromAdd'));
+      await shot('add-menu-source-desktop.png');
+      await p.keyboard.press('ArrowDown');
+      await p.keyboard.press('ArrowDown');
+      const third = await p.evaluate(() => document.activeElement?.textContent || '');
+      await p.keyboard.press('ArrowUp');
+      const second = await p.evaluate(() => document.activeElement?.textContent || '');
+      await p.keyboard.press('End');
+      const last = await p.evaluate(() => document.activeElement?.textContent || '');
+      await p.keyboard.press('ArrowDown');
+      const round = await p.evaluate(() => document.activeElement?.textContent || '');
+      await p.keyboard.press('Escape');
+      await settle(200);
+      const unmarked = await p.evaluate(() => !document.querySelector('.menuSrc') && !document.getElementById('itemMenu').classList.contains('fromAdd'));
+      check(marked && /^Record/.test(third) && /^Scan/.test(second) && /^Capture/.test(last) && /^Add files/.test(round) && unmarked, `in the "+" menu ↓ ↑ End go from line to line, round at the end; the "+" is marked while it is up, and not after (${JSON.stringify([marked, third, second, last, round, unmarked])})`);
+      // Ctrl+Shift+I and Ctrl+Shift+H: the Inbox's page and the front page, in the pane in focus, the hub stopped.
+      await p.keyboard.press('Control+Shift+I');
+      await until(() => document.querySelector('#panes .pane.active .tab.active')?.title?.startsWith('inbox/'), null, 5000).catch(() => {});
+      const atInbox = await front();
+      await p.keyboard.press('Control+Shift+H');
+      await until(() => /FRONTPAGE/.test(document.querySelector('#panes .pane.active .tab.active')?.title || ''), null, 5000).catch(() => {});
+      const atHome = await front();
+      await p.keyboard.press('Alt+Shift+I');
+      await until(() => document.querySelector('#panes .pane.active .tab.active')?.title?.startsWith('inbox/'), null, 5000).catch(() => {});
+      const altInbox = await front();
+      check(atInbox.startsWith('inbox/') && /FRONTPAGE/.test(atHome) && altInbox.startsWith('inbox/'), `Ctrl+Shift+I opens the Inbox, Ctrl+Shift+H Home, Alt+Shift+I the Inbox too, with the server off (${JSON.stringify([atInbox, atHome, altInbox])})`);
+      await p.keyboard.press('Control+Shift+H');
+      await settle(300);
       await p.focus('#input');
       await p.keyboard.type('some words');
       await p.keyboard.press('Control+i');
@@ -4909,6 +5066,8 @@ try {
   if (runs('seek')) await seekOff('[search panels, as an iPhone] ', IPHONE);
   if (runs('kinds')) await kindsOff('[kinds] ', null);
   if (runs('kinds')) await kindsOff('[kinds, as an iPhone] ', IPHONE);
+  if (runs('inboxgroups')) await inboxGroupsOff('[inbox groups] ', null);
+  if (runs('inboxgroups')) await inboxGroupsOff('[inbox groups, as an iPhone] ', IPHONE);
   if (runs('names')) await namesOff('[long names] ', null);
   if (runs('names')) await namesOff('[long names, as an iPhone] ', IPHONE);
   if (runs('authors')) await authorsOff('[authors either way] ', null);

@@ -560,10 +560,10 @@ const checks = [
     }
     await openSearch(p);
     await until(p, () => !document.getElementById('seek').hidden && document.activeElement?.id === 'find');
-    // Opened empty, it is panels, closed (19 November 2026, asked): where you were and lately, then the collections and the tags.
+    // Opened empty, it is panels, closed (19 November 2026, asked): the tags (30 November 2026, asked), where you were and lately, then the rest.
     const shut = await p.evaluate(() => [...document.querySelectorAll('#seekNow > details.seekSect')].map((d) => d.dataset.sect + (d.open ? ':open' : '')).concat(document.querySelector('#seekNow .hit, #seekNow .whereRow') ? ['listed'] : []));
-    check(t, shut.filter((x) => x !== 'inbox')[0] === 'where' && !shut.slice(1).includes('inbox') && !shut.some((x) => x.endsWith(':open') || x === 'listed'), `"/" opens it on closed panels, nothing listed until one is pressed (${shut.join(', ')})`);
-    check(t, !shut.includes('tags') || !shut.includes('colls') || shut.indexOf('colls') < shut.indexOf('tags'), `  the collections before the tags (24 November 2026, asked) (${shut.join(', ')})`);
+    check(t, shut.filter((x) => x !== 'inbox' && x !== 'tags')[0] === 'where' && !shut.slice(1).includes('inbox') && !shut.some((x) => x.endsWith(':open') || x === 'listed'), `"/" opens it on closed panels, nothing listed until one is pressed (${shut.join(', ')})`);
+    check(t, shut.includes('tags') && shut.filter((x) => x !== 'inbox')[0] === 'tags' && shut.indexOf('tags') < shut.indexOf('where'), `  the tags right under the inbox, over where you were (30 November 2026, asked) (${shut.join(', ')})`);
     await p.click('#seekNow details.seekSect[data-sect="where"] > summary');
     await until(p, () => document.querySelector('#seekNow .seekSect[data-sect="where"][open] .sub'));
     const now = await p.evaluate(() => [...document.querySelectorAll('#seekNow .seekSect[data-sect="where"] .sub')].map((e) => e.textContent));
@@ -4234,23 +4234,26 @@ const checks = [
     // 14 November 2026 (asked): a file with no thumbnail of its own showed the picture in its folder, so one album cover
     // in a folder made every paper there look like a track of it. Now: its own, or the sign of its kind. A track in an
     // album (a folder of nothing but sound beside its pictures) still has the album's, and the folder its picture.
+    // On the inbox's page they are loose cards (30 November 2026, asked: "Loose ones can be loose, not nested
+    // together"); the folder's own picture is seen on a collection's page, as a tile.
     const m = await page(t, PHONE);
     await open(m, 'inbox/');
     const cards = async (folder) => {
-      await until(m, (f) => document.querySelector(`.pane.active details.inboxFolder > summary[data-folder="${f}"]`), folder);
-      await m.evaluate((f) => { const d = document.querySelector(`.pane.active summary[data-folder="${f}"]`).parentElement; d.scrollIntoView(); if (!d.open) d.querySelector('summary .fwords').click(); }, folder);
-      await until(m, (f) => document.querySelector(`.pane.active summary[data-folder="${f}"]`).parentElement.querySelector('.thumb'), folder);
-      return (want) => m.evaluate(([f, want]) => { const o = {}; for (const c of document.querySelector(`.pane.active summary[data-folder="${f}"]`).parentElement.querySelectorAll('.thumb')) { c.scrollIntoView(); const i = c.querySelector('img'); o[c.dataset.path.split('/').pop()] = i ? (i.naturalWidth > 0 ? (i.classList.contains('page') ? 'page' : 'picture') : 'loading') : c.querySelector('svg') ? 'sign' : 'none'; } return want ? Object.entries(want).every(([k, v]) => o[k] === v) : o; }, [folder, want]);
+      await until(m, (f) => document.querySelector(`.pane.active article > .thumbs > .thumb[data-path^="${f}/"]`), folder);
+      return (want) => m.evaluate(([f, want]) => { const o = {}; for (const c of document.querySelectorAll(`.pane.active article > .thumbs > .thumb[data-path^="${f}/"]`)) { c.scrollIntoView(); const i = c.querySelector('img'); o[c.dataset.path.split('/').pop()] = i ? (i.naturalWidth > 0 ? (i.classList.contains('page') ? 'page' : 'picture') : 'loading') : c.querySelector('svg') ? 'sign' : 'none'; } return want ? Object.entries(want).every(([k, v]) => o[k] === v) : o; }, [folder, want]);
     };
     const album = await cards("inbox/album"), wantAlbum = { 'one.wav': 'picture', 'two.wav': 'picture' };
-    await until(m, () => document.querySelectorAll('.pane.active summary[data-folder="inbox/album"] ~ .thumbs .thumb[data-path$=".wav"] img').length === 2, null, 15000).catch(() => {});
+    await until(m, () => { const c = [...document.querySelectorAll('.pane.active article > .thumbs > .thumb[data-path^="inbox/album/"][data-path$=".wav"]')]; c.forEach((x) => x.scrollIntoView({ block: 'center' })); return c.filter((x) => x.querySelector('img')?.naturalWidth > 0).length === 2; }, null, 15000).catch(() => {});
     check(t, await album(wantAlbum), `a track in an album has the album’s picture (${JSON.stringify(await album())})`);
     const mixed = await cards("inbox/mixbox"), wantMixed = { 'paper.pdf': 'sign', 'voice.wav': 'sign', 'jotting.md': 'page' };
-    await until(m, () => document.querySelector('.pane.active summary[data-folder="inbox/mixbox"] ~ .thumbs .thumb[data-path$="jotting.md"] img.page'), null, 15000).catch(() => {});
+    await until(m, () => document.querySelector('.pane.active article > .thumbs > .thumb[data-path$="mixbox/jotting.md"] img.page'), null, 15000).catch(() => {});
     await m.waitForTimeout(1500);   // time for a borrowed picture to arrive, were one still asked for
     check(t, await mixed(wantMixed), `beside a picture, a paper that will not open and a sound file with no artwork keep the sign of their kind, and a note is drawn small (${JSON.stringify(await mixed())})`);
-    await until(m, () => document.querySelector('.pane.active summary[data-folder="inbox/mixbox"] .fpic img')?.naturalWidth > 0, null, 15000).catch(() => {});
-    check(t, await m.evaluate(() => document.querySelector('.pane.active summary[data-folder="inbox/mixbox"] .fpic img')?.naturalWidth > 0), 'the folder’s own line keeps its picture');
+    await api('/api/config', 'PUT', { collections: [{ id: 'fpic', name: 'Folder picture', ts: 1, items: [{ target: 'inbox/mixbox/', ts: 1 }] }] });
+    await open(m, 'collection:fpic/');
+    await until(m, () => { const t = document.querySelector('.pane.active .thumb[data-item="inbox/mixbox/"]'); t?.scrollIntoView(); return t?.querySelector('img')?.naturalWidth > 0; }, null, 15000).catch(() => {});
+    check(t, await m.evaluate(() => document.querySelector('.pane.active .thumb[data-item="inbox/mixbox/"] img')?.naturalWidth > 0), 'the folder itself keeps its picture (its tile on a collection’s page)');
+    await api('/api/config', 'PUT', { collections: [] });
     // The same in a table of the folder's files and under a tag.
     await api('/api/config', 'PUT', { tags: [{ tag: 'borrowed', ts: 1, items: [{ label: 'Paper', target: 'inbox/mixbox/paper.pdf' }, { label: 'Voice', target: 'inbox/mixbox/voice.wav' }, { label: 'One', target: 'inbox/album/one.wav' }] }] });
     const p = await page(t);
@@ -4269,33 +4272,45 @@ const checks = [
     await api('/api/config', 'PUT', { tags: [] });
   }],
 
-  ['inbox folders', async (t) => {
-    // What came in a folder is one line for the folder on the inbox's page, closed; opened, its files as cards (12 November 2026).
+  ['inbox groups and loose files', async (t) => {
+    // 30 November 2026, asked: "Loose ones can be loose, not nested together, but collected ones should be collected,
+    // auto default expanded collection/tag up to a certain amount of items, enough to fit two rows on the page". What came
+    // in a folder with no tag is loose cards on the inbox's page; what carries a tag is under the tag's line, open, two rows.
     const m = await page(t, PHONE);
     await open(m, 'inbox/');
-    await until(m, () => document.querySelector('.pane.active details.inboxFolder > summary[data-folder="trips"]'));
-    const shut = await m.evaluate(() => { const d = document.querySelector('.pane.active summary[data-folder="trips"]').parentElement; return { open: d.open, cards: d.querySelectorAll('.thumb').length, words: d.querySelector('summary').textContent, loose: !!document.querySelector('.pane.active article > .thumbs .thumb[data-path^="trips/"]') }; });
-    const n = Number(/(\d+) files/.exec(shut.words)?.[1] || 0);
-    check(t, !shut.open && !shut.cards && !shut.loose && n >= 5, `a folder that reached the hub is one closed line, its files not shown (${JSON.stringify(shut)})`);
-    await m.click('.pane.active summary[data-folder="trips"] .fwords');
-    await until(m, () => document.querySelector('.pane.active summary[data-folder="trips"]').parentElement.querySelector('.thumb[data-path="trips/notes.md"]'));
-    check(t, await m.evaluate((n) => document.querySelector('.pane.active summary[data-folder="trips"]').parentElement.querySelectorAll('.thumb').length === n, n), 'opened, its files are cards under it, as many as its line says');
+    await until(m, () => document.querySelector('.pane.active article > .thumbs > .thumb[data-path^="trips/"]'));
+    const loose = await m.evaluate(() => ({ lines: document.querySelectorAll('.pane.active details.inboxFolder > summary[data-folder]').length, cards: document.querySelectorAll('.pane.active article > .thumbs > .thumb[data-path^="trips/"]').length }));
+    check(t, loose.lines === 0 && loose.cards >= 5, `a folder that reached the hub with no tag is loose cards, no line for the folder (${JSON.stringify(loose)})`);
+    await api('/api/config', 'PUT', { tags: [{ tag: 'trip-notes', ts: Date.now(), items: [{ label: 'trips', target: 'trips/' }] }] });
+    await open(m, 'inbox/');
+    await until(m, () => document.querySelector('.pane.active summary[data-chip="trip-notes"] ~ .thumbs .thumb'));
+    const line = () => m.evaluate(() => {
+      const d = document.querySelector('.pane.active summary[data-chip="trip-notes"]').parentElement, cols = new Map();
+      for (const c of d.querySelectorAll('.thumb')) { const x = Math.round(c.getBoundingClientRect().left); cols.set(x, (cols.get(x) || 0) + 1); }
+      return { open: d.open, n: Number(/^(\d+) things?/.exec(d.querySelector('summary small').textContent)?.[1] || 0), cards: d.querySelectorAll('.thumb').length, perCol: [...cols.values()], more: d.querySelector('.inboxMore')?.textContent || '', loose: document.querySelectorAll('.pane.active article > .thumbs > .thumb[data-path^="trips/"]').length };
+    });
+    const g = await line();
+    const left = Number(/^show (\d+) more$/.exec(g.more)?.[1] || 0);
+    check(t, g.open && g.loose === 0 && g.n >= 5 && Math.max(...g.perCol) <= 2 && g.cards + left === g.n && (!left || g.cards === 2 * g.perCol.length), `tagged, they are under the tag's line, open, two rows at most and the rest behind "show N more" (${JSON.stringify(g)})`);
+    if (left) await m.click('.pane.active summary[data-chip="trip-notes"] ~ .inboxMore');
+    check(t, (await line()).cards === g.n, 'all of them once "show N more" is pressed');
     // Its cards are smaller than the page's own would be in the same width, and by more when the slider is moved down (14 November 2026).
     const sizes = (v) => m.evaluate((v) => {
       const s = document.querySelector('.pane.active .listBar .cardSize input');
       s.value = v; s.dispatchEvent(new Event('input'));
       return new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => {
-        const g = document.querySelector('.pane.active summary[data-folder="trips"]').parentElement.querySelector('.thumbs.inner'), w = g.clientWidth - 16;
+        const g = document.querySelector('.pane.active summary[data-chip="trip-notes"]').parentElement.querySelector('.thumbs.inner'), w = g.clientWidth - 16;
         const cols = Math.max(1, Math.floor((w + 8) / (v + 8))), theirs = (w - 8 * (cols - 1)) / cols, mine = g.querySelector('.thumb').getBoundingClientRect().width;
         ok({ v, theirs: Math.round(theirs), mine: Math.round(mine), ratio: mine / theirs });
       })));
     }, v);
     const big = await sizes(150), small = await sizes(70);
     await sizes(150);   // as it was, for what follows
-    check(t, big.mine < big.theirs && small.mine < small.theirs && small.ratio < big.ratio, `an opened folder's cards are smaller than the page's own, more so with the slider down (${JSON.stringify([big, small])})`);
-    await m.click('.pane.active summary[data-folder="trips"] .fopen');
-    await until(m, () => document.querySelector('.pane.active h1')?.textContent && !/^Inbox$/.test(document.querySelector('.pane.active h1').textContent));
-    check(t, true, '“open” goes to the folder’s own page');
+    check(t, big.mine < big.theirs && small.mine < small.theirs && small.ratio < big.ratio, `a line's cards are smaller than the page's own, more so with the slider down (${JSON.stringify([big, small])})`);
+    await m.click('.pane.active summary[data-chip="trip-notes"] .fopen');
+    await until(m, () => /trip-notes/.test(document.querySelector('.pane.active h1')?.textContent || ''));
+    check(t, true, '“open” goes to the tag’s own page');
+    await api('/api/config', 'PUT', { tags: [] });
   }],
   ['moved into a collection inside', async (t) => {
     // 15 November 2026: a thing put in a collection that is inside the one it is in moves there; one put in a collection

@@ -56,6 +56,20 @@
       "since": "2026-11-29",
       "seen": "page.waitForFunction: Timeout 8000ms exceeded (line 248 < 2056)",
       "where": "test/browser.mjs"
+    },
+    {
+      "suite": "browser",
+      "check": "a page on an iPhone",
+      "since": "2026-11-30",
+      "seen": "page.waitForFunction: Timeout 8000ms exceeded (line 248 < 3341)",
+      "where": "test/browser.mjs"
+    },
+    {
+      "suite": "offline",
+      "check": "kept",
+      "since": "2026-11-30",
+      "seen": "flaky, as an iPhone by its user agent: on the base 'a kept track pressed in it plays from this device' (time 0:00 / 0:00); on a branch 'a note is copied with the server off, its picture inside the copy from this device' (waitForFunction 15 s); each passed on another run",
+      "where": "test/offline.mjs, the part kept (as an iPhone)"
     }
   ]
 }

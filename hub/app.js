@@ -2229,6 +2229,7 @@ async function sendUpload(files, workspace, folder, front, lock, more, tagging =
   const merged = [];        // { rel, same }: the same bytes were on the hub already, at `same` (ORGANIZATION.md, step 4)
   const from = tagging.from ? '&from=' + encodeURIComponent(tagging.from) : '';
   let holdFrom = -1;   // the hub out of reach: the files from here on are held on this device (holdUpload), not lost
+  const landed = [];   // where each file sent was saved: marked on the inbox's page afterwards (showUploaded)
   for (const [i, { rel, file }] of files.entries()) {
     if (!workspace && !net.online) { holdFrom = i; break; }
     line.textContent = `Uploading ${i + 1} of ${files.length}…`;
@@ -2244,7 +2245,7 @@ async function sendUpload(files, workspace, folder, front, lock, more, tagging =
       const res = await call('/api/upload' + q, { method: 'POST', body: file });
       const r = await res.json().catch(() => ({}));
       if (r.same) merged.push({ rel, same: r.same });
-      else if (r.saved) { saved++; root = r.root; } else if (r.skipped) skipped++; else why = r.error || 'error ' + res.status;
+      else if (r.saved) { saved++; root = r.root; landed.push(r.path || path); } else if (r.skipped) skipped++; else why = r.error || 'error ' + res.status;
       if (r.shortened && (r.saved || r.skipped)) shortened++;
       stop = res.status === 401 || res.status === 403 || res.status === 507; // the rest would fail the same way
     } catch {
@@ -2282,6 +2283,8 @@ async function sendUpload(files, workspace, folder, front, lock, more, tagging =
     for (const one of [{ folder }, ...more]) if (picked.has(one.folder)) { await folderHandles.set(one.folder, picked.get(one.folder)); picked.delete(one.folder); }
     const put = tagFolders(tagging.plans || [], merged);
     if (put) done.before(el('p', 'sub', put));
+    // What was sent, what the hub had already, and what waits here: the inbox's page behind the dialog, marked.
+    showUploaded([...landed, ...merged.map((x) => x.same), ...files.slice(holdFrom).map((f) => f.rel)]);
     done.focus();
     return;
   }
@@ -2301,7 +2304,9 @@ async function sendUpload(files, workspace, folder, front, lock, more, tagging =
     }
     const put = tagFolders(tagging.plans || [], merged);
     if (put) done.before(el('p', 'sub', put));
-    if (docOf(folder + '/FRONTPAGE.md')) openDoc(folder + '/FRONTPAGE.md');
+    // The inbox's page behind the dialog, what was sent and what the hub had already marked (showUploaded; before 30
+    // November 2026 the folder's front page was opened here).
+    showUploaded([...landed, ...merged.map((x) => x.same)]);
     done.focus();
   }
 }
@@ -5016,7 +5021,7 @@ setInterval(() => { if (stuck && net.online && !gateOpen()) flush(); }, 30000);
 // Each is kept on this device until sent, so files larger than this device
 // should be asked to hold (200 MB) go by "Upload a folder" (the folder button), which sends straight
 // from the disk. Whatever is left out is listed with the reason, not dropped.
-async function addFiles(fileList, tags = [], dir = 'inbox', { wait = true } = {}) {   // `tags`: the dialog's "Tags"; `dir`: the folder they go to (a voice memo's is "Voice memos"); `wait: false`: back as soon as they are kept on this device, the sending left to go on (a clip: addClip)
+async function addFiles(fileList, tags = [], dir = 'inbox', { wait = true, onKept = null } = {}) {   // `tags`: the dialog's "Tags"; `dir`: the folder they go to (a voice memo's is "Voice memos"); `wait: false`: back as soon as they are kept on this device, the sending left to go on (a clip: addClip)
   const left = [], added = [];   // what was not taken, and why: said, not dropped quietly; and where each taken one went
   const limit = Math.min(uploadLimit, 200 * 1024 * 1024);   // what the server takes, and at most what this device is asked to hold
   for (const file of fileList) {
@@ -5054,6 +5059,7 @@ async function addFiles(fileList, tags = [], dir = 'inbox', { wait = true } = {}
   saveLocal();
   renderTree();
   renderNet();
+  if (onKept && added.length) onKept([...added]);   // kept on this device and listed: the upload dialog's jump to the inbox (showUploaded), before the sending
   // Not waited for (a clip): kept here and read back, it is listed at once; on a slow link the sending took half a
   // minute before the line was drawn (28 November 2026).
   if (!wait) { flush().then(renderTree, () => {}); return added; }
@@ -5314,7 +5320,7 @@ function addOrScan(files, tags = []) {
     photoSays.textContent = `${one ? 'A photo: it can be added as a picture, or made' : 'Photos: they can be added as pictures, or made'} into a PDF, as a scanner would, with the words in ${one ? 'it' : 'them'} recognised so they can be selected, highlighted and noted.`;
     if (photos) add.textContent = one ? 'Add as a picture' : 'Add as pictures';
   };
-  add.onclick = () => { const fits = ok(), t = tagged.tags(); closeGate(); addFiles(fits, t); };
+  add.onclick = () => { const fits = ok(), t = tagged.tags(); closeGate(); addFiles(fits, t, 'inbox', { onKept: showUploaded }).then(uploadedWent, () => {}); };
   scan.onclick = () => openScan(ok(), null, tagged.tags());
   more.title = 'Choose more files to add together with these';
   more.onclick = () => pickFiles(tagged.tags(), list);
@@ -8227,6 +8233,20 @@ function drawNow() {
     sum.dataset.path = INBOX + '/';
     sum.onclick = (e) => { e.preventDefault(); closeSeek(); openDoc(INBOX + '/', { side: e.metaKey || e.ctrlKey || e.altKey }); };
   }
+  // Every tag, as the file list has them (drawGroups: pressing a mark lists what is under it), from the one last added
+  // to; those only Focus Aid's clips give folded apart inside, as in the list. Right under the inbox, over where you
+  // were (30 November 2026, asked: "Tags under Inbox on Search mode modal and the like, move it up to be over Where
+  // you've been"): here the tags come before the collections, which stay after the apps.
+  const { general, clips } = tagSplit(tagsShown());
+  const tags = byLatestAdded(general);
+  if (tags.length || clips.length) {
+    const n = tags.length + clips.length, first = tags[0] || byLatestAdded(clips)[0];
+    seekPanel('tags', HASH_SIGN, 'Tags', `${n} tag${n === 1 ? '' : 's'} · latest #${(first.group || first).tag}`, (det) => {
+      const into = (cls) => { const box = el('div', 'sect seekIn' + cls); det.append(box); return box; };
+      if (tags.length) drawGroups(into, drawNow, tags);
+      if (clips.length) drawClipTags(into, drawNow, byLatestAdded(clips));
+    });
+  }
   if (where.length || lately.length) {
     const sub = [where[0]?.what, lately.length ? `${lately.length} opened lately` : ''].filter(Boolean).join(' · ');
     seekPanel('where', CLOCK_SIGN, 'Where you were · Lately', sub, (det) => {
@@ -8274,26 +8294,14 @@ function drawNow() {
     card('Add…', 'an app or a site', appSvg('<path d="M12 5v14M5 12h14"/>'), () => askApp(() => { renderTree(); drawNow(); })).classList.add('appAdd');
     det.append(row);
   });
-  // The collections at the top, each a mark that opens its page, from the one last added to (with what is under it);
-  // before the tags, which are many and overlap where a collection is a grouping made on purpose (24 November 2026, asked).
+  // The collections at the top, each a mark that opens its page, from the one last added to (with what is under it).
+  // They were before the tags here (24 November 2026, asked); since 30 November 2026 (asked) the tags are under the inbox.
   const roots = collsByLatest(collectionTree(collections).roots);
   if (roots.length) {
     seekPanel('colls', KIND_ICONS.coll, 'Collections', `${roots.length} collection${roots.length === 1 ? '' : 's'} · latest ${roots[0].name}`, (det) => {
       const bar = el('div', 'tags seekIn');
       for (const c of roots) { const b = el('button', 'tag', c.name); b.append(el('small', '', ' ' + collCount(c))); b.onclick = () => { closeSeek(); openDoc(collPath(c.id)); }; bar.append(b); }
       det.append(bar);
-    });
-  }
-  // Every tag, as the file list has them (drawGroups: pressing a mark lists what is under it), from the one last added
-  // to; those only Focus Aid's clips give folded apart inside, as in the list.
-  const { general, clips } = tagSplit(tagsShown());
-  const tags = byLatestAdded(general);
-  if (tags.length || clips.length) {
-    const n = tags.length + clips.length, first = tags[0] || byLatestAdded(clips)[0];
-    seekPanel('tags', HASH_SIGN, 'Tags', `${n} tag${n === 1 ? '' : 's'} · latest #${(first.group || first).tag}`, (det) => {
-      const into = (cls) => { const box = el('div', 'sect seekIn' + cls); det.append(box); return box; };
-      if (tags.length) drawGroups(into, drawNow, tags);
-      if (clips.length) drawClipTags(into, drawNow, byLatestAdded(clips));
     });
   }
   if (!seekNow.children.length) seekNow.append(el('div', 'sub', 'Type a file’s name, words in your documents or notes, or #tag.'));
@@ -13205,7 +13213,7 @@ async function catchUpArt() {
   const have = new Set(keys.filter((k) => k.startsWith(mine)));
   // Let go of with the record, not with what opens here: a track removed while another path reads its copy (shed) keeps
   // its artwork for that one (keptArt), and a held track's own is let go of with its hold (letGoHold).
-  for (const k of have) { let p = ''; try { p = decodeURIComponent(k.slice(4)).split('\n')[1] || ''; } catch {} if (!kept.has(p) && !records.has(p)) { await idb.del('docs', k).catch(() => {}); have.delete(k); } }
+  for (const k of have) { let p = ''; try { p = decodeURIComponent(k.slice(4)).split('\n')[1] || ''; } catch {} if (/\.epub$/i.test(p) && bookSet.has(p) && !thumbOff(p) && !gateOf(p)) continue; if (!kept.has(p) && !records.has(p)) { await idb.del('docs', k).catch(() => {}); have.delete(k); } }   // a book's cover is kept for the Books gallery whether or not the book is (keepBookArt: its own budget)
   let made = 0;
   for (const p of [...records]) {
     if (!isAudio(p) || !docOf(p) || gateOf(p) || thumbOff(p)) continue;
@@ -16076,8 +16084,160 @@ function shortHome(article, pane) {
   sw.setAttribute('aria-expanded', !!state.homeFolders);
   sw.onclick = () => { state.homeFolders = !state.homeFolders; save(); showDoc(pane, null, true); };
   foot.append(sw);
+  homeBooks(article, pane);   // the Books gallery, last on the short home (30 November 2026, asked)
   article.append(foot);
   if (state.homeFolders) { addLibrary(article, pane, 'rest'); appendAlike(article, pane); appendBrowse(article, pane, '', frontTile('')); }
+}
+// The Books gallery at the foot of the short home (30 November 2026, asked: "On main page add a Book kind gallery, cards
+// in order of latest read/accessed, tags and collections get cards in the same grid as individual books"; "Books
+// gallery at the bottom of the home page"). One grid: every book of the Books Kind, and a card for each tag and each
+// collection holding any of them, in the order of when last opened on this device (`openedOf`, the book's file; a
+// tag's or a collection's, the latest of its books'), what was never opened after, the latest added first. A tag's or a
+// collection's card shows its book read last (or its newest) and opens its own page. Worked out from the list and this
+// device alone, so it is the same with the hub away; what is locked is in no Kind, tag or collection here.
+// A book's cover kept on this device for the Books gallery (30 November 2026, asked: "Thumbnails of books in the
+// collections/tags always"): as a track's artwork is (keepArt, the `art ` key, read back before it counts), but for any
+// book whose cover was drawn here with the hub in reach, kept or not, so the gallery shows it with the hub away. At
+// most BOOK_ARTS of them, the oldest let go first; let go of when the book's thumbnail is hidden (thumbOff) or the
+// book is gone from the list (catchUpArt keeps them only while the book is there). A small JPEG each, tens of KB.
+const BOOK_ARTS = 400;
+const bookArtTried = new Set();   // kept this visit already (or found kept): not drawn and stored again
+async function keepBookArt(book, url) {
+  if (bookArtTried.has(book) || thumbOff(book) || gateOf(book)) return;
+  bookArtTried.add(book);
+  try {
+    const pic = new Image();
+    pic.src = url;
+    await pic.decode();
+    const c = el('canvas'), w = Math.min(480, pic.naturalWidth || 1);
+    c.width = w;
+    c.height = Math.max(1, Math.round(((pic.naturalHeight || 1) * w) / (pic.naturalWidth || 1)));
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(pic, 0, 0, c.width, c.height);
+    const small = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.82));
+    c.width = c.height = 0;
+    if (!small || !(await keepArt(book, small))) return;
+    // Over the budget: the oldest book covers go (a track's artwork is not counted here: it goes with its track).
+    const mine = 'art ' + encodeURIComponent(config.root + '\n'), keys = ((await idb.keys('docs').catch(() => null)) || []).filter((k) => k.startsWith(mine) && /\.epub$/i.test(decodeURIComponent(k.slice(4))));
+    if (keys.length <= BOOK_ARTS) return;
+    const recs = (await Promise.all(keys.map(async (k) => [k, (await idb.get('docs', k).catch(() => null))?.ts || 0]))).sort((a, b) => a[1] - b[1]);
+    for (const [k] of recs.slice(0, recs.length - BOOK_ARTS)) await idb.del('docs', k).catch(() => {});
+  } catch { /* not drawn: its sign stays, and it is tried again next visit */ }
+}
+// A book's thumbnail for the gallery: the cover kept here first (so with the hub away too), else its own (bookThumb),
+// kept here as it is drawn. '' when it has none that can be had now.
+async function shelfThumb(book) {
+  if (!book || thumbOff(book) || gateOf(book)) return '';
+  const here = await keptArt(book);
+  if (here) { bookArtTried.add(book); return here; }
+  const u = await bookThumb(book).catch(() => '');
+  if (u && net.online) keepBookArt(book, u);
+  return u || '';
+}
+// The first of a group's books, the last read first, that has a thumbnail: a tag's or a collection's card always
+// shows a book's cover where any of its books has one that can be had (SHELF_TRIES at most).
+const SHELF_TRIES = 8;
+async function groupThumb(list) {
+  for (const b of list.slice(0, SHELF_TRIES)) { const u = await shelfThumb(b.book || b.path); if (u) return { b, u }; }
+  return null;
+}
+const HOME_BOOKS = 12;   // cards shown before "show more"
+function bookShelf() {
+  const books = kindItems().get('book') || [];
+  if (!books.length) return [];
+  // A book folded with its copies of the same bytes (step 8b) is every one of them: a collection holding any copy holds
+  // it, and opening any copy is reading it (as kindBody's pathsOf).
+  const pathsOf = (b) => (b.same ? b.same.map((m) => m.book || m.path) : [b.book || b.path]);
+  const added = (b) => Math.max(0, ...(b.pages || []).map((d) => d.changed || 0));
+  const when = (b) => Math.max(0, ...pathsOf(b).map(openedOf));
+  const byPath = new Map(books.flatMap((b) => pathsOf(b).map((p) => [p, b])));
+  const latestOf = (list) => list.reduce((best, b) => (!best || when(b) > when(best) || (when(b) === when(best) && added(b) > added(best)) ? b : best), null);
+  const order = (x, y) => when(y) - when(x) || added(y) - added(x);
+  const group = (extra, list) => { const top = latestOf(list); return { ...extra, n: list.length, top, list: [...list].sort(order), at: when(top), added: added(top) }; };
+  const out = books.map((b) => ({ kind: 'book', b, at: when(b), added: added(b) }));
+  // A tag holds the books under the tags under it too, as its page does (expandTarget): each book is counted up its
+  // tags' parents, once each. Only the tags there are as tags here (tagsShown: a locked one shut here holds nothing).
+  const shown = new Map(tagsShown().map((t) => [t.tag.toLowerCase(), t])), under = new Map();
+  for (const b of books) {
+    const up = new Set();
+    for (const t of itemTags(b)) for (let x = String(t).toLowerCase(); x; x = String(tagParent(x) || '').toLowerCase()) up.add(x);
+    for (const x of up) if (shown.has(x)) (under.get(x) || under.set(x, []).get(x)).push(b);
+  }
+  for (const [x, list] of under) out.push(group({ kind: 'tag', tag: shown.get(x).tag }, list));
+  for (const { c, held } of collsHolding([...byPath.keys()])) {
+    const list = [...new Set([...held].map((p) => byPath.get(p)).filter(Boolean))];
+    if (list.length) out.push(group({ kind: 'collection', c }, list));
+  }
+  const rank = { collection: 0, tag: 1, book: 2 };   // on a tie (the same book read last), the groups before the book
+  return out.sort((x, y) => y.at - x.at || y.added - x.added || rank[x.kind] - rank[y.kind]);
+}
+// A tag's or a collection's card in the gallery: its book's picture, its name, what it is and how many books.
+function shelfCard(e, pane) {
+  const card = el('div', 'thumb book shelfGroup'), sign = el('i'), label = el('b');
+  const tag = e.kind === 'tag', name = tag ? '#' + e.tag : e.c.name, to = tag ? tagPath(e.tag) : collPath(e.c.id);
+  sign.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">${tag ? HASH_SIGN : KIND_ICONS.coll}</svg>`;
+  const mark = el('span', 'kindSign');
+  mark.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">${tag ? HASH_SIGN : KIND_ICONS.coll}</svg>`;
+  const small = el('small', '', `${tag ? 'tag' : 'collection'} · ${countOf(e.n, 'book')}`);
+  small.prepend(mark);
+  label.append(el('span', 'nm', name), small);
+  card.dataset.path = to;
+  card.dataset.holds = e.kind;
+  if (tag) Object.assign(card.dataset, { chip: e.tag, target: '#' + e.tag });   // its menu is the tag's (itemOf); picked, it is the tag (refParts), not a path
+  card.tabIndex = 0;
+  card.setAttribute('role', 'button');
+  card.title = `${name} · ${tag ? 'tag' : 'collection'} · ${countOf(e.n, 'book')}`;
+  card.append(sign, label);
+  card.fill = async () => {   // the picture of its book read last that has one (groupThumb), kept here for the hub away
+    const got = await groupThumb(e.list || [e.top]);
+    if (!got || !card.isConnected || !sign.isConnected) return;
+    sign.replaceWith(thumbImg(got.b.book || got.b.path, got.u));
+  };
+  coverSeen.observe(card);
+  const go = (ev) => openDoc(to, { pane, side: aside(ev) });
+  card.onclick = go;
+  card.onkeydown = (ev) => { if (ev.key === 'Enter' && ev.target === card) go(ev); };
+  return card;
+}
+// A book's own card in the gallery: the card every page has (inboxCard), its picture from shelfThumb (kept here, so
+// with the hub away too), the card's own way only if that finds none.
+function shelfBook(b, pane) {
+  const card = inboxCard(b, pane), theirs = card.fill;
+  if (!theirs) return card;
+  card.fill = async () => {
+    const book = b.book || b.path, u = await shelfThumb(book), sign = card.querySelector(':scope > i');
+    if (u && sign && card.isConnected) { sign.replaceWith(thumbImg(book, u)); return; }
+    if (!u) return theirs();
+  };
+  return card;
+}
+let homeBooksRoom = HOME_BOOKS;   // how many are shown, while the reader is open
+function homeBooks(article, pane) {
+  const all = bookShelf();
+  if (!all.length) return;
+  const box = el('div', 'library home homeBooks'), h = el('h5', '', 'Books'), grid = el('div', 'thumbs shelf');
+  const n = (k) => all.filter((e) => e.kind === k).length, says = [countOf(n('book'), 'book'), n('tag') ? countOf(n('tag'), 'tag') : '', n('collection') ? countOf(n('collection'), 'collection') : ''].filter(Boolean);
+  h.append(el('small', '', ` · ${says.join(', ')}, the last read first`));
+  const page = el('button', 'qlink homeBooksAll', 'the Books page');
+  page.type = 'button';
+  page.dataset.path = kindPath('book');
+  page.onclick = (ev) => openDoc(kindPath('book'), { pane, side: aside(ev) });
+  h.append(' ', page);
+  grid.style.setProperty('--card', cardSize() + 'px');
+  const more = el('button', 'qlink kindMore');
+  more.type = 'button';
+  const draw = () => {
+    grid.replaceChildren(...all.slice(0, homeBooksRoom).map((e) => (e.kind === 'book' ? shelfBook(e.b, pane) : shelfCard(e, pane))));
+    const left = all.length - homeBooksRoom;
+    if (left > 0) more.textContent = `show ${Math.min(HOME_BOOKS, left)} more (${left} left)`; else more.remove();
+  };
+  more.onclick = () => { homeBooksRoom += HOME_BOOKS; draw(); };
+  draw();
+  box.append(h, grid);
+  if (all.length > homeBooksRoom) box.append(more);
+  article.append(box);
 }
 // `part`: 'pins', what is pinned alone (the short home has it); 'rest', everything but that (the folders, as before).
 function addLibrary(article, pane, part = 'all') {
@@ -16354,12 +16514,47 @@ function actsTop(article, acts) {
 // The inbox's page: everything in it, at any depth and of any kind, and whatever else reached the hub in the last two
 // weeks, from any device (uploaded, or changed on the hub's own disk), the latest first (what is still waiting to be
 // sent before all). A file on its own is a card: a picture or a video shows itself, a book or a PDF its cover, and
-// anything else the sign of its kind; pressing it opens it, a sound file plays. Files that came in a folder (an upload,
-// a folder made in the inbox) are one line for the folder instead, closed (inboxGroup): a folder of 300 photos is one
-// entry, not 300 cards. At most 150 entries, and 150 cards in a folder opened.
+// anything else the sign of its kind; pressing it opens it, a sound file plays. What is in a collection or carries a tag
+// is under one line for that collection or tag (inboxSorted, inboxTagGroup; 30 November 2026, asked: "Group by tags and
+// collections cards expandable in Inbox for tagged items, not showing each individual"), open to begin with and showing
+// two rows of its cards, the rest a press away ("collected ones should be collected, auto default expanded
+// collection/tag up to a certain amount of items, enough to fit two rows on the page"); what has neither is a card on
+// its own, never put under its folder ("Loose ones can be loose, not nested together": the lines for folders,
+// `inboxGroup`, are gone from this page since). At most 150 entries, and 150 cards under a line.
 const LATELY = 14 * 86400;   // seconds: what changed on the hub since then is new
 const INBOX_MAX = 150;
 const inboxOpen = new Set();   // the folders opened on the inbox's page, while the reader is open (kept over a re-draw)
+// The collections' and tags' lines closed on the inbox's page, while the reader is open: they are open until closed,
+// so foldPanel is handed this set seen the other way about.
+const inboxShut = new Set(), inboxGroupOpen = { has: (k) => !inboxShut.has(k), add: (k) => inboxShut.delete(k), delete: (k) => inboxShut.add(k) };
+// After an upload, the inbox with what was added marked (30 November 2026, asked: "On upload, always jump to the inbox
+// and highlight the uploaded files"). Files from the "Add files" dialog and folders from "Upload a folder" (one or
+// several), sent, merged into a file the hub had (marked where it is), or held on this device until the hub answers:
+// the main pane goes to the inbox's page (`showUploaded`), a folder they came in is opened there, and their cards and
+// folder lines are marked (`.justAdded`) for ten minutes or until the next upload, the first scrolled into sight once.
+// What is marked is on the page whatever its age (a merged file is the hub's older one) and a held file is too,
+// though it is not in the inbox folder (a folder's files waiting to be sent). A scan, a memo, a clip, a pasted picture
+// and an app's own files are not uploads: they go on as before.
+const UPLOAD_MARK_MS = 10 * 60 * 1000;
+let justAdded = { paths: new Set(), at: 0, scrolled: true };
+const wasJustAdded = (p) => Date.now() - justAdded.at < UPLOAD_MARK_MS && justAdded.paths.has(p);
+async function showUploaded(paths) {
+  paths = paths.filter(Boolean);
+  if (!paths.length) return;
+  justAdded = { paths: new Set(paths), at: Date.now(), scrolled: false };
+  for (const p of paths) { const f = inboxFolderOf(p); if (f) inboxOpen.add(f); }
+  if (!docOf(INBOX + '/')) return;   // a locked inbox, or none: nowhere to go
+  const already = state.panes[0]?.active === INBOX + '/';
+  await openDoc(INBOX + '/', { pane: 0 });
+  if (already) showDoc(0, null, true);
+}
+// Where files marked went on their way (renamed, or merged into the hub's copy): marked there too, and the inbox drawn again.
+function uploadedWent(paths) {
+  const more = paths.filter((p) => p && !justAdded.paths.has(p));
+  if (!more.length || Date.now() - justAdded.at >= UPLOAD_MARK_MS) return;
+  for (const p of more) { justAdded.paths.add(p); const f = inboxFolderOf(p); if (f) inboxOpen.add(f); }
+  for (const [i, p] of state.panes.entries()) if (p.active === INBOX + '/') showDoc(i, null, true);
+}
 // The folder a file in the inbox's list came in: under inbox/, the folder at its first level; elsewhere, the folder
 // at the top of the workspace. '' for a file on its own (at the top of the inbox, or of the workspace).
 function inboxFolderOf(p) {
@@ -16371,21 +16566,19 @@ function inboxBody(article, pane, folder) {
   const when = (d) => (d.book ? Math.max(...d.pages.map((p) => p.changed || 0)) : isPending(d.path) ? Number.MAX_VALUE : d.changed || 0);
   const since = Date.now() / 1000 - LATELY;
   const newest = sortFor('inbox').desc;
-  const all = asItems(docs.filter((d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since) && !isFront(d.path) && !d.front && !d.made && !d.gallery && inView(d)))
+  const all = asItems(docs.filter((d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since || isPending(d.path) || wasJustAdded(d.path)) && !isFront(d.path) && !d.front && !d.made && !d.gallery && inView(d)))
     .sort((a, b) => when(b) - when(a));
-  // Into entries: a file on its own, or a folder with two or more of the files in it (one alone stays a card).
-  const byFolder = new Map();
-  for (const d of all) { const f = inboxFolderOf(d.book || d.path); if (f) (byFolder.get(f) || byFolder.set(f, []).get(f)).push(d); }
-  const entries = [], placed = new Set();
+  // Into entries: a collection's or a tag's line where the latest of its things is, or a file on its own.
+  const entries = [], placed = new Set(), under = inboxSorted(all);
   for (const d of all) {
-    const f = inboxFolderOf(d.book || d.path), group = f && byFolder.get(f);
-    if (group && group.length > 1) { if (!placed.has(f)) { placed.add(f); entries.push({ folder: f, items: group }); } }
-    else entries.push({ item: d });
+    const g = under.get(d);
+    if (g) { if (!placed.has(g.key)) { placed.add(g.key); entries.push({ group: g }); } continue; }
+    entries.push({ item: d });
   }
   entries.splice(INBOX_MAX);   // the 150 latest, shown either way round
-  if (!newest) { entries.reverse(); for (const e of entries) if (e.items) e.items = [...e.items].reverse(); }
-  article.append(el('p', 'sub', `What is in the inbox, and whatever reached the hub in the last two weeks, from any device: ${newest ? 'the latest' : 'the oldest'} first. What came in a folder is under the folder.`));
-  const away = asideShown.on ? 0 : asItems(docs.filter((d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since) && !isFront(d.path) && !d.front && !d.made && !d.gallery && putAway(d.path))).length;
+  if (!newest) { entries.reverse(); for (const e of entries) if (e.group) e.group = { ...e.group, items: [...e.group.items].reverse() }; }
+  article.append(el('p', 'sub', `What is in the inbox, and whatever reached the hub in the last two weeks, from any device: ${newest ? 'the latest' : 'the oldest'} first. What is in a collection or carries a tag is under it.`));
+  const away = asideShown.on ? 0 : asItems(docs.filter((d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since || isPending(d.path) || wasJustAdded(d.path)) && !isFront(d.path) && !d.front && !d.made && !d.gallery && putAway(d.path))).length;
   if (away) article.append(asideNote(away, () => showDoc(pane, null, true)));
   if (!entries.length) { article.append(el('p', 'empty', 'Nothing here yet. What is added with “add files”, or anywhere from any device, shows here.')); return; }
   // One bar over it all, staying in sight as it scrolls: the order, and the size of the cards (marked as the page's own
@@ -16394,13 +16587,106 @@ function inboxBody(article, pane, folder) {
   if (all.length > 1) bar.append(sortToggle('inbox', () => showDoc(pane, null, true)));
   bar.append(sizeSlider(' auto'));
   article.append(bar);
-  // Files on their own one after another share a run of cards; a folder breaks the run with its line.
+  // Files on their own one after another share a run of cards; a collection's or a tag's line breaks the run.
   let grid = null;
   for (const e of entries) {
-    if (e.folder) { grid = null; article.append(inboxGroup(e.folder, e.items, pane, when)); continue; }
+    if (e.group) { grid = null; article.append(inboxTagGroup(e.group, pane, when, article)); continue; }
     if (!grid) { grid = el('div', 'thumbs'); grid.style.setProperty('--card', cardSize() + 'px'); article.append(grid); }
     grid.append(inboxCard(e.item, pane));
   }
+  // The first of what was just added brought into sight, once (showUploaded); a redraw after leaves the scroll as it is.
+  if (!justAdded.scrolled && justAdded.paths.size) {
+    justAdded.scrolled = true;
+    requestAnimationFrame(() => article.querySelector('.justAdded')?.scrollIntoView({ block: 'center' }));
+  }
+}
+// Which collection or tag each thing on the inbox's page goes under (30 November 2026, asked): a Map from the item to
+// its group `{ key, coll | tag, items }`, the items in the page's order; what has neither is not in it. Each thing goes
+// under one group only, so nothing is shown twice: a collection before a tag (collections are the neat groupings: REVIEW.md
+// 197), the one holding most of the page's things first (collsHolding; the one last added to among equals); else the
+// tag it carries that most of the page's things carry, the deeper one among equals, then by name. A locked collection
+// holds nothing here (membersIn), and a tag shut on this device is not one (tagShut): what only they hold stays a card.
+// A group of one is still a line: a tagged thing is never a card of its own here.
+function inboxSorted(all) {
+  const out = new Map(), keyOf = (d) => d.book || d.path;
+  if (!all.length) return out;
+  const colls = collsHolding(all.map(keyOf)), names = new Map(tagsShown().map((t) => [t.tag.toLowerCase(), t.tag]));
+  const tagsOf = new Map(), count = new Map();
+  for (const d of all) {
+    if (colls.some(({ held }) => held.has(keyOf(d)))) continue;
+    const ts = [...docTags(keyOf(d))].filter((t) => names.has(t) && !tagShut(t));
+    tagsOf.set(d, ts);
+    for (const t of ts) count.set(t, (count.get(t) || 0) + 1);
+  }
+  const depth = (t) => t.split(':').length, made = new Map();
+  const put = (d, key, what) => { const g = made.get(key) || made.set(key, { key, ...what, items: [] }).get(key); g.items.push(d); out.set(d, g); };
+  for (const d of all) {
+    const c = colls.find(({ held }) => held.has(keyOf(d)))?.c;
+    if (c) { put(d, 'coll:' + c.id, { coll: c }); continue; }
+    const ts = tagsOf.get(d) || [];
+    if (!ts.length) continue;
+    const t = ts.sort((a, b) => count.get(b) - count.get(a) || depth(b) - depth(a) || a.localeCompare(b))[0];
+    put(d, '#' + t, { tag: names.get(t) });
+  }
+  return out;
+}
+// What was added lately (the uploads' thread: `wasJustAdded`, beside `inboxOpen`), where that is in the reader.
+const inboxJustAdded = (d) => typeof wasJustAdded === 'function' && (wasJustAdded(d.path) || !!d.book && d.pages?.some((p) => wasJustAdded(p.path)));
+// A collection or a tag on the inbox's page: its picture, its name, how many of the page's things are under it and when
+// the latest came, and "open" to its own page; opened, those things as small cards (kindCards: a collection's with
+// data-in-coll and data-item, so their menus end with "Remove from collection"; a tag's with the way out from under
+// it, where the thing was put under it itself). Open to begin with, until closed (inboxGroupOpen), and again by itself
+// while it holds something just added; opened, two rows of cards, as many as the page's width holds at the size the
+// slider gives (INBOX_ROWS, inboxCols), and "show N more" for the rest. `article`: the page, whose width is measured.
+const INBOX_ROWS = 2;
+// How many of the small cards (`.thumbs.inner`: columns of max(40px, card × .85 − 20px), 6px apart, inside a line's
+// 8px on each side) stand side by side across `article`; 4 where it is not laid out (a pane out of sight).
+function inboxCols(article) {
+  const w = (article?.clientWidth || 0) - 2 * 8 - 2, col = Math.max(40, cardSize() * 0.85 - 20);
+  return w > 0 ? Math.max(1, Math.floor((w + 6) / (col + 6))) : 4;
+}
+function inboxTagGroup(g, pane, when, article) {
+  const items = g.items, c = g.coll, tag = g.tag;
+  const latest = Math.max(...items.map((d) => (when(d) === Number.MAX_VALUE ? Date.now() / 1000 : when(d))));
+  const waiting = items.filter((d) => isPending(d.path)).length, fresh = items.filter(inboxJustAdded).length;
+  if (fresh) inboxShut.delete(g.key);
+  const sub = (c ? 'Collection · ' : '') + countOf(items.length, 'thing') + (waiting ? `, ${waiting} waiting to be sent` : latest > 0 ? ` · latest ${agoSaid(latest * 1000).replace(/ \(.*\)$/, '')}` : '') + (fresh ? ` · ${fresh} just added` : '');
+  const own = !c && groups.find((x) => x.tag.toLowerCase() === tag.toLowerCase());
+  const det = foldPanel({
+    key: g.key, opened: inboxGroupOpen, data: c ? { path: collPath(c.id) } : { chip: tag },
+    sign: c ? KIND_ICONS.coll : HASH_SIGN, cover: () => (c ? collCoverUrl(c.id) : tagCoverUrl(tag)),
+    name: c ? c.name : '#' + tag, sub,
+    go: (e) => openDoc(c ? collPath(c.id) : tagPath(tag), { pane, side: e.metaKey || e.ctrlKey || e.altKey }),
+    goTitle: c ? 'Open the collection’s own page: everything in it' : 'Open the tag’s own page: everything carrying it',
+    fill: (d) => {
+      // A tag's own items by path: the way out from under it, on a card put under it itself (not one carrying it through
+      // its folder, its front matter or a collection: there is nothing of it to take out there).
+      const at = new Map();
+      for (const it of own?.items || []) { let p; try { p = decodeURIComponent(it.target); } catch { continue; } at.set(p, it); }
+      if (c) d.dataset.inColl = c.id;   // each card's menu: "Remove from collection" (collectionOut), by its `data-item`
+      const grid = innerGrid(), most = Math.min(items.length, INBOX_MAX), first = Math.min(most, inboxCols(article) * INBOX_ROWS);
+      const cards = (from, to) => {
+        for (const x of items.slice(from, to)) {
+          const card = inboxCard(x, pane), p = x.book || x.path, it = at.get(p);
+          if (c) card.dataset.item = encPath(p);
+          else if (it) Object.assign(card.dataset, { target: it.target, tag: own.tag, label: it.label || '' });
+          grid.append(card);
+        }
+      };
+      cards(0, first);
+      panelRest(d, grid, items.length);
+      if (first < most) {   // the rest, at a press, in the same run of cards (what is past INBOX_MAX is on its own page)
+        const more = el('button', 'qlink kindMore inboxMore', `show ${most - first} more`);
+        more.type = 'button';
+        more.onclick = () => { cards(first, most); more.remove(); };
+        grid.after(more);
+      }
+    },
+  });
+  det.classList.add('inboxGroupOf');
+  if (fresh) det.classList.add('justAdded');
+  det.title = c ? `Collection: ${c.name}` : '#' + tag;
+  return det;
 }
 // A panel that opens where it is (the inbox's folders, 12 November 2026; the front page's folders and collections, 14
 // November 2026, asked): one line, closed, with a picture or a sign, a name, a line under it, an "open" button to the
@@ -16445,35 +16731,6 @@ function foldPanel({ key, opened, sign, cover, name, sub, go, goTitle, extras = 
   return det;
 }
 const FOLDER_SIGN = '<path d="M3 6h6l2 2h10v12H3z"/>';
-// A folder on the inbox's page: its picture (artOf) or sign, its name, how many of its files are listed and when the
-// latest came, and a button to its own page. Opened, its files as cards.
-function inboxGroup(folder, items, pane, when) {
-  const art = artOf(folder);
-  const latest = Math.max(...items.map((d) => (when(d) === Number.MAX_VALUE ? Date.now() / 1000 : when(d))));
-  const waiting = items.filter((d) => isPending(d.path)).length;
-  const page = pageOf(folder);
-  return foldPanel({
-    key: folder, opened: inboxOpen, sign: FOLDER_SIGN, data: { folder },
-    // The picture right in the folder (artOf), else whatever stands for the folder elsewhere (folderCoverUrl: a picture
-    // deeper in it, a song's artwork, a book's or PDF's cover, a document drawn small), so a folder that came with no
-    // picture at its top no longer shows only the sign.
-    cover: async () => {
-      if (thumbOff(folder + '/')) return '';
-      const u = art && !thumbOff(art) ? await (net.online ? mediaSrc(art) : keptUrl(art)).catch(() => '') : '';
-      return u || folderCoverUrl(folder);
-    },
-    name: folder.startsWith(INBOX + '/') ? givenName(folder) : lineName(folder),
-    sub: `${items.length} file${items.length === 1 ? '' : 's'}` + (waiting ? `, ${waiting} waiting to be sent` : latest > 0 ? ` · latest ${agoSaid(latest * 1000).replace(/ \(.*\)$/, '')}` : ''),
-    go: page ? (e) => openDoc(page, { pane, side: e.metaKey || e.ctrlKey || e.altKey }) : null,
-    goTitle: 'Open the folder’s own page: everything in it',
-    fill: (det) => {
-      const grid = innerGrid();   // inside the folder opened out: smaller than the page's own cards
-      for (const d of items.slice(0, INBOX_MAX)) grid.append(inboxCard(d, pane, folder));
-      det.append(grid);
-      if (items.length > INBOX_MAX) det.append(el('p', 'sub', `The ${INBOX_MAX} ${sortFor('inbox').desc ? 'latest' : 'oldest'} of ${items.length}; the rest are on the folder’s own page.`));
-    },
-  });
-}
 // ---- the front page's panels (14 November 2026, asked: "the expandable folder panels of the inbox, on the home page") --
 // Every folder at the top of the workspace and every collection is such a panel in the library: closed, one line; opened,
 // what is in it as cards smaller than a page's own (innerGrid): a folder's folders, then its own files and books; a
@@ -16562,6 +16819,7 @@ function inboxCard(d, pane, within = '') {
   t.tabIndex = 0;
   t.setAttribute('role', 'button');
   t.title = p + (isPending(p) ? '\nwaiting to be sent' : '');
+  if (wasJustAdded(p) || (d.book && d.pages?.some((x) => wasJustAdded(x.path)))) { t.classList.add('justAdded'); t.title += '\njust added'; }   // showUploaded
   const off = thumbOff(d.book || p);   // its thumbnail hidden: the sign of its kind, and nothing fetched for it
   if (isImage(p) && !off) { const img = el('img'); img.loading = 'lazy'; img.alt = ''; img.onload = () => shapeCard(img); mediaSrc(p).then((src) => { img.src = src; }); t.append(img); }
   else if (isVideo(p) && playable(p) && !off) { const still = videoThumb(p); still.addEventListener('loadedmetadata', () => shapeCard(still)); t.append(still); }
@@ -16778,7 +17036,7 @@ itemDots.setAttribute('aria-label', itemDots.title);
 document.body.append(itemDots);
 itemDots.addEventListener('mouseleave', peekOff);
 let dotsFor = null;   // the element the ⋯ is over
-function closeItemMenu() { itemMenu.hidden = true; itemMenu.replaceChildren(); if (!document.querySelector('#side:hover, #itemDots:hover')) document.body.classList.remove('side-peek'); }   // a peek kept for the menu (peekOff) goes with it
+function closeItemMenu() { itemMenu.hidden = true; itemMenu.replaceChildren(); menuSource(null); if (!document.querySelector('#side:hover, #itemDots:hover')) document.body.classList.remove('side-peek'); }   // a peek kept for the menu (peekOff) goes with it
 // "Open" (14 November 2026, asked: "open (its page) should be one of the first most prominent options"): what opening an
 // item does, its own page in the pane where the reader is, as a tap on its line would. Every menu of an item that has a
 // page begins with it (itemActions), drawn as the menu's main line (showMenu), and a phone's selecting bar offers it as
@@ -17037,6 +17295,7 @@ function collectionOut(it) {
 function showMenu(acts, x, y) {
   if (!acts.length) return;
   menuAt = { x, y };
+  menuSource(null);
   itemMenu.replaceChildren(...acts.map(([label, go, ask, why], i) => {
     const b = el('button', i === 0 && label === OPEN ? 'main' : '', label);   // "Open", first, stands out
     b.type = 'button';
@@ -17052,6 +17311,30 @@ function showMenu(acts, x, y) {
   itemMenu.style.top = Math.max(8, Math.min(y, innerHeight - h - 8)) + 'px';
   itemMenu.querySelector('button:not(:disabled)')?.focus();
 }
+// Where a menu came from, marked while it is up (30 November 2026, asked: "put the + sign glowing behind/at the source
+// point of the context menu to make it clear what it is"): the button it came from glows (`.menuSrc`); with that button
+// out of sight (⌘I with the list shut: the menu in the middle) the menu carries a glowing "+" at its corner (`.fromAdd`).
+function menuSource(btn, off) {
+  document.querySelectorAll('.menuSrc').forEach((b) => b.classList.remove('menuSrc'));
+  itemMenu.classList.remove('fromAdd');
+  if (!btn || itemMenu.hidden) return;
+  if (off) itemMenu.classList.add('fromAdd'); else btn.classList.add('menuSrc');
+}
+// Its lines by the keys (30 November 2026, asked: "after Cmd I, arrow keys should navigate the upload context menu"):
+// ↑ ↓ (and ← →) from line to line, round at the ends, Home and End; greyed lines are passed over; Enter and Space are
+// the focused button's own.
+itemMenu.addEventListener('keydown', (e) => {
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key], end = { Home: 'first', End: 'last' }[e.key];
+  if (!step && !end) return;
+  const btns = [...itemMenu.querySelectorAll('button:not(:disabled)')];
+  if (!btns.length) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const at = btns.indexOf(document.activeElement);
+  const to = end === 'first' ? 0 : end === 'last' ? btns.length - 1 : at < 0 ? (step > 0 ? 0 : btns.length - 1) : (at + step + btns.length) % btns.length;
+  btns[to].focus();
+});
 // The context menu on a computer; the ⋯ that follows the pointer; a long press on a touch screen.
 document.addEventListener('contextmenu', (e) => {
   if (e.target.closest('input, textarea, [contenteditable]')) return;   // a box of text has the browser's own menu
@@ -23629,6 +23912,7 @@ newBtn.onclick = () => {
   const b = newBtn.getBoundingClientRect(), r = b.width && b.right > 0 && b.left < innerWidth && b.bottom > 0 && b.top < innerHeight ? b : { left: innerWidth / 2 - 110, top: innerHeight / 3, bottom: innerHeight / 3 };   // out of sight (the list shut; ⌘I): the middle
   showMenu([['Add files…', () => pickFiles()], ['Scan pages…', () => openScan()], ['Record a voice memo…', () => openMemo()], ['Write a clip…', () => openClip()], ['Upload a folder…', () => $('uploadBtn').click()], ['Make a tag…', () => startPick()],
     ['Capture a page…', () => goOutside(captureAddress())]], r.left, r.bottom > innerHeight - 320 ? r.top - 290 : r.bottom + 4);
+  menuSource(newBtn, r !== b);   // the "+" glows while its menu is up; out of sight, the menu carries the "+"
 };
 groupBtn.before(newBtn);
 // The quick memo (ORGANIZATION.md, step 6): one press records at once, in the same recorder as the menu's.
@@ -27026,6 +27310,15 @@ function runKey(id) {
     case 'closeRight': return closeRightPane();
     case 'memo': return openMemo({ now: true });   // as the quick memo's microphone (#quickMemoBtn)
     case 'add': if (!pick.on) newBtn.click(); return;   // the "+" menu, where the "+" is, or in the middle when it is out of sight
+    // ⌘⇧I and ⌘⇧H (30 November 2026, asked): the Inbox's page and the front page, in the pane in focus, as the inbox's
+    // line and the hub's name open them; the search put away first when it is up (as its own "Inbox" line does).
+    case 'inbox': case 'home': {
+      const to = id === 'inbox' ? (docOf(INBOX + '/') ? INBOX + '/' : '') : config.front || '';
+      if (!to) return sayHere(id === 'inbox' ? 'No inbox here: nothing has been added yet, or it is locked.' : 'This workspace has no front page.');
+      if (seekOn() && !seekEl.hidden) closeSeek();
+      if (phone.matches) drawer(null);
+      return openDoc(to, { pane: state.active });
+    }
     case 'focusMain': return focusPane(0);
     case 'focusRight': return focusPane(1);
     case 'help': if (keysShown()) return closeGate(); if (!gateOpen()) showKeys(); return;

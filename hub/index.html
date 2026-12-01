@@ -1521,6 +1521,9 @@
   details.inboxFolder > summary::after { content: '\203A'; flex: none; margin-left: 2px; font: 600 22px/1 var(--head); color: var(--muted); transition: transform .15s; }
   details.inboxFolder[open] > summary::after { transform: rotate(90deg); }
   details.inboxFolder > summary:hover, details.inboxFolder > summary:focus-visible { background: var(--shade); border-radius: var(--r-box); }
+  /* What was just uploaded, on the inbox's page (showUploaded in app.js): ringed in the accent, where one is. */
+  .thumb.justAdded { outline: 2px solid var(--accent); outline-offset: 2px; }
+  details.inboxFolder.justAdded { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
   details.inboxFolder .fpic { flex: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border-radius: var(--r-ctl); background: var(--shade); color: var(--accent); overflow: hidden; }
   details.inboxFolder .fpic svg { width: 26px; height: 26px; }
   details.inboxFolder .fpic img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -1529,6 +1532,7 @@
   details.inboxFolder .fwords small { font: var(--fs-xs, 12px) var(--head); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   details.inboxFolder .fopen { flex: none; min-height: 32px; padding: 4px 10px; font: 12px var(--head); }
   details.inboxFolder > .thumbs { padding: 8px 8px 0; }
+  details.inboxFolder > .inboxMore { margin: 0 8px 8px; }   /* "show N more" under a collection's or a tag's two rows on the inbox's page */
   /* The same panel on the front page (a folder, a collection: folderPanel, collectionPanel in app.js): its keep and play
      buttons in the line, after "open"; a collection's tags under its cards. */
   details.inboxFolder > summary > :is(.keepB, .playB) { flex: none; width: 40px; height: 40px; padding: 10px; border-radius: 50%; }
@@ -1635,6 +1639,16 @@
   .folderTiles .thumb.lying :is(.keepB, .playB) { position: static; flex: none; }
   .folderTiles .kindSign { display: inline-block; width: 14px; height: 14px; margin-right: 4px; vertical-align: -2px; }
   .folderTiles .kindSign svg { display: block; width: 100%; height: 100%; }
+  /* The Books gallery at the foot of the short home (shortHome → homeBooks): books, tags and collections in one grid;
+     a tag's or a collection's card is a book's card with a second edge behind it, a pile, and its sign by its count. */
+  .thumbs.shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(var(--card, 150px), 46%), 1fr)); gap: 8px; align-items: start; }   /* in rows, so the order reads across */
+  .thumbs.shelf > .thumb { margin: 0; }
+  .thumbs.shelf .kindSign { display: inline-block; width: 12px; height: 12px; margin-right: 4px; vertical-align: -2px; }
+  .thumbs.shelf .kindSign svg { display: block; width: 100%; height: 100%; }
+  .thumb.shelfGroup { box-shadow: 4px 4px 0 -1px var(--paper), 4px 4px 0 0 var(--rule); }
+  .thumb.shelfGroup b .nm { display: block; overflow: hidden; text-overflow: ellipsis; }
+  .thumb.shelfGroup b small { display: block; color: var(--muted); }
+  .library h5 .homeBooksAll { letter-spacing: 0; text-transform: none; }
   .md .panels.collTags { margin: 14px 0 0; }   /* a collection's tags, each a panel under its items */
   @media (max-width: 560px) { table.files .kind, table.files .when { display: none; } table.files .dlB, table.files .dl .keepB { width: 36px; height: 36px; padding: 8px; } }
   .library .cardSize { margin: 0 0 6px; }
@@ -1876,6 +1890,12 @@
   .linksAsk .fly small { display: inline-block; width: 3.6em; color: var(--muted); }
   #itemMenu { position: fixed; z-index: 40; display: flex; flex-direction: column; min-width: 220px; max-width: min(320px, calc(100vw - 16px)); padding: 4px; border: 1px solid var(--rule); border-radius: var(--r-card); background: var(--paper); box-shadow: 0 6px 24px rgba(0, 0, 0, .18); }
   #itemMenu[hidden] { display: none; }
+  /* Where a menu came from (30 November 2026, asked; menuSource in app.js): the "+" glows while its menu is up, or, out of
+     sight, the menu carries a glowing "+" at its corner. The accent marks where one is, as it does elsewhere. */
+  .menuSrc { position: relative; z-index: 41; color: var(--accent); box-shadow: 0 0 0 2px var(--accent), 0 0 14px 2px color-mix(in srgb, var(--accent) 60%, transparent); border-radius: 50%; }
+  #itemMenu.fromAdd::before { content: '+'; position: absolute; top: -14px; left: -14px; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; background: var(--paper); color: var(--accent); font: 700 20px/1 var(--head); box-shadow: 0 0 0 2px var(--accent), 0 0 14px 2px color-mix(in srgb, var(--accent) 60%, transparent); pointer-events: none; }
+  @media (prefers-reduced-motion: no-preference) { .menuSrc, #itemMenu.fromAdd::before { animation: srcGlow 1.6s ease-in-out infinite alternate; } }
+  @keyframes srcGlow { from { box-shadow: 0 0 0 2px var(--accent), 0 0 6px 0 color-mix(in srgb, var(--accent) 40%, transparent); } to { box-shadow: 0 0 0 2px var(--accent), 0 0 16px 4px color-mix(in srgb, var(--accent) 70%, transparent); } }
   #linkFly { position: fixed; z-index: 41; display: flex; gap: 2px; padding: 4px; border: 1px solid var(--rule); border-radius: var(--r-ctl); background: var(--paper); color: var(--ink); box-shadow: 0 6px 24px rgba(0, 0, 0, .18); }
   #linkFly[hidden] { display: none; }
   #linkFly button { padding: 8px 10px; border: 0; border-radius: var(--r-ctl); background: none; color: inherit; font: 14px var(--head); cursor: pointer; }
