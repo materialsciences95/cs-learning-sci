@@ -10991,7 +10991,7 @@ function drawPlayer(box) {
     if (queue.length) qHead.append(clearQBtn());
     box.append(qHead);
     if (!queue.length) {
-      const none = el('p', 'qnone', 'Nothing queued, so the player goes through every track. Press the queue button on a track or a video to line it up.');
+      const none = el('p', 'qnone', 'Nothing queued, so the player goes through every track. Press the queue button on a track to line it up (videos have a queue of their own).');
       if (cleared) none.prepend('Queue cleared. ', undoQBtn(), ' ');
       box.append(none);
     }
