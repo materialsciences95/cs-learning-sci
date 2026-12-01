@@ -26,7 +26,7 @@
       "suite": "offline",
       "check": "seek",
       "since": "2026-11-29",
-      "seen": "[search panels] search panels: page.waitForFunction: Timeout 20000ms exceeded (both, and as an iPhone)",
+      "seen": "[search panels] search panels: page.waitForFunction: Timeout 20000ms exceeded (as a computer and as an iPhone); fails run alone too",
       "where": "test/offline.mjs, seekOff"
     },
     {
@@ -40,7 +40,7 @@
       "suite": "offline",
       "check": "held",
       "since": "2026-11-29",
-      "seen": "[one copy for the same bytes] and the second, from the same copy  [{\"now\":\"early.wav\",\"time\":\"0:00 / 0:02\"}]",
+      "seen": "[one copy for the same bytes] and the second, from the same copy: the player stays at 0:00 of early.wav (as a computer and as an iPhone); fails run alone too",
       "where": "test/offline.mjs, heldOff"
     },
     {
@@ -54,8 +54,8 @@
       "suite": "browser",
       "check": "moments",
       "since": "2026-11-29",
-      "seen": "page.waitForFunction: Timeout 8000ms exceeded (line 248 < 2056)",
-      "where": "test/browser.mjs"
+      "seen": "locator.click: Timeout 30000ms waiting for '#flyout .mg-fl-sw' (line 2043); fails run alone too",
+      "where": "test/browser.mjs, the check's first lines"
     },
     {
       "suite": "browser",
