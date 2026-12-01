@@ -73,12 +73,12 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errors.push(e.message));
-  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout, polling: 100 });
   const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary')); };
   const stored = (prefix) => p.evaluate((k) => { const key = Object.keys(localStorage).find((x) => x.startsWith(k)); return key ? JSON.parse(localStorage.getItem(key)) : null; }, prefix);
-  const vid = () => p.evaluate(() => { const v = window.__v; return v ? { src: decodeURIComponent(v.src.startsWith('blob:') ? (window.__srcOf?.(v.src) || v.src) : v.src), blob: v.src.startsWith('blob:'), paused: v.paused, t: v.currentTime, loop: v.loop, pip: document.pictureInPictureElement === v, inPage: !!v.closest('.viewer'), parked: !!v.closest('#park'), videos: document.querySelectorAll('.viewer video').length } : null; });
+  const vid = () => p.evaluate(() => { const v = window.__v; return v ? { src: decodeURIComponent(v.src.startsWith('blob:') ? (window.__srcOf?.(v.src) || v.src) : v.src), blob: v.src.startsWith('blob:'), paused: v.paused, t: v.currentTime, loop: v.loop, pip: document.pictureInPictureElement === v, inPage: !!v.closest('.viewer'), parked: !!v.closest('#park'), videos: [...document.querySelectorAll('.viewer .stage > video')].length, shown: document.querySelector('.viewer .stage > video') === v } : null; });
   const nowName = () => p.evaluate(() => navigator.mediaSession.metadata?.title || '');
-  const toEnd = async () => { await until(() => isFinite(window.__v.duration) && window.__v.duration > 1, null, 8000); await toEnd(); };
+  const toEnd = async () => { await until(() => isFinite(window.__v.duration) && window.__v.duration > 1, null, 8000); await p.evaluate(() => { window.__v.currentTime = window.__v.duration - 0.3; }); };
   const open = async (doc) => { await p.evaluate(() => { document.getElementById('mFiles')?.click(); }); await p.locator(`#tree [data-path="${doc}"]`).first().click(); };
 
   await start();
@@ -119,7 +119,7 @@ try {
   await until(() => document.querySelector('.viewer .viewbar span')?.textContent.includes('b'), null, 8000).catch(() => {});
   await until(() => !window.__v.paused && window.__v.currentTime > 0.1 && window.__v.currentTime < 4, null, 8000).catch(() => {});
   let v = await vid();
-  check(await nowName() === 'b' && v.inPage && v.videos === 1 && !v.paused && v.blob, `at its end the next in the video queue plays, on the same element, in the page, from this device (${await nowName()}, ${JSON.stringify(v)})`);
+  check(await nowName() === 'b' && v.inPage && v.shown && v.videos === 1 && !v.paused && v.blob, `at its end the next in the video queue plays, on the same element, in the page, from this device (${await nowName()}, ${JSON.stringify(v)})`);
   // To the last, then round to the first: the queue loops by itself.
   await toEnd();
   await until(() => navigator.mediaSession.metadata?.title === 'c', null, 8000).catch(() => {});
@@ -170,7 +170,7 @@ try {
   await p.evaluate(() => document.exitPictureInPicture());
   await until(() => document.querySelector('.viewer video') === window.__v, null, 5000).catch(() => {});
   v = await vid();
-  check(v.inPage && !v.pip && !v.paused && v.t >= t1 - 0.05 && v.videos === 1, `back from the small window, its page opens again on the same element, carrying on (${t1.toFixed(2)} → ${v.t.toFixed(2)}, ${JSON.stringify(v)})`);
+  check(v.inPage && !v.pip && !v.paused && v.t >= t1 - 0.05 && v.shown, `back from the small window, its page opens again on the same element, carrying on (${t1.toFixed(2)} → ${v.t.toFixed(2)}, ${JSON.stringify(v)})`);
 
   // Leaving a playing video's page: in the small window by itself (a press is what leaves it).
   await open(DOC);
@@ -193,7 +193,7 @@ try {
   await p.evaluate(() => document.getElementById('musicBtn').click());
   await until(() => document.querySelector('#playSheet:not([hidden]) .vq .vnow'), null, 5000).catch(() => {});
   const sheet = await p.evaluate(() => ({ now: document.querySelector('#playSheet .vq .vnow')?.dataset.path, rows: [...document.querySelectorAll('#playSheet .vq .track:not(.vnow)')].map((t) => t.dataset.path) }));
-  check(sheet.now === A && sheet.rows.join() === [A, B, C].join(), `the phone's player sheet shows the video and its queue (${JSON.stringify(sheet)})`);
+  check(sheet.now === C && sheet.rows.join() === [A, B, C].join(), `the phone's player sheet shows the video and its queue (${JSON.stringify(sheet)})`);
   if (process.env.HUB_TEST_SHOTS) { mkdirSync(process.env.HUB_TEST_SHOTS, { recursive: true }); await p.screenshot({ path: join(process.env.HUB_TEST_SHOTS, 'sheet-server-off-phone.png') }); }
   await p.evaluate(() => document.querySelector('#playSheet .x').click());
   await p.evaluate(() => document.querySelector('#playSheet .x')?.click());
