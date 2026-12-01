@@ -185,11 +185,11 @@ function withoutFront(md) {
   }
   return md;   // never closed: a rule, then the document
 }
-function safeHtml(markdown) {
+function safeHtml(markdown, { html = false } = {}) {   // `html`: the text is HTML already (a Word document's), not markdown
   const box = document.createElement('template');
   // `[words](ann:<id>)`, a link to a note by its id (a piece published from Writings cites so), as a note's text is
   // read (forMarkdown): the cleaning would drop the scheme; onDocClick follows it.
-  box.innerHTML = DOMPurify.sanitize(marked.parse(forMarkdown(markdown)), CLEAN);
+  box.innerHTML = DOMPurify.sanitize(html ? markdown : marked.parse(forMarkdown(markdown)), CLEAN);
   // Pictures and media on other sites are not fetched: loading them would tell
   // that site what you are reading. A link is left in their place.
   for (const m of box.content.querySelectorAll('img, video, audio, source, track')) {
@@ -241,6 +241,10 @@ const isAudio = (path) => /\.(mp3|m4a|wav|ogg|weba|aiff?|flac|aac|opus|oga)$/i.t
 const isMedia = (path) => isImage(path) || isVideo(path) || isAudio(path);
 const isPdf = (path) => /\.pdf$/i.test(path);
 const isBinary = (path) => isMedia(path) || isPdf(path);   // kept on the device as the file itself, not as text
+// A Word document (1 December 2026, asked): the server makes it HTML (/api/doc; server-cpp/src/docx.hpp), and the reader
+// draws that as it draws a markdown document, in its own column, so highlights, notes, find and the outline are the
+// same; kept on a device as that HTML, its pictures ("<name>.docx/word/media/…", sent from inside it) kept beside it.
+const isWord = (path) => /\.docx$/i.test(path);
 // Source code, by the file's name: what the server lists as code (CODE_EXT in hub.cpp), and the build files it lists too.
 const SOURCE = /\.(c|h|cpp|hpp|cc|cxx|hh|py|pyi|js|mjs|cjs|jsx|ts|tsx|rs|go|java|kt|kts|swift|m|mm|rb|php|cs|fs|scala|lua|sh|bash|zsh|fish|ps1|bat|sql|r|pl|hs|ml|mli|ex|exs|erl|clj|cljs|dart|zig|nim|jl|vue|svelte|astro|css|scss|sass|less|yaml|yml|toml|ini|cfg|cmake|gradle|proto|graphql|tf|nix|dockerfile|asm|s|v|sv|vhd|glsl|wgsl|cu)$|(^|\/)(Makefile|Dockerfile|CMakeLists\.txt)$/;
 const isSource = (path) => SOURCE.test(path);
@@ -3929,6 +3933,8 @@ function partsOf(path, text) {
     const d = parsePage(path, text);
     for (const l of d.querySelectorAll('link[href]')) if (/stylesheet/i.test(l.getAttribute('rel') || '')) add(l.getAttribute('href'));
     for (const m of d.querySelectorAll('img[src], image')) add(m.getAttribute(hrefOf(m) || 'src'));
+  } else if (isWord(path)) {
+    for (const m of text.matchAll(/<img\b[^>]*?\bsrc\s*=\s*"([^"]+)"/gi)) add(m[1]);   // its pictures, inside it
   } else if (/\.md$/i.test(path)) {
     for (const m of text.matchAll(/!\[[^\]]*\]\(\s*<?([^)\s>]+)/g)) add(m[1]);
     for (const m of text.matchAll(/<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)/gi)) add(m[1]);
@@ -3937,7 +3943,7 @@ function partsOf(path, text) {
 }
 const partsBusy = new Set();
 async function keepParts(path, text) {
-  if (!net.online || text == null || !(isHtml(path) || /\.md$/i.test(path))) return;
+  if (!net.online || text == null || !(isHtml(path) || /\.md$/i.test(path) || isWord(path))) return;
   const one = async (p) => {
     if (kept.has(p) || partsBusy.has(p)) return;
     const u = copyUnit(p);
@@ -4002,7 +4008,7 @@ async function catchUpParts() {
   if (!net.online || store.get('parts:' + config.root)) return;
   for (const d of docs) {
     if (!net.online) return;
-    if (!kept.has(d.path) || !(isHtml(d.path) || /\.md$/i.test(d.path))) continue;
+    if (!kept.has(d.path) || !(isHtml(d.path) || /\.md$/i.test(d.path) || isWord(d.path))) continue;
     await keepParts(d.path, (await idb.get('docs', keyOf(d.path)))?.text);
   }
   store.set('parts:' + config.root, 1);
@@ -4436,6 +4442,7 @@ async function dropQuiet(path) {
   if (isAudio(path)) await dropArt(path);
   if (docOf(path)?.links && !hub.url) await dropCards(path);
   if (isHtml(path) && !hub.url) await dropPage(path);
+  if (isWord(path)) for (const p of [...records]) if (p.startsWith(path + '/') && !dropping.has(p)) await dropQuiet(p).catch(() => {});   // its pictures, kept from inside it
   records.delete(path);
   dropping.delete(path);
   if (blobUrls.has(path)) { URL.revokeObjectURL(blobUrls.get(path)); blobUrls.delete(path); }
@@ -7013,7 +7020,7 @@ async function findInside(q, terms = parseFind(q), any = findAny()) {
     const copy = await readKept(d.path);
     if (!copy?.text) continue;
     const start = copy.text.length > FIND_HEAD ? copy.text.slice(0, FIND_HEAD) : copy.text;   // its first 2 MB, as the hub searches (REVIEW.md 167)
-    const text = isHtml(d.path) ? markupAway(start) : start;
+    const text = isHtml(d.path) || isWord(d.path) ? markupAway(start) : start;
     if (!foundFind(terms, text, any)) continue;
     const lines = text.split('\n');
     let n = 0;
@@ -9021,6 +9028,8 @@ function viewAs(pane, path, page) {
 async function fetchDoc(path) {
   if (docOf(path)?.made) return `# ${config.title}\n`;   // the front page made for a workspace that has none
   let text = await docText(path);
+  // A Word document is drawn from HTML (safeHtml's `html`): what is said in its place is HTML too.
+  if (isWord(path)) return text == null ? '<h1>Not on this device</h1>\n<p>The server is not reachable, and no copy of this document was kept here.</p>\n' : text.startsWith('# Not found\n') ? '<h1>Not found</h1>\n<p>This file is no longer in the folder, or it is not a Word document the hub can read.</p>\n' : text;
   if (text == null) return '# Not on this device\n\nThe server is not reachable, and no copy of this document was kept here.\n';
   if (path.endsWith('.md')) return text;
   const fence = '`'.repeat(Math.max(3, ...(text.match(/`+/g) || []).map((t) => t.length + 1)));
@@ -9408,7 +9417,7 @@ async function drawDoc(pane, hash, keepScroll) {
   // Pictures written into the document itself (data: addresses: a transcript's frames, 15 MB of them) are taken out of
   // the text before it is drawn, and shown only while near the screen (js/pictures.js; heldPictures).
   const own = /\.md$/i.test(path) ? withoutFront(md) : md, lifted = /\.md$/i.test(path) ? liftPictures(own) : { text: own, pics: [] };
-  article.replaceChildren(safeHtml(lifted.text));
+  article.replaceChildren(safeHtml(lifted.text, { html: isWord(path) }));
   if (isHtml(path)) {
     // Its code, being in a codebase: the page it makes, a press away.
     const says = el('p', 'viewAs', 'In a codebase, so shown as its code. '), page = el('button', 'link', 'show the page');
@@ -13017,7 +13026,7 @@ async function folderThumb(root) {
 // there with the server off for whatever is kept; else from the server, reading only what it needs (a sound file's tag,
 // not its sound; a page's first 64 KB). Made once per visit, as a small JPEG; at most THUMBS_HELD are held, the oldest
 // let go first. '' when the file has none, or it cannot be had now (then asked again the next time it is wanted).
-const thumbable = (path) => !!path && !isBookPage(path) && (isAudio(path) || /\.(md|markdown)$/i.test(path) || isHtml(path) || isSource(path));
+const thumbable = (path) => !!path && !isBookPage(path) && (isAudio(path) || /\.(md|markdown)$/i.test(path) || isHtml(path) || isWord(path) || isSource(path));
 const THUMBS_HELD = 240;
 const fileThumbs = new Map();   // path → Promise<{ url, own } or { folder }>: own, a picture made here (let go with it); folder, the album's picture (folderArt)
 // A sound file in an album takes the album's picture (audioThumb, folderArt). Any other file with no
@@ -13235,12 +13244,18 @@ async function pageThumb(path) {
     const copy = await readKept(path).catch(() => null);
     text = copy?.text != null ? copy.text.slice(0, PAGE_READ) : copy?.blob ? await copy.blob.slice(0, PAGE_READ).text() : null;
   }
+  if (text == null && isWord(path)) {   // a Word document's bytes are a zip: the page made from it, as it is read
+    if (!net.online) return null;
+    text = await call('/api/doc?path=' + encodeURIComponent(path), { quiet: true }).then((r) => (r.ok ? r.text() : null)).catch(() => null);
+    if (text == null) return null;
+    text = text.slice(0, PAGE_READ);
+  }
   if (text == null) {
     if (!net.online) return null;
     const r = byteReader(path);
     text = new TextDecoder().decode(await r.read(0, PAGE_READ)).replace(/�$/, '');   // a character cut at the end
   }
-  const blocks = isHtml(path) ? htmlPage(parsePage(path, text)) : /\.(md|markdown)$/i.test(path) ? markdownPage(text) : codePage(text);
+  const blocks = isHtml(path) || isWord(path) ? htmlPage(parsePage(path, text)) : /\.(md|markdown)$/i.test(path) ? markdownPage(text) : codePage(text);
   if (!blocks.length) return NONE;
   let pic = null;
   const src = blocks.find((b) => b.k === 'img')?.src;
@@ -17219,9 +17234,9 @@ async function keptFile(path) {
   let rec;
   try { rec = await readKept(path); } catch (e) { copyUnread(path, e); return null; }
   if (!rec) return null;
-  const type = rec.blob?.type || (/\.html?$/i.test(path) ? 'text/html' : /\.md$/i.test(path) ? 'text/markdown' : 'text/plain');
+  const type = rec.blob?.type || (/\.html?$/i.test(path) || isWord(path) ? 'text/html' : /\.md$/i.test(path) ? 'text/markdown' : 'text/plain');
   const blob = rec.blob ? await keptBlob(path) : typeof rec.text === 'string' ? new Blob([rec.text], { type }) : null;
-  return blob && new File([blob], givenName(path), { type });
+  return blob && new File([blob], isWord(path) && !rec.blob ? givenName(path).replace(/\.docx$/i, '.html') : givenName(path), { type });   // a Word document is kept as the page made from it
 }
 async function handOver(path) {
   const file = await keptFile(path);
@@ -17861,7 +17876,7 @@ function carryOffers(doc) {
 async function planCarries(list, to) {
   const r = await call('/api/doc?path=' + encodeURIComponent(to), { quiet: true });
   if (!r.ok) throw new Error('the document could not be read');
-  const src = await r.text(), texts = /\.md$/i.test(to) ? markdownBlocks(withoutFront(src)) : isHtml(to) ? htmlBlocks(src) : textBlocks(src);   // the blocks drawn: front matter is not
+  const src = await r.text(), texts = /\.md$/i.test(to) ? markdownBlocks(withoutFront(src)) : isHtml(to) || isWord(to) ? htmlBlocks(src) : textBlocks(src);   // the blocks drawn: front matter is not
   const v = views.find((x, i) => state.panes[i]?.active === to);
   const heads = (v?.heads || []).map((h) => ({ slug: h.dataset.slug, text: h.textContent.trim() }));
   const mod = { mapOf, blocksOf, place, anchorAt, squeeze };
@@ -18604,6 +18619,7 @@ function outlineKind(pane = state.active) {
   if (isBookPage(path)) return ['book', 'book'];
   if (of?.links) return ['links', 'saved links'];
   if (isHtml(path) && !asCode(path)) return ['doc', 'page'];
+  if (isWord(path)) return ['doc', 'Word document'];
   return /\.(md|markdown|txt)$/i.test(path) ? ['doc', 'document'] : ['code', 'file'];
 }
 // The name a card, a line or a panel of a page shows, and the small words beside it (a count, where it is).
@@ -24330,7 +24346,7 @@ function targetThumb(target) {
   else if (isVideo(path) && playable(path)) box.replaceChildren(videoThumb(path));
   else if (isPdf(path)) { sign('docs'); later(async () => (await coverUrl(path)) || own()); }
   else {
-    sign(isAudio(path) ? 'audio' : isVideo(path) ? 'video' : /\.(md|markdown|txt)$/i.test(path) ? 'notes' : isHtml(path) ? 'docs' : 'code');
+    sign(isAudio(path) ? 'audio' : isVideo(path) ? 'video' : /\.(md|markdown|txt)$/i.test(path) ? 'notes' : isHtml(path) || isWord(path) ? 'docs' : 'code');
     later(own);
   }
   return box;
