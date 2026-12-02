@@ -4,6 +4,7 @@ import vm from 'node:vm';
 import assert from 'node:assert/strict';
 
 const events = {}, messages = [], held = new Map();
+const reader = { id: 'reader', postMessage: (m) => messages.push(m) };
 let active = 0, peak = 0, calls = 0, body = 'same bytes', tag = 'new-gzip-tag', status = 200;
 let policy = null;
 const cache = {
@@ -16,7 +17,7 @@ const context = vm.createContext({
   caches: { open: async () => cache },
   self: {
     addEventListener: (name, fn) => { events[name] = fn; },
-    clients: { matchAll: async () => [{ postMessage: (m) => messages.push(m) }] },
+    clients: { matchAll: async () => [reader] },
     skipWaiting: async () => {},
   },
   fetch: async (request) => {
@@ -42,6 +43,11 @@ body = 'changed script';
 await vm.runInContext("refresh(cache, '/app.js', heldResponse)", context);
 assert.equal(messages.length, 1, 'changed bytes must announce an update');
 assert.equal(messages[0].path, '/app.js');
+const ready = { data: { type: 'reader-ready' }, source: reader };
+events.message(ready);
+assert.equal(messages[1]?.type, 'page-updated', 'a reader that starts listening after the refresh hears about it');
+events.message(ready);
+assert.equal(messages.length, 2, 'the pending notice is consumed once');
 calls = 0;
 await vm.runInContext("Promise.all([refresh(cache, '/a', null), refresh(cache, '/b', null), refresh(cache, '/a', null)])", context);
 assert.equal(peak, 1, 'background transfers must be serialized');
@@ -59,4 +65,4 @@ assert.ok([...held.keys()].some((k) => String(k.url || k).includes('/vendor/marg
 status = 503;
 events.install({ waitUntil: (promise) => { installing = promise; } });
 await assert.rejects(installing, /Shell file unavailable/);
-console.log('Service worker: 8 checks passed');
+console.log('Service worker: 10 checks passed');

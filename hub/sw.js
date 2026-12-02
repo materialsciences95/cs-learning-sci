@@ -9,7 +9,7 @@
 // start is instant, with the server near, far or absent, and a change to the
 // page shows one load later than it used to.
 const CACHE = 'hub-shell-v1';
-const SHELL = ['/', '/app.js', '/local.js', '/vault.js', '/js/marks.js', '/js/collections.js', '/js/sheets.js', '/js/alike.js', '/js/keptby.js', '/js/carry.js', '/js/links.js', '/js/gauntlet.js', '/js/scan.js', '/js/thumbs.js', '/js/memo.js', '/js/copy.js', '/js/stamps.js', '/js/playertab.js', '/js/queue.js', '/js/aiff.js', '/js/autokeep.js', '/js/affirm.js', '/js/kinds.js', '/js/tags.js', '/js/tagsuggest.js', '/js/rules.js', '/js/uploads.js', '/js/moveover.js', '/js/organize.js', '/js/rename.js', '/js/formats.js', '/js/find.js', '/js/names.js', '/js/pictures.js', '/js/outbox.js', '/js/meta.js', '/js/weave.js', '/js/lines.js', '/js/pagemd.js', '/js/sync.js', '/js/keys.js', '/js/tint.js', '/js/heic.js', '/js/wrsheet.js', '/vendor/marked.js', '/vendor/highlight.js', '/vendor/purify.js',
+const SHELL = ['/', '/app.js', '/local.js', '/vault.js', '/js/marks.js', '/js/collections.js', '/js/sheets.js', '/js/alike.js', '/js/keptby.js', '/js/carry.js', '/js/links.js', '/js/gauntlet.js', '/js/scan.js', '/js/thumbs.js', '/js/memo.js', '/js/copy.js', '/js/stamps.js', '/js/playertab.js', '/js/queue.js', '/js/aiff.js', '/js/autokeep.js', '/js/affirm.js', '/js/kinds.js', '/js/tags.js', '/js/tagsuggest.js', '/js/rules.js', '/js/uploads.js', '/js/moveover.js', '/js/organize.js', '/js/rename.js', '/js/formats.js', '/js/find.js', '/js/names.js', '/js/pictures.js', '/js/outbox.js', '/js/wake.js', '/js/meta.js', '/js/weave.js', '/js/lines.js', '/js/pagemd.js', '/js/sync.js', '/js/keys.js', '/js/tint.js', '/js/heic.js', '/js/wrsheet.js', '/vendor/marked.js', '/vendor/highlight.js', '/vendor/purify.js',
   '/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 // The document engine is kept by version: its manifest (/vendor/marginalia/manifest.json) names the version installed,
 // and its files are fetched from /vendor/marginalia/<version>/, so one version's worker is never paired with another's
@@ -35,7 +35,7 @@ const OCR = '/vendor/ocr/';
 // first time a HEIC is added, so one is made a JPEG or a GIF with the hub out of reach after that.
 const HEIC = '/vendor/heic/';
 const versionOf = async (response) => { try { return response ? (await response.json()).version || null : null; } catch { return null; } };
-const WAIT = 8000;   // how long the check behind a served file may take
+const WAIT = 8000;   // how long the check behind a served file may wait for the hub to answer (not for the file to arrive)
 
 // One transfer at a time, so installing does not crowd out the page's own requests.
 // PDF/engine files are cached when used, rather than all at install.
@@ -72,6 +72,20 @@ self.addEventListener('activate', (e) => e.waitUntil((async () => {
   await self.clients.claim();
 })()));
 
+// The page come back in front after a while ('check', from wakeUp in app.js): a page woken from the background is not
+// loaded again, so nothing here looked at its files; each one kept is looked at now (only a changed file is sent again),
+// and the page is told "page-updated" if one changed, as on a load. Bounded: the shell's own files, one at a time.
+self.addEventListener('message', (e) => {
+  if (e.data?.type !== 'check') return;
+  e.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    for (const path of SHELL) {
+      const held = await cache.match(path);
+      if (held) await refresh(cache, path, held).catch(() => {});
+    }
+  })());
+});
+
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   // PDF.js's character maps and standard typefaces: many small files, of which a PDF needs one or two. Each is kept the
@@ -102,6 +116,15 @@ self.addEventListener('fetch', (e) => {
   })());
 });
 
+// A refresh can finish while the reader is still loading its modules. Replay the
+// notice to that client once it can listen. Only keep ids from the last broadcast.
+let updatesWaiting = new Set();
+self.addEventListener('message', (e) => {
+  if (e.data?.type === 'reader-ready' && updatesWaiting.delete(e.source?.id)) {
+    e.source.postMessage({ type: 'page-updated' });
+  }
+});
+
 // Fetch a file from the server and keep it. If it differs from the copy that
 // was just served, tell the open pages.
 let refreshTail = Promise.resolve();
@@ -125,6 +148,9 @@ async function refreshOne(cache, key, held) {
   try {
     // 'no-cache': the browser asks the server whether its copy is still current, and only a changed file is sent again.
     const r = await fetch(key, { signal: ctl.signal, cache: 'no-cache' });
+    // The hub answered: the cut is for a hub that does not, never for a changed file still arriving. Cut part way, the
+    // page's 2 MB script was never kept on a phone with a slow link, so the phone stayed on the old page for good.
+    clearTimeout(timer);
     if (!r.ok) return r;
     // A device with no room left to keep it is still given the file.
     if (!(await cache.put(key, r.clone()).then(() => true, () => false))) return r;
@@ -136,8 +162,11 @@ async function refreshOne(cache, key, held) {
     if (held && was && now && was !== now) {
       const before = new Uint8Array(await held.arrayBuffer()), after = new Uint8Array(await r.clone().arrayBuffer());
       if (held.headers.get('content-security-policy') !== r.headers.get('content-security-policy') ||
-          before.length !== after.length || before.some((b, i) => b !== after[i]))
-        for (const c of await self.clients.matchAll()) c.postMessage({ type: 'page-updated', path: key });
+          before.length !== after.length || before.some((b, i) => b !== after[i])) {
+        const readers = await self.clients.matchAll();
+        updatesWaiting = new Set(readers.map((c) => c.id));
+        for (const c of readers) c.postMessage({ type: 'page-updated', path: key });
+      }
     }
     return r;
   } finally { clearTimeout(timer); }

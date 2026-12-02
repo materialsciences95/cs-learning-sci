@@ -29,7 +29,7 @@ const mediaOf = (at) => {
 const rules = (re) => [...css.matchAll(re)].map((m) => ({ text: m[0], media: mediaOf(m.index) }));
 
 // What a page of things is: one list of what it holds, the same in every rule that asks.
-const THINGS = ':is(.library, .browse, .thumbs, .accList, .tagList, .collWrap)';
+const THINGS = ':is(.library, .browse, .thumbs, .accList, .tagList, .collWrap, .folderTiles)';
 const lists = [...css.matchAll(/:has\((?:> \.md )?(:is\(\.library[^)]*\))\)/g)].map((m) => m[1]);
 check(lists.length >= 4 && lists.every((l) => l === THINGS), `every rule of a page of things asks the same list, ${THINGS} (${lists.length} rules${lists.some((l) => l !== THINGS) ? '; differing: ' + [...new Set(lists.filter((l) => l !== THINGS))].join(' ') : ''})`);
 check(app.split("el('div', 'collWrap')").length === 2 && /function collectionTable\(/.test(app), '.collWrap is made in one place, collectionTable, which only pages of things draw: a document never matches');
@@ -43,28 +43,30 @@ const computer = '@media (min-width: 761px)';
 const side = rules(/^\s*\.scroller:has\(> \.md :is\([^)]*\)\) \{[^}]*\}/gm);
 const desk = side.find((r) => r.media === computer);
 const clamp = /--page-side: clamp\((\d+)px, (\d+)%, (\d+)px\)/.exec(desk?.text || '');
-check(!!clamp && +clamp[1] === 20 && +clamp[2] >= 4 && +clamp[2] <= 10 && +clamp[3] >= 64 && +clamp[3] <= 160, `a computer's gutter grows with the pane: clamp(${clamp ? `${clamp[1]}px, ${clamp[2]}%, ${clamp[3]}px` : 'none'}), 20 px at the least (a narrow pane, as a phone's page of things)`);
+check(!!clamp && +clamp[1] === 24 && +clamp[2] === 9 && +clamp[3] === 144, `a computer's gutter grows with the pane: clamp(${clamp ? `${clamp[1]}px, ${clamp[2]}%, ${clamp[3]}px` : 'none'}), 24 px at the least (a narrow pane, as a phone)`);
 check(side.every((r) => !/padding/.test(r.text)), 'a page of things sets only the variable, never the padding: a phone on its side keeps its safe areas (its own rule sets the padding)');
 const col = rules(/^\s*\.md:has\(:is\([^)]*\)\) \{[^}]*\}/gm).find((r) => r.media === computer);
 const em = +(/max-width: (\d+)em/.exec(col?.text || '')?.[1] || 0);
-check(em > 40 && em < 72, `its column is narrower than it was (72em) and wider than the reading measure (40em): ${em}em, centred by .md's own auto margins`);
+check(em === 52, `its column is narrower than it was (72em) and wider than the reading measure (40em): ${em}em, centred by .md's own auto margins`);
 check(/^\s*\.md \{[^}]*margin: 0 auto;/m.test(css), '.md is centred (margin: 0 auto)');
 check(rules(/^\s*\.md:has\(:is\([^)]*\)\) > :is\(p, ul, ol, blockquote, pre\) \{ max-width: 40em; \}/gm).some((r) => r.media === computer), 'its paragraphs keep the reading width (40em)');
 const front = rules(/^\s*\.scroller:has\(> \.md \.library\) > :is\(\.latestRow, \.frontPics\) \{[^}]*\}/gm).find((r) => r.media === computer);
 check(new RegExp(`max-width: ${em}em`).test(front?.text || ''), `the front page's boxes and pictures over its title take the same column (${em}em)`);
 
-// A phone's own gutter, measured for it: 16 px for a document; a page of things 20, and 24 from 414 px wide (asked the
-// same day: "Margins a little greater on both desktop and mobile").
+// A phone's own gutter, measured for it: 16 px for documents, 24 or 32 for a page of things.
 const phone = '@media (max-width: 760px), (pointer: coarse) and (max-height: 500px)';
-check(rules(/^\s*\.scroller \{ --page-side: 16px; \}/gm).some((r) => r.media === phone), "a phone's gutter is 16 px for a document, in the phone's media query");
-check(side.some((r) => r.media === phone && /--page-side: 20px/.test(r.text)), 'a page of things on a phone has 20 px');
-check(side.some((r) => r.media === '@media (min-width: 414px) and (max-width: 760px)' && /--page-side: 24px/.test(r.text)), 'a page of things on a large phone (414 px and wider) has 24 px');
+check(rules(/^\s*\.scroller \{ --page-side: 16px; \}/gm).some((r) => r.media === phone), "a phone's gutter is 16 px, in the phone's media query");
+check(side.some((r) => r.media === phone && /--page-side: 24px/.test(r.text)), '24 px on phone library pages');
+check(side.some((r) => r.media === '@media (min-width: 414px) and (max-width: 760px)' && /--page-side: 32px/.test(r.text)), 'a page of things on a large phone (414 px and wider) has 32 px');
 check(!rules(/^\s*\.scroller \{[^}]*\}/gm).some((r) => r.media === phone && /padding/.test(r.text)), "a phone's own .scroller rule sets the variable, not the padding");
 const land = rules(/^\s*\.scroller \{[^}]*\}/gm).find((r) => r.media.startsWith('@media (pointer: coarse) and (max-height: 500px) and (orientation: landscape)'));
-check(/padding: 0 max\(16px, env\(safe-area-inset-right\)\) 0 max\(16px, env\(safe-area-inset-left\)\)/.test(land?.text || ''), 'a phone on its side: the padding itself, clear of the camera\'s cut-out (the safe areas), on a page of things too');
+check(/padding: 0 max\(var\(--page-side, 16px\), env\(safe-area-inset-right\)\) 0 max\(var\(--page-side, 16px\), env\(safe-area-inset-left\)\)/.test(land?.text || ''), 'a phone on its side: the padding itself, clear of the camera\'s cut-out (the safe areas), on a page of things too');
 
 // What the narrower column showed up: the Studio's tile on the front page cut its name for its words.
 check(/\.kindTile\.studioTile b \{ flex: none; \}/.test(css) && /\.kindTile\.studioTile small \{[^}]*min-width: 0;[^}]*text-overflow: ellipsis/.test(css), "the Studio's tile keeps its name whole; its words give way first");
+// The shelf uses grid and loose files use columns, with the same target width from the size slider.
+check(/\.thumbs \{ --gallery-card: calc\(var\(--card, 150px\) \* 1\.25\); columns: var\(--gallery-card\)/.test(css) &&
+  /\.thumbs\.shelf \{[^}]*minmax\(min\(var\(--gallery-card\), 100%\), 1fr\)/.test(css), 'file and book cards use the wider slider size and fit a narrow pane');
 // The inbox's rows of cards are counted from the column's own width, so they follow it.
 check(/function inboxCols\(article\) \{\s*const w = \(article\?\.clientWidth/.test(app), "the inbox counts its cards across from the column's width (inboxCols), not the window's");
 

@@ -14,6 +14,7 @@ import { KINDS as ITEM_KINDS, kindById, kindPath, isKindPath, kindIdOf, kindOf a
 import { validList as validAffirmations, merge as mergeAffirmations, covers as affirmationsCover, added as affirmationAdded, without as affirmationWithout, drawFly as drawAffirmations, play as playAffirmations } from './js/affirm.js';
 import { planCarry } from './js/carry.js';
 import { nextToSend, heldSays as heldSaysOf, heldActions, swapWarning, toSay } from './js/outbox.js';
+import { onWake, missedWhileDown } from './js/wake.js';
 import { playerTabPlan, withPlayerTab } from './js/playertab.js';
 import { cutShort, historyOf, upcomingOf, trim as trimHistory, begin as beginInQueue, stepOf, addLast, addNext, move as moveInQueue, shuffled as shuffledQueue, unshuffled as unshuffledQueue } from './js/queue.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
@@ -8482,7 +8483,7 @@ function closeSeek() {
   seekNoticesIn(false);
   seekEl.classList.remove('full');
   paintSeekFull();
-  if (!refreshing) sayRefresh('');
+  if (!refreshing) sayRefreshNow('');
   if (!$('settings').hidden) setSettingsOpen(false);   // asked for each time: the search opens on what is found
   if (findBox.value) clearFind();   // and opens empty next time, on where you were, lately and the groups (past searches are on the front page)
   document.body.classList.remove('seeking', 'm-add');
@@ -8758,9 +8759,11 @@ function backTo(pane) {
     const x = t[i];
     if (docOf(x.path) && !(now && x.path === now.path && x.slug === now.slug && x.y === now.y)) return x;
   }
-  // Nothing left: the last step of the place over the page (placeSteps), so back and the way over the title agree:
-  // the folder's page it is in, or the collection it was reached from (19 November 2026; it was upFrom, the disk alone).
-  const a = state.panes[pane]?.active, up = a ? placeSteps(a, true).at(-1)?.page || upFrom(a) : null;
+  // At the beginning of history, Back follows the collection entered or the folder hierarchy.
+  const path = state.panes[pane]?.active;
+  if (!path) return null;
+  const via = viaOf(isFront(path) || docOf(path)?.gallery ? folderOf(path) : path, true);
+  const up = placeSteps(path, via).at(-1)?.page || upFrom(path);
   return up && docOf(up) ? { path: up, slug: '', head: '', y: null } : null;
 }
 async function goBack(pane = state.active) {
@@ -17101,22 +17104,8 @@ function addLibrary(article, pane, part = 'all') {
   for (const [label, list] of groups) box.append(el('h5', '', label), panels(list.map((path) => folderPanel(pane, path))));
   article.append(box);
 }
-// Over the title of a page: the way back to it, each step one press away (19 November 2026, asked: "the path at the
-// top of pages should reflect the back button and its history"). Two parts, oldest first:
-// - the place (placeSteps): over a folder's page the pages above it, from the front page down; over a document's, the
-//   same down to the folder it is in; over a collection's, the collections it is in. Reached from a collection (15
-//   November 2026, asked: "the path on the top of the page should show where the user came from specifically, even if
-//   the link is just a link to whats technically a top level folder"): through that collection, then down from the item
-//   pressed there, not up the disk past it (viaOf).
-// - the way it was come by (wayBack): the pages this pane's back would return to, each once, at its latest, the one
-//   back goes to first nearest the title; in front of them the place of the oldest, which is where back goes once they
-//   are used up (backTo). So the last step is where back goes (a jump inside this document aside: back returns to that
-//   section first), and the path read from the left is what back walks through.
-// With no way come by (the reader just opened, or back pressed to the start) it is the place alone, as before.
-// A press on a step goes back to it, letting go of what was after it (goBackTo); with Cmd/Ctrl/Alt, it opens beside.
-// `quiet` (a document's): the names are drawn by the style sheet (from data-name), so the document's text is what it
-// was: the engine reads every word in the article into the map highlights are anchored by, and `nav` is one of its blocks.
-function placeSteps(path, peek = false) {
+// Folder and collection ancestry. Back may also use the collection through which this device entered.
+function placeSteps(path, via = null) {
   const g = docOf(path)?.gallery, steps = [];
   // A page of the Gauntlet's: its place is the app, wherever its file is (asked: "always open in the app section").
   if (gauntletPage(path)) {
@@ -17127,55 +17116,44 @@ function placeSteps(path, peek = false) {
   if (g === 'collection' || g === 'tag' || g === 'sheet' || g === 'kind' || g === 'moveover' || g === 'studio' || g === 'gauntlet') {
     if (config.front && docOf(config.front)) steps.push({ page: config.front, name: config.title || 'Front page' });
     const way = g === 'collection' ? collectionChain(collections, collIdOf(path)) : [];
-    for (const c of way.slice(0, -1)) steps.push({ page: collPath(c.id), name: c.name, coll: true });
+    for (const c of way.slice(0, -1)) steps.push({ page: collPath(c.id), name: c.name + ' (collection)', coll: true });
     return steps;
   }
-  const folder = isFront(path) || g ? folderOf(path) : path, via = viaOf(folder, peek);
+  const folder = isFront(path) || g ? folderOf(path) : path;
   for (let f = folderOf(folder); f && (!via || f === via.root || f.startsWith(via.root + '/')); f = folderOf(f)) { const page = pageOf(f); if (page && page !== path && !steps.some((x) => x.page === page)) steps.unshift({ page, name: f.split('/').pop() }); }
   if (via) { const way = collectionChain(collections, via.id); steps.unshift(...way.map((c, i) => ({ page: collPath(c.id), name: c.name + (i === way.length - 1 ? ' (collection)' : ''), coll: true }))); }
   if (config.front && config.front !== path && docOf(config.front)) steps.unshift({ page: config.front, name: config.title || 'Front page' });
   return steps;
 }
-// What a page is called on the way: as its tab is, a collection by its name, a folder's page by its folder's.
-function stepName(path) {
-  if (path === config.front) return config.title || 'Front page';
-  const d = docOf(path), g = d?.gallery;
-  if (g === 'collection') return (collById(collIdOf(path))?.name || 'Collection') + ' (collection)';
-  if (g === 'sheet') return sheetById(sheetIdOf(path))?.name || 'Sheet';
-  if (g === 'tag') return '#' + tagOfPath(path);
-  if (g === 'inbox') return 'Inbox';
-  if (g === 'kind') return kindById(kindIdOf(path))?.name || 'Kind';
-  if (g === 'moveover') return 'Move over';
-  if (g === 'studio') return 'Studio';
-  if (g === 'gauntlet') return GAUNTLET.name;
-  if (isFront(path) && d?.title) return d.title;   // a folder's front page, by the title it was seen with
-  if (g || isFront(path)) { const f = folderOf(path); return f ? f.split('/').pop() : tabName(path); }
-  return tabName(path);
-}
-function wayBack(pane, path) {
-  const t = trail[pane] || [], seen = new Set([path]), came = [];
-  for (let i = t.length - 1; i >= 0; i--) {
-    const x = t[i];
-    if (seen.has(x.path) || !docOf(x.path)) continue;
-    seen.add(x.path);
-    came.unshift({ page: x.path, name: stepName(x.path), spot: x });
+// Every device derives these destinations from the current page and workspace metadata.
+function parentSteps(path) {
+  const steps = placeSteps(path).filter((s) => !gateOf(s.page));
+  const d = docOf(path);
+  if (!d || gateOf(path) || path === config.front) return steps;
+  const folder = isFront(path) || d.gallery ? folderOf(path) : '';
+  const book = isBookPage(path) && bookOf(path);
+  for (const c of collections) {
+    const page = collPath(c.id);
+    if (page === path || gateOf(page) || steps.some((s) => s.page === page)) continue;
+    const members = membersIn(c.id);
+    if (members.has(path) || (book && members.has(book)) ||
+        (folder && c.items.some((it) => targetKind(it.target) === 'folder' && targetPath(it.target) === folder))) {
+      steps.push({ page, name: c.name + ' (collection)', coll: true });
+    }
   }
-  viaOf(isFront(path) || docOf(path)?.gallery ? folderOf(path) : path);   // drawn: a way through a collection still holds, or is let go of
-  if (!came.length) return placeSteps(path);
-  const before = placeSteps(came[0].page, true).filter((s) => !seen.has(s.page));
-  return [...before, ...came];
-}
-// Back to a step on the way: what came after it is let go of, so the way over that page is the steps before it.
-async function goBackTo(pane, step, steps) {
-  const at = steps.indexOf(step);
-  trail[pane] = steps.slice(0, at).filter((s) => s.spot).map((s) => s.spot);
-  if (step.spot?.y != null) scrollMem.set(pane + ':' + step.page, step.spot.y);
-  await openDoc(step.page, { pane, back: true, hash: step.spot && step.spot.y == null && step.spot.slug ? step.spot.slug : undefined });
+  const tags = docTags(path);
+  if (tags.size) for (const { tag } of tagsShown()) {
+    const page = tagPath(tag);
+    if (page !== path && tags.has(tag.toLowerCase()) && !tagShut(tag) && !gateOf(page)) steps.push({ page, name: '#' + tag });
+  }
+  return steps;
 }
 const WAY_SHOWN = 5;   // steps shown before the rest are folded into "…"
-function crumbsNav(pane, steps, quiet) {
+function crumbsNav(pane, path, quiet, endAtTitle = true) {
+  const steps = parentSteps(path), c = isCollPath(path) ? collById(collIdOf(path)) : null;
   const nav = el('nav', 'crumbs' + (quiet ? ' quiet' : ''));
-  nav.setAttribute('aria-label', 'Where this is, and the way back');
+  nav.setAttribute('aria-label', 'Where this page belongs');
+  nav.dataset.endAtTitle = String(endAtTitle);
   const draw = (all) => {
     nav.replaceChildren();
     const shown = all || steps.length <= WAY_SHOWN + 1 ? steps : steps.slice(-WAY_SHOWN);
@@ -17183,26 +17161,33 @@ function crumbsNav(pane, steps, quiet) {
       const more = el('button', 'more', quiet ? null : '…');
       more.type = 'button';
       if (quiet) more.dataset.name = '…';
-      more.title = `${steps.length - shown.length} more steps back`;
+      more.title = `${steps.length - shown.length} more locations`;
       more.setAttribute('aria-label', more.title);
       more.onclick = (e) => { e.stopPropagation(); draw(true); };
       nav.append(more, el('span', 'sep', quiet ? null : '›'));
     }
     for (const step of shown) {
-      const b = el('button', step.spot ? 'came' : '', quiet ? null : step.name);
+      const b = el('button', '', quiet ? null : step.name);
       b.type = 'button';
       if (quiet) { b.dataset.name = step.name; b.setAttribute('aria-label', step.name); }
-      b.title = step === steps[steps.length - 1] ? `Back to ${step.name}` : step.coll ? 'A collection' : step.name;
-      b.onclick = (e) => { e.stopPropagation(); if (aside(e)) openDoc(step.page, { pane, side: true }); else goBackTo(pane, step, steps); };
+      b.title = step.name;
+      b.onclick = (e) => { e.stopPropagation(); openDoc(step.page, { pane, side: aside(e) }); };
       nav.append(b, el('span', 'sep', quiet ? null : '›'));
     }
+    if (c) {
+      const here = el('span', 'here', c.name);
+      here.setAttribute('aria-current', 'page');
+      here.append(el('small', '', ' (collection)'));
+      nav.append(here);
+    } else if (!endAtTitle) nav.lastChild?.remove();
   };
   draw(false);
   return nav;
 }
 function addCrumbs(article, pane, path, quiet = false) {
-  const steps = wayBack(pane, path);
-  if (steps.length) article.prepend(crumbsNav(pane, steps, quiet));
+  viaOf(isFront(path) || docOf(path)?.gallery ? folderOf(path) : path);   // maintain the collection fallback for Back
+  const nav = crumbsNav(pane, path, quiet);
+  if (nav.childElementCount) article.prepend(nav);
 }
 // Under the title and description of a folder's page (its front page, or the one made for it): what is in the
 // folder. One thing: its card. Folders: a card for each (an album, an author, a chapter's folder of notes), and
@@ -17298,7 +17283,7 @@ function showGallery(pane, path) {
     appendBrowse(article, pane, folder, kind, 'browse:' + path);
     addCover(article, folder);
   }
-  if (kind === 'collection' || kind === 'tag' || kind === 'sheet' || kind === 'kind' || kind === 'studio' || kind === 'gauntlet') addCollectionCrumbs(article, pane, path, kind === 'collection' ? collIdOf(path) : null); else addCrumbs(article, pane, path);
+  if (kind === 'collection' || kind === 'tag' || kind === 'sheet' || kind === 'kind' || kind === 'studio' || kind === 'gauntlet') addCollectionCrumbs(article, pane, path); else addCrumbs(article, pane, path);
   // A collection's page has what is done to it under its title, as a folder's has; so has a tag's and a sheet's
   // (they were at the page's foot until 14 November 2026, far from the title they act on: REVIEW.md 132).
   if (kind === 'collection') { const acts = el('div', 'editFront'); acts.append(...collectionActs(collIdOf(path))); actsTop(article, acts); }
@@ -20830,8 +20815,16 @@ function collectionsChanged() {
   refreshCollections();
   autoRun();
 }
-// Draw again whatever shows the collections: the list, the library on the front page, and any collection's page that is open.
+function refreshParentLinks() {
+  for (const [pane, v] of views.entries()) {
+    const nav = v.article?.querySelector('nav.crumbs');
+    const path = state.panes[pane]?.active;
+    if (!nav || !path) continue;
+    nav.replaceWith(crumbsNav(pane, path, nav.classList.contains('quiet'), nav.dataset.endAtTitle === 'true'));
+  }
+}
 function refreshCollections() {
+  refreshParentLinks();
   collCovers = new Map();   // what is in them changed: their pictures chosen again
   renderTree();
   for (let i = 0; i < views.length; i++) { const p = state.panes[i]?.active; if (docOf(p)?.front || isCollPath(p)) showDoc(i, null, true); }
@@ -23957,12 +23950,10 @@ function collectionBody(article, pane, id) {
 }
 // Over a collection's title: the way to it (addCrumbs's), then itself, said to be a collection ("Learner-servr ›
 // Music (collection)"; 14 November 2026, asked). A tag's and a sheet's page (no `id`) end at the way to them.
-function addCollectionCrumbs(article, pane, path, id) {
-  const steps = wayBack(pane, path), c = id ? collById(id) : null;
-  if (!steps.length && !c) return;
-  const nav = crumbsNav(pane, steps, false);
-  if (c) { const here = el('span', 'here', c.name); here.setAttribute('aria-current', 'page'); here.append(el('small', '', ' (collection)')); nav.append(here); }
-  else nav.lastChild?.remove();   // no "›" after the last step
+function addCollectionCrumbs(article, pane, path) {
+  viaOf(folderOf(path));
+  const nav = crumbsNav(pane, path, false, false);
+  if (!nav.childElementCount) return;
   const h1 = article.querySelector('h1');
   if (h1) h1.before(nav); else article.prepend(nav);
 }
@@ -25564,6 +25555,7 @@ function registerTags() {
 }
 // A tag's page that is open is drawn again when the tags change; one whose tag is gone goes back to the front page.
 function refreshTagPages() {
+  refreshParentLinks();
   for (let i = 0; i < views.length; i++) {
     const p = state.panes[i]?.active;
     if (p === STUDIO_PATH || p === kindPath('clip')) clipsAgain();   // their panels are what the tags hold (the Studio's stayed as it was drawn when #mine was given elsewhere)
@@ -28274,8 +28266,11 @@ function listen() {
     return;
   }
   events = new EventSource('/api/events');
-  events.onerror = probe;
-  events.onopen = () => setOnline(true);
+  let broke = false;
+  events.onerror = () => { broke = true; probe(); };
+  // Opened again after a break: what changed meanwhile was said to nobody (the hub does not say it twice), so it is
+  // taken again (js/wake.js). Back from out of reach, setOnline's cameBack takes it already.
+  events.onopen = () => { const was = net.online; setOnline(true); if (missedWhileDown(broke) && was) refreshHub({ quiet: true }); broke = false; };
   events.onmessage = onFileChange;
   events.addEventListener('storage', invalidateStorage);
   events.addEventListener('index', () => { loadSame(true); indexSeen(); });   // the hub's pass found more (step 8)
@@ -28335,20 +28330,24 @@ async function applyChanges() {
 // (kept where it was scrolled to). A document that did not change, an app, the console and the player are left as they
 // are, so nothing being read, typed or played is lost. With the hub out of reach nothing is taken away: the lists stay
 // the copies on this device, and it says so (`.wait`). The live line (listen) is opened again if it had closed.
-function sayRefresh(text, wait = false) {
+function sayRefreshNow(text, wait = false) {
   clearTimeout(refreshSaidTimer);
   seekSaid.textContent = text;
   seekSaid.classList.toggle('wait', wait);
   seekSaid.hidden = !text;
-  if (text && !wait) refreshSaidTimer = setTimeout(() => sayRefresh(''), 8000);
+  if (text && !wait) refreshSaidTimer = setTimeout(() => sayRefreshNow(''), 8000);
 }
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
-async function refreshHub() {
+// `quiet`: the same, unasked (the page come back in front, the live line opened again: wake, below), saying nothing.
+async function refreshHub({ quiet = false } = {}) {
   if (refreshing) return;
   refreshing = true;
-  seekRefresh.classList.add('busy');
-  seekRefresh.disabled = true;
-  seekRefresh.setAttribute('aria-busy', 'true');
+  const sayRefresh = quiet ? () => {} : sayRefreshNow;
+  if (!quiet) {
+    seekRefresh.classList.add('busy');
+    seekRefresh.disabled = true;
+    seekRefresh.setAttribute('aria-busy', 'true');
+  }
   sayRefresh('Looking at the hub…');
   try {
     const before = new Map(allDocs.filter((d) => !d.made && !d.pendingAt).map((d) => [d.path, d.changed || 0]));
@@ -28389,10 +28388,11 @@ async function refreshHub() {
       }
     }
     if (finding && !findTag && finding.length >= 3) runFind(); else drawFound();
-    if (!seekEl.hidden) drawNow();
+    if (!seekEl.hidden && !quiet) drawNow();
     const parts = [added && plural(added, 'new file'), changed && `${changed} changed`, gone && `${gone} removed`].filter(Boolean);
     sayRefresh(parts.length ? `Up to date: ${parts.join(', ')}.` : 'Up to date: nothing new on the hub.');
   } catch (e) {
+    if (quiet) return;
     sayRefresh(e?.offline ? '⚠ The hub is not reachable. Showing what is kept on this device.' : '⚠ Could not refresh: ' + (e?.message || e), true);
   } finally {
     refreshing = false;
@@ -28408,8 +28408,32 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
   // The page shown came from the copy kept here; the worker has since fetched a changed one.
   navigator.serviceWorker.addEventListener('message', (e) => { if (e.data?.type === 'page-updated') $('fresh').hidden = false; });
+  navigator.serviceWorker.controller?.postMessage({ type: 'reader-ready' });
 }
 $('fresh').onclick = () => location.reload();
+
+// Back in front (js/wake.js; 2 December 2026, asked; REVIEW.md 254). A phone's web app is woken from the background
+// without being loaded again: its live line was cut while it slept, so what changed on the hub meanwhile was never said
+// to it, and its page's files are checked for a newer version only when they are loaded. So, with the hub in reach:
+// the live line opened again if it is shut, the hub's view taken again (refreshHub, saying nothing) after more than a
+// glance away, and the service worker asked to look at the page's files ('check' in sw.js), which offers "a newer
+// version is ready" (#fresh) when one is. Out of reach, the probe looks for the hub and cameBack does the rest.
+let wakeHiddenAt = 0, pageCheckedAt = 0;
+function wakeUp() {
+  const awayMs = wakeHiddenAt ? Date.now() - wakeHiddenAt : 0;
+  wakeHiddenAt = 0;
+  const live = hub.url ? 'poll' : events ? events.readyState : null;
+  const w = onWake({ online: net.online, awayMs, live, checkedAgo: Date.now() - pageCheckedAt });
+  if (w.reopen) listen();
+  if (w.catchUp && !gateOpen()) refreshHub({ quiet: true });
+  if (w.checkPage && navigator.serviceWorker?.controller) {
+    pageCheckedAt = Date.now();
+    navigator.serviceWorker.controller.postMessage({ type: 'check' });
+    navigator.serviceWorker.getRegistration().then((r) => r?.update()).catch(() => {});   // and sw.js itself
+  }
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) wakeHiddenAt = Date.now(); else wakeUp(); });
+addEventListener('pageshow', (e) => { if (e.persisted) { wakeHiddenAt ||= 1; wakeUp(); } });   // restored from the back-forward cache: away for an unknown time
 $('moved').onclick = () => { location.href = '/'; };
 
 // ---- keyboard shortcuts (22 November 2026, asked) ----------------------------------------------------------------
