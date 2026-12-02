@@ -1,3 +1,13 @@
+## Controls where they are used: refresh, crossfade, the phone's bar and its tabs (2 December 2026, asked; `REVIEW.md` 256; PR #133)
+
+- [x] Refresh server files at the search's foot beside add and record, the same small size (`applySeek`, `#treeTools .ic`).
+- [x] Crossfade on the main player (`transport`; not where a page cannot set the volume: `canFade`).
+- [x] The navigation bar at the foot on every page of a phone (`seatLow`); menus and Recent open above it.
+- [x] Documents not full screen by default on a phone (`view.docsFull`, off; the old `view.phoneFull` no longer read).
+- [x] Every open tab in one sliding strip with a small count that lists them (`paintMTabs`, `#mTabs`, `#mTabN`).
+- [x] `test/controls.mjs` in `quicktest`, `package.json` and CI; the browser suite's "phone bar" draws the strip.
+- [ ] Seen on the iPhone (the strip's sideways scroll inside the note box, the count's corner over it).
+
 ## Margins on a page of things: one edge at each side, two cards across a phone (2 December 2026, asked; `REVIEW.md` 255)
 
 Asked, of #129 (KA's own pull request, merged over this thread's "Margins a little greater on both desktop and mobile"): "See where the other conflicting margin changes could be improved even more, balance and viewability". #129's margins stand: on a computer a page of things is a centred column of 52em (936 px at the usual text size) with `clamp(24px, 9%, 144px)` at each side; on a phone 24 px on such a page and 32 from 414 px wide, 16 for a document, the safe areas on its side.

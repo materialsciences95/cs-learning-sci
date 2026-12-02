@@ -6690,6 +6690,36 @@ const checks = [
     await p.getByRole('menuitem', { name: 'Settings…' }).tap();
     await p.locator('#settings').waitFor();
     check(t, true, 'Settings opens directly from an app’s page menu');
+    // Every open tab in one strip that slides, with how many in a small mark (2 December 2026, asked; paintMTabs).
+    await open(p, 'discrete-math/lessons/4-relations.md');
+    await until(p, () => document.querySelector('.pane.active article h1'));
+    await p.waitForTimeout(400);   // the layout kept
+    await p.evaluate(async () => {   // three tabs open in the pane, the lesson in front
+      const { store } = await import('/local.js'), key = 'layout:' + store.get('hub:config')?.root, l = store.get(key);
+      l.panes[0].tabs = ['FRONTPAGE.md', 'discrete-math/sources/1-functions-and-proofs.md', 'discrete-math/lessons/4-relations.md'];
+      l.panes[0].active = 'discrete-math/lessons/4-relations.md';
+      store.set(key, l);
+    });
+    await p.goto(base + '/');
+    await until(p, () => document.querySelector('.pane.active article h1') && document.querySelectorAll('#mTabs .mTab').length > 1);
+    await p.waitForTimeout(200);   // the strip slid to the tab in front
+    const strip = await p.evaluate(() => {
+      const box = document.getElementById('mTabs'), tabs = [...box.querySelectorAll('.mTab')], n = document.getElementById('mTabN');
+      const rail = box.querySelector('.mTabsRail'), cur = box.querySelector('.mTab.cur'), r = rail.getBoundingClientRect(), c = cur?.getBoundingClientRect();
+      return { shown: !box.hidden && box.getBoundingClientRect().width > 0, tabs: tabs.length, open: document.querySelectorAll('.pane.active .tabs .tab').length, n: n.textContent,
+        rail: [Math.round(r.left), Math.round(r.right), rail.scrollLeft, rail.scrollWidth], c: c && [Math.round(c.left), Math.round(c.right)], cur: cur?.textContent, inSight: !!c && c.left >= r.left - 1 && (c.right <= r.right + 1 || c.width >= r.width), title: getComputedStyle(document.getElementById('mTitle')).display };
+    });
+    check(t, strip.shown && strip.tabs >= 2 && strip.tabs === strip.open && strip.n === String(strip.tabs) && strip.inSight && strip.title === 'none', `every open tab in one strip, the one in front in sight, the count beside it (${JSON.stringify(strip)})`);
+    const other = await p.evaluate(() => document.querySelector('#mTabs .mTab:not(.cur)').dataset.tab);
+    await p.locator(`#mTabs .mTab[data-tab="${other}"]`).tap();
+    await until(p, (w) => document.querySelector('#mTabs .mTab.cur')?.dataset.tab === w, other);
+    check(t, true, 'a tab pressed in the strip comes in front');
+    await p.tap('#mTabN');
+    await until(p, () => !document.getElementById('itemMenu').hidden);
+    const listed = await p.evaluate(() => document.querySelectorAll('#itemMenu button').length);
+    check(t, listed === strip.tabs, `the count lists every open tab (${listed})`);
+    await p.keyboard.press('Escape');
+    if (process.env.HUB_TEST_SHOTS) await p.screenshot({ path: process.env.HUB_TEST_SHOTS + '/phone-tab-strip.png' });
 
   }],
   ['annotating on a phone', async (t) => {

@@ -1079,7 +1079,7 @@ applyPaneThemes();
 // Reading aids: text size, roomier spacing, and a focus mode that fades
 // everything except the block being read. And the reader's edges: square, or soft (rounded, and shaded where parts
 // meet instead of lined), with any theme.
-const view = { fs: 18, roomy: false, focus: false, scrollTurn: true, soft: false, pages: false, phoneFull: true, quickBar: true, ...(store.get('view') || {}) };
+const view = { fs: 18, roomy: false, focus: false, scrollTurn: true, soft: false, pages: false, quickBar: true, ...(store.get('view') || {}) };
 plainReady = true;
 var barHook = null;   // placeBar, once the quick row is made (applyView runs before it)
 function applyView() {
@@ -1093,7 +1093,7 @@ function applyView() {
   $('pagesToggle').setAttribute('aria-pressed', view.pages);
   $('focusToggle').setAttribute('aria-pressed', view.focus);
   $('turnToggle').setAttribute('aria-pressed', view.scrollTurn);
-  $('fullToggle').setAttribute('aria-pressed', view.phoneFull !== false);
+  $('fullToggle').setAttribute('aria-pressed', view.docsFull === true);
   $('qbarToggle').setAttribute('aria-pressed', view.quickBar !== false);
   $('dquickToggle').setAttribute('aria-pressed', view.deskQuick !== false);
   barHook?.();
@@ -1110,7 +1110,7 @@ $('plainToggle').onclick = () => setPlainNight(!(view.plainNight ?? themeIsDark(
 $('softToggle').onclick = () => { view.soft = !view.soft; applyView(); };
 $('focusToggle').onclick = () => { view.focus = !view.focus; applyView(); };
 $('turnToggle').onclick = () => { view.scrollTurn = !view.scrollTurn; applyView(); };
-$('fullToggle').onclick = () => { view.phoneFull = view.phoneFull === false; applyView(); paintBare(); };   // see readingKey
+$('fullToggle').onclick = () => { view.docsFull = view.docsFull !== true; applyView(); paintBare(); };   // see readingKey: off unless switched on
 $('qbarToggle').onclick = () => { view.quickBar = view.quickBar === false; applyView(); };   // see placeBar
 $('dquickToggle').onclick = () => { view.deskQuick = view.deskQuick === false; applyView(); };   // see placeBar: the quick row on a computer
 $('smaller').onclick = () => { view.fs = Math.max(14, view.fs - 1); applyView(); };
@@ -1260,16 +1260,19 @@ const sidewaysNow = () => matchMedia('(pointer: coarse) and (max-height: 500px) 
 // screen again. The choice is the reading's (state.fullHere: { key, on }), kept with the layout so a reload keeps it. A
 // page that is not a document (the front page, a folder's, a collection's, a tag's, a Kind's, an app, a picture, sound)
 // keeps the choice made for pages as before (state.bare upright, state.bareSide on its side): there the top bar is the
-// way about. A computer and a tablet are as they were. The settings' "documents full screen" (view.phoneFull, this
-// device's, on unless switched off) is the default: switched off, a document's bars are as a page's, as before, and the
-// toggle over the page is the note box's button brought up there.
+// way about. A computer and a tablet are as they were. The settings' "documents full screen" (view.docsFull, this
+// device's, off unless switched on: below) is the default for each document.
 function readingKey(path = activeDoc()) {
   if (!path || !phone.matches || gateOf(path) || path === CONSOLE || hubAppOf(path) || isFront(path) || isMedia(path)) return null;
   const of = docOf(path);
   if (!of || of.gallery || of.links) return null;
   return isBookPage(path) ? 'book:' + bookOf(path) : path;
 }
-const fullKey = () => (view.phoneFull !== false ? readingKey() : null);   // the reading whose own choice it is, if any
+// Since 2 December 2026 (asked: "non full screen default on phone now that tabs are at the bottom") a document opens
+// with the bars out, the navigation at the foot; "documents full screen" (view.docsFull, this device's, off unless
+// switched on: the old view.phoneFull was on for every device that stored its view, so it is no longer read) makes
+// full screen the default again. Either way the toggle over the page is the reading's own choice (state.fullHere).
+const fullKey = () => readingKey();   // the reading whose own choice it is, if any
 // A PDF in front on a computer keeps its own choice of bars (state.barePdf, kept apart from the choice made for
 // everything else, state.bare), and they come back as they were when something else is in front (chrome → paintBare).
 // It opens with the bars, as any document on a computer does, until put away for PDFs (24 November 2026, asked: "on
@@ -1282,7 +1285,7 @@ const pdfFront = () => !phone.matches && state.panes.length > 0 && state.panes.e
 // first never both: one is a phone's, the other a computer's).
 const bareOn = () => {
   const key = fullKey();
-  if (key) return state.fullHere?.key === key ? !!state.fullHere.on : true;
+  if (key) return state.fullHere?.key === key ? !!state.fullHere.on : view.docsFull === true;
   return sidewaysNow() ? state.bareSide ?? true : pdfFront() ? !!state.barePdf : !!state.bare;
 };
 // Where the choice is kept: the reading's, or the pages'. setBare also keeps it and draws it.
@@ -18945,6 +18948,52 @@ function paintPhoneBar() {
   const v = views[pane], path = state.panes[pane]?.active, w = $('mWhere');
   w.hidden = !(isPdf(path || '') && v?.where?.path === path);
   if (!w.hidden) w.textContent = v.where.text;
+  paintMTabs();
+}
+// The phone's open tabs, all of them in one strip that slides sideways (2 December 2026, asked: "instead of showing only
+// one tab at a time in the tab display, just make it a sliding view of all open tabs with a tiny flyout number showing
+// how many total are open tabs"): beside the title button (#mHead, which keeps the dot, a PDF's page and the contents),
+// the tab in front marked and brought into sight; pressed, another tab comes in front, the one in front opens the
+// contents as the title did; the small number at its corner (#mTabN) lists them all in a menu. With one tab the page's
+// name is shown as before (body.mtabs only with two or more).
+function paintMTabs() {
+  const pane = state.active, p = state.panes[pane], tabs = p?.tabs || [], many = tabs.length > 1;
+  const box = $('mTabs'), rail = box.querySelector('.mTabsRail'), n = $('mTabN');
+  document.body.classList.toggle('mtabs', many);
+  box.hidden = !many;
+  if (!many) { rail.replaceChildren(); rail.dataset.key = ''; return; }
+  n.textContent = tabs.length;
+  n.title = `${tabs.length} tabs open: list them`;
+  n.setAttribute('aria-label', n.title);
+  const key = [p.active, ...tabs, ...tabs.map(tabName)].join('\n');
+  if (rail.dataset.key !== key) rail.replaceChildren(...tabs.map((t) => {
+    const b = el('button', 'mTab' + (t === p.active ? ' cur' : ''), tabName(t));
+    b.type = 'button';
+    b.dataset.tab = t;
+    b.title = t === p.active ? `${tabName(t)}: contents` : tabName(t);
+    if (t === p.active) b.setAttribute('aria-current', 'page');
+    return b;
+  }));
+  const fresh = rail.dataset.key !== key;
+  rail.dataset.key = key;
+  // The tab in front into sight, once the bar is laid out (it may have just moved into the note box); not again while
+  // the strip is the same and slid by hand.
+  const cur = rail.querySelector('.mTab.cur');
+  if (cur && fresh) requestAnimationFrame(() => requestAnimationFrame(() => { rail.scrollLeft = Math.max(0, cur.offsetLeft - (rail.clientWidth - cur.offsetWidth) / 2); }));
+}
+addEventListener('resize', () => { const r = $('mTabs').querySelector('.mTabsRail'); r.dataset.key = ''; if (phone.matches) paintMTabs(); });
+{
+  const rail = $('mTabs').querySelector('.mTabsRail');
+  rail.onclick = (e) => {
+    const b = e.target.closest('.mTab'), pane = state.active, p = state.panes[pane];
+    if (!b || !p) return;
+    if (b.dataset.tab !== p.active) return void goToTab(pane, b.dataset.tab);
+    if (!$('tocBtn').hidden && getComputedStyle($('tocBtn')).display !== 'none') $('tocBtn').click();   // as the title does
+  };
+  $('mTabN').onclick = () => {
+    const pane = state.active, p = state.panes[pane];
+    if (p) showPageMenu(p.tabs.map((t) => [(t === p.active ? '● ' : '') + tabName(t), () => goToTab(pane, t)]));
+  };
 }
 {
   const b = $('mBack');
@@ -25277,7 +25326,7 @@ $('composer').querySelector('.inner').prepend(quickRow);
 // which has no note box; a note being written; the lightbox full screen) the buttons are in the top bar for that
 // while, or the list, ⋯ and the notes would be out of reach (seatBar, from paintQuickRow, which runs as the note box
 // goes idle or busy and as what is in front changes).
-const BAR_HOME = ['mBack', 'mFiles', 'mHead', 'mTools', 'mFind', 'mNotes', 'mMore'];
+const BAR_HOME = ['mBack', 'mFiles', 'mHead', 'mTabs', 'mTools', 'mFind', 'mNotes', 'mMore'];
 // On a computer (24 November 2026, asked: "the quick action buttons that are on phone w a toggle to keep it on in
 // settings, on desktop, with a tiny letter above them like on the highlight flyout to show their corresponding keyboard
 // shortcuts"): the same row over the idle note box, each button's key drawn small over it, while "quick buttons on a
