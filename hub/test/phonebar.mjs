@@ -52,5 +52,11 @@ check(/body:not\(\.qbar\) #quickRow \[data-key="find"\] \{ display: none/.test(h
 // The contents button, its list and the cover beside it at the foot's right while the bar is there (2 December 2026, asked).
 for (const id of ['tocBtn', 'coverBtn', 'dial']) check(new RegExp(`body\\.barLow #${id} \\{ top: auto; bottom: calc\\(var\\(--note-room`).test(html), `#${id} sits over the page above the note box, at the right`);
 
+// One button to get around, in its last form, and a switch to the other form on each panel (2 December 2026, asked).
+check(/files\.innerHTML = on \? SEEK_ICON : '☰'/.test(app), 'the one button is the magnifier in Search mode and ☰ with the list (applySeek, from view.nav, kept)');
+check(/seekToList\.onclick = \(\) => setNav\('list'\)/.test(app) && /seekSettings\.before\(seekToList\)/.test(app), 'the search has a button to the file list');
+check(/sideToSeek\.onclick = \(\) => setNav\('search'\)/.test(app) && /\$\('settingsBtn'\)\.before\(sideToSeek\)/.test(app), 'the file list has a button to the search');
+check(/function setNav\(to\) \{[\s\S]*?store\.set\('view', view\)/.test(app), 'the form chosen is kept (view.nav, stored)');
+
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
 console.log('\nphone bar at the foot: all passed');

@@ -8181,6 +8181,28 @@ seekSaid.setAttribute('role', 'status');
 seekSaid.hidden = true;
 let refreshing = false, refreshSaidTimer = 0;
 seekHead.append(seekRefresh, seekSettings, seekX);
+// One button to get around, in the form it was last in (2 December 2026, asked: "merge that button with the search
+// magnifying glass icon … enable switching between the 2 nav modes on both/either nav mode's panel, but one button to
+// open the nav/whichever form its in, and persist the latest form its been in, change the icon based on that"): the
+// phone's ☰ or magnifier (mFiles, drawn by applySeek from view.nav, which is kept), and on each panel a button to the
+// other form: the search's ☰ to the file list, the list's magnifier to the search (setNav, as ⌘1 and ⌘2 and the
+// settings' "search to get around" switch them).
+const seekToList = el('button', 'ic seekGear seekToList');
+seekToList.id = 'seekToList';
+seekToList.type = 'button';
+seekToList.title = 'Get around by the file list instead (this is kept)';
+seekToList.setAttribute('aria-label', seekToList.title);
+seekToList.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>';
+seekToList.onclick = () => setNav('list');
+seekSettings.before(seekToList);
+const sideToSeek = el('button', 'ic');
+sideToSeek.id = 'sideToSeek';
+sideToSeek.type = 'button';
+sideToSeek.title = 'Get around by the search instead (this is kept)';
+sideToSeek.setAttribute('aria-label', sideToSeek.title);
+sideToSeek.innerHTML = SEEK_ICON;
+sideToSeek.onclick = () => setNav('search');
+$('settingsBtn').before(sideToSeek);
 seekHead.after(seekSaid);
 const seekBtn = (label, title, onclick) => { const b = el('button', '', label); b.type = 'button'; b.title = title; b.onclick = onclick; return b; };
 const seekBrowse = seekBtn('browse', 'The front page: the folders, opened one level at a time', () => { const f = docs.find((d) => d.front); if (f) openDoc(f.path); });
