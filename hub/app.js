@@ -24668,6 +24668,7 @@ for (const id of Object.keys(QUICK_ICON)) {
   b.type = 'button';
   b.dataset.key = id;
   b.innerHTML = QUICK_ICON[id];
+  if (id === 'find') b.textContent = 'find';   // the word, as the top bar's: the magnifier is the search of the hub
   const k = SHORTCUTS.find((x) => x.id === id);
   const said = k ? keyLabel(k.keys[0], /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '')) : '';
   b.title = QUICK_SAYS[id] + (said && !touch.matches ? ` (${said})` : '');   // a touch screen has no keys to name (REVIEW.md 66); MAC is set further down
@@ -24739,7 +24740,7 @@ function seatBar() {
     quickRow.classList.remove('folded');
   } else {
     $('mobileBar').append(...BAR_HOME.map((id) => $(id)));
-    find.innerHTML = SEEK_ICON;
+    find.textContent = 'find';   // find in this page is the word wherever it is; the magnifier is the search of the hub (2 December 2026, asked: "find and search, need to make sure they're differentiated")
   }
 }
 barHook = placeBar;

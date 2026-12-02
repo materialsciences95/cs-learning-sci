@@ -42,5 +42,15 @@ check(/#mWhere:not\(\[hidden\]\)/.test(rules.map((m) => m[0]).join('\n')), 'a PD
 // scrolls from its first button.
 check(/#composer\.idle #quickRow::before \{ margin-left: auto;/.test(html) && /#composer\.idle #quickRow::after \{ margin-right: auto;/.test(html) && !/#quickRow \{[^}]*justify-content: center/.test(html), 'the quick row is centred by auto margins at its ends, never justify-content: center (which cuts a wide row\'s first buttons off)');
 
+// Find in this page and the search told apart (2 December 2026, asked): "find" the word, wherever it is; the magnifier
+// only for the search of the hub; with the bar's own "find" by it, the quick row's is not shown as well.
+const seatBarBody = /function seatBar\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] || '';
+check(seatBarBody.split("find.textContent = 'find'").length === 3 && !/SEEK_ICON/.test(seatBarBody), 'the bar\'s find is the word "find", in the bar or in the row');
+check(/if \(id === 'find'\) b\.textContent = 'find'/.test(app), 'the quick row\'s find is the word too');
+check(/body:not\(\.qbar\) #quickRow \[data-key="find"\] \{ display: none/.test(html), 'with the bar\'s find in the bar, the row has no second one');
+
+// The contents button, its list and the cover beside it at the foot's right while the bar is there (2 December 2026, asked).
+for (const id of ['tocBtn', 'coverBtn', 'dial']) check(new RegExp(`body\\.barLow #${id} \\{ top: auto; bottom: calc\\(var\\(--note-room`).test(html), `#${id} sits over the page above the note box, at the right`);
+
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
 console.log('\nphone bar at the foot: all passed');
