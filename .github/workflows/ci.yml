@@ -111,6 +111,8 @@ jobs:
         run: node hub/test/scale.mjs
       - name: The bar at the foot of a phone's document (seatLow in hub/app.js, body.barLow)
         run: node hub/test/phonebar.mjs
+      - name: Margins on a page of things (the music page, the inbox, home): a computer's and a phone's own
+        run: node hub/test/margins.mjs
       - name: One kept copy for each set of the same bytes, read only through the view (hub/app.js)
         run: node hub/test/kept.mjs
       - name: Collections and the versions of a document (hub/js/collections.js, hub/js/alike.js)
