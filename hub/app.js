@@ -1271,8 +1271,9 @@ function readingKey(path = activeDoc()) {
 // Since 2 December 2026 (asked: "non full screen default on phone now that tabs are at the bottom") a document opens
 // with the bars out, the navigation at the foot; "documents full screen" (view.docsFull, this device's, off unless
 // switched on: the old view.phoneFull was on for every device that stored its view, so it is no longer read) makes
-// full screen the default again. Either way the toggle over the page is the reading's own choice (state.fullHere).
-const fullKey = () => readingKey();   // the reading whose own choice it is, if any
+// full screen the default again, each reading then keeping its own choice (state.fullHere); off, a document's bars are
+// as a page's (state.bare upright, out unless put away; state.bareSide on its side, away at first).
+const fullKey = () => (view.docsFull === true ? readingKey() : null);   // the reading whose own choice it is, if any
 // A PDF in front on a computer keeps its own choice of bars (state.barePdf, kept apart from the choice made for
 // everything else, state.bare), and they come back as they were when something else is in front (chrome → paintBare).
 // It opens with the bars, as any document on a computer does, until put away for PDFs (24 November 2026, asked: "on
@@ -1285,7 +1286,7 @@ const pdfFront = () => !phone.matches && state.panes.length > 0 && state.panes.e
 // first never both: one is a phone's, the other a computer's).
 const bareOn = () => {
   const key = fullKey();
-  if (key) return state.fullHere?.key === key ? !!state.fullHere.on : view.docsFull === true;
+  if (key) return state.fullHere?.key === key ? !!state.fullHere.on : true;
   return sidewaysNow() ? state.bareSide ?? true : pdfFront() ? !!state.barePdf : !!state.bare;
 };
 // Where the choice is kept: the reading's, or the pages'. setBare also keeps it and draws it.

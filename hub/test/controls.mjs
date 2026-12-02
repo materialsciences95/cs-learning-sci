@@ -30,7 +30,7 @@ check(/#mobileBar \{ display: flex; grid-row: 2;/.test(html) && /#work \{ grid-r
 
 // Not full screen by default: the new setting is off unless switched on, the old one no longer read.
 check(!/phoneFull: true/.test(app) && !/view\.phoneFull/.test(app.replace(/\/\/[^\n]*/g, '')), 'the old "documents full screen" (on for every device that stored it) is not read');
-check(/state\.fullHere\.on : view\.docsFull === true;/.test(app), 'a document opens with the bars out unless view.docsFull is on');
+check(/const fullKey = \(\) => \(view\.docsFull === true \? readingKey\(\) : null\);/.test(app) && /if \(key\) return state\.fullHere\?\.key === key \? !!state\.fullHere\.on : true;/.test(app) && /: pdfFront\(\) \? !!state\.barePdf : !!state\.bare;/.test(app), 'a document opens with the bars out unless view.docsFull is on (off: the pages\' choice, out upright)');
 check(/view\.docsFull = view\.docsFull !== true/.test(app) && /'fullToggle'\)\.setAttribute\('aria-pressed', view\.docsFull === true\)/.test(app), 'the settings\' switch turns it on and off');
 
 // Every open tab in one strip that slides, with how many in a small mark.
