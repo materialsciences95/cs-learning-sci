@@ -1712,16 +1712,13 @@
   .library .thumbs.sets { margin: 0 0 4px; }
   /* Kinds and the short home (21 November 2026; app.js, kindBody, shortHome, drawKinds). A Kind's tile on the front
      page: its sign, its name, how many; a button of the plain kind, laid out in a grid that wraps. */
-  .kindTiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(145px, 100%), 1fr)); gap: 8px; margin: 0 0 4px; }
-  /* Navigation groups share a left edge inside the wider file gallery. Apply the inset once per group. */
-  .md :is(.kindTiles, .folderTiles, .browse > .tiles, .library > .panels, .panels.collTags, .panels.tagKids, .library.homeApps),
-  :is(article.md, .md .library) > :is(.thumbs.sets, .cardSize:has(+ .panels, + .thumbs.sets)),
-  .md .library > h5:has(+ .kindTiles, + .panels, + .cardSize + .panels, + .thumbs.sets) {
-    --group-inset: clamp(8px, 2%, 24px);
-    max-width: 36rem;
-    width: calc(100% - 2 * var(--group-inset));
-    margin-inline-start: var(--group-inset);
-  }
+  .kindTiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(156px, 100%), 1fr)); gap: 8px; margin: 0 0 4px; }   /* 156 px: "Documents 52" whole; two across a 327 px phone */
+  /* A page of things has two edges, the column's, which its title's rule draws: its headings, lines, tiles, cards,
+     tables and the player all start at the one and end at the other, and only running text keeps the reading width
+     (2 December 2026, asked: "See where the other conflicting margin changes could be improved even more, balance and
+     viewability"; REVIEW.md 255). For a while the Kinds, the folders, the panels and their headings were 36rem at most
+     and set in 2% (8 to 24 px): a page had two left edges, a tile ended where no card did, and on a wide pane a folder's
+     page held its albums in two columns in the left 62% of its column. Do not cap or set in a group of its own. */
   .kindTile { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 6px 10px; text-align: left; font: 600 var(--fs-sm, 14px) var(--head); color: var(--ink); }
   .kindTile svg { flex: none; width: 22px; height: 22px; color: var(--accent); }
   .kindTile b { flex: 1; min-width: 0; font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2968,9 +2965,15 @@
     #tree summary .quick { padding: 4px 8px; font-size: 13px; }
     #tree .nextPin { padding: 10px 8px; font-size: 14px; }
     #toc a { padding: 8px 0 8px 8px; }
-    /* Documents keep 16px on phones. Library pages use 24px, rising to 32px from 414px wide. */
+    /* A phone's gutter is its own, measured for it, not the computer's margins (2 December 2026, asked: "appropriately
+       measure them for a mobile, they may not be the same for the phone PWA"; REVIEW.md 253, 255): a document keeps
+       16 px, a page of things has 24 px, and 32 from 414 px wide (the rule after this block). On its side the safe
+       areas decide (further down). */
     .scroller { --page-side: 16px; }
     .scroller:has(> .md :is(.library, .browse, .thumbs, .accList, .tagList, .collWrap, .folderTiles)) { --page-side: 24px; }
+    /* A phone's galleries aim at the card's own size, not a quarter more as a computer's do: at the usual size two cards
+       go across a phone (about 160 to 180 px each), where the larger aim left one, the whole width, per row. */
+    .thumbs { --gallery-card: var(--card, 150px); }
     /* a table with more than three columns: each row becomes a card, one line per cell under its heading */
     .md table.wide, .md table.wide tbody { display: block; overflow: visible; }
     .md table.wide thead { display: none; }
