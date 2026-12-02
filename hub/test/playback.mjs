@@ -141,7 +141,7 @@ async function run(name, iphone) {
   await until(() => document.querySelector('.pane.active .player .pl-play'));
   if (!(await p.evaluate((x) => !!document.querySelector(`.pane.active .player [data-q="${x}"]`), B))) await p.getByText('show as a flat list').first().click();
   // A line of the queue shows its track's artwork, from this device with the server off; a track with none, an empty square.
-  const qLine = (path) => `.pane.active .player .track[data-path="${path}"]:has(.mvs)`;   // a line of the queue, not of "All tracks"
+  const qLine = (path) => `.pane.active .player .track[data-path="${path}"]:has(.qart)`;   // a line of the queue (its picture), not of "All tracks"
   const queueArt = async (path) => { await p.evaluate((x) => document.querySelector(`.pane.active .player [data-q="${x}"]`).click(), path); await until(() => !document.getElementById('trackFly').hidden); await p.evaluate(() => [...document.querySelectorAll('#trackFly .item')].find((b) => b.textContent === 'Add last').click()); };
   await queueArt(ART);
   await queueArt(A);
@@ -208,18 +208,17 @@ async function run(name, iphone) {
   const line = (path) => `.pane.active .player .qhead ~ .track[data-path="${path}"]`, more = (path) => line(path) + ' .mvs button.more';
   const onLine = await p.evaluate((q) => [...document.querySelectorAll(q + ' .mvs button')].map((b) => b.dataset.icon).join(), line(B));
   check(onLine === 'up,down,more', `a line of the queue has one up, one down and a menu (${onLine})`);
-  let m = await menu(more(A));
-  check(m.map((x) => x.t + (x.off ? ' (off)' : '')).join() === 'Play next (off),To the top of the queue (off),To the bottom of the queue', `its menu: play next, to the top, to the bottom; off where they would change nothing (${m.map((x) => x.t + (x.off ? ' (off)' : '')).join()})`);
-  await p.keyboard.press('Escape');
-  m = await menu(more(B));
-  check(m[0].off && await fitsMenu(), '  "play next" is off for what is next already; the menu is on the screen');
+  // What is playing is the middle of the list (2 December 2026: the history above it, the queue below): it is not moved.
+  check(await p.evaluate((q) => !document.querySelector(q + ' .mvs'), line(A)), 'the line of what is playing has no up, down or menu');
+  let m = await menu(more(B));
+  check(m.map((x) => x.t + (x.off ? ' (off)' : '')).join() === 'Play next (off),To the top of the queue (off),To the bottom of the queue' && await fitsMenu(), `its menu: play next, to the top, to the bottom; off where they would change nothing; on the screen (${m.map((x) => x.t + (x.off ? ' (off)' : '')).join()})`);
   await p.keyboard.press('Escape');
   await menu(more(C));
   await pick('Play next');
   check((await saved('queue:')).list.join() === [A, C, B].join(), `"play next" puts a track straight after what is playing (${(await saved('queue:')).list.join()})`);
   await menu(more(B));
   await pick('To the top of the queue');
-  check((await saved('queue:')).list.join() === [B, A, C].join(), `"to the top" from the menu (${(await saved('queue:')).list.join()})`);
+  check((await saved('queue:')).list.join() === [A, B, C].join(), `"to the top" from the menu: next to play, never above what is playing (${(await saved('queue:')).list.join()})`);
   await menu(more(B));
   await pick('To the bottom of the queue');
   check((await saved('queue:')).list.join() === [A, C, B].join(), `"to the bottom" from the menu (${(await saved('queue:')).list.join()})`);

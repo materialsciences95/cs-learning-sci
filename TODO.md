@@ -1,5 +1,17 @@
 # Hub — to do
 
+## The queue as a history: played above, what is playing in the middle, the queue below (2 December 2026, asked)
+
+Asked: "Queued tracks that are listened should go above in history, so its a list with the currently playing in the middle, and user can go back and start from an earlier place in the history and the queue will replay, but dont keep tracks in the queue the way they do now".
+
+- [x] One list, each track once, read around what is playing (`hub/js/queue.js`, nothing of the reader in it; `upNext`, `queued`, `notePlayed`, `stepTo` in `app.js`). A track that begins goes in right after the one that was playing, which slides up into the history; one pressed further down the queue is lifted to there, so nothing queued is skipped; a track picked from the library that was heard before leaves the history and plays next.
+- [x] The history is drawn faint above what is playing (`.track.past`), with × to take a line out; a press on it goes back there (`{ back: true }`), and everything after it plays again in order. Previous walks up the history the same way. Up, down and the ⋯ menu are on the queued lines only; "to the top" is next to play, never above what is playing.
+- [x] With nothing queued after what is playing, the player goes on through the library from the track after it (as with nothing queued at all), each track joining the list as it begins. The queue no longer starts again from its top by itself (it did with repeat "all"): repeat "all" now goes round the library's end, "off" stops there.
+- [x] Shuffle mixes only what is queued (the history and what is playing stay); off puts it back. Playing a folder keeps the history above it. The history is kept to 50 (`HISTORY_MAX`). The sidebar's list scrolls what is playing to its middle. "clear" empties the whole list, history too (undo as before).
+- [x] Adding the track that is open and ready (paused) puts it at its place, first, what was queued after it.
+- [x] `npm run test:queue` (39 checks), in `npm run quicktest` and CI. `test/playback.mjs` and `test/browser.mjs` ("shuffle and clear") brought to the new rules: the queue's lines are found by their picture (`.qart`), what is playing has no move buttons, "to the top" is after what is playing, the open track goes first.
+- [ ] The browser suites were not run here (the server did not build in this container: it needs mbedTLS 3); CI runs them on the pull request. Not seen on the iPhone.
+
 ## The player's page opens once, behind what is read (2 December 2026, asked)
 
 Asked: "Playing a song should always automatically open the song playback/queue page in a new tab", then "any new songs picked after that, switching to next song, etc shouldnt auto open it, when it opens it can just open in the background, not switch to the page".

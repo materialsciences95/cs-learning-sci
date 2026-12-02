@@ -20,7 +20,7 @@ const hub = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // The checks of hub/js's modules and of the page's stylesheet, each its own `npm run test:<name>` too. A new one that
 // needs neither server nor browser belongs here as well as in package.json and CI.
 const UNITS = ['anchors', 'links', 'thumbs', 'memo', 'sheets', 'copy', 'stamps', 'pictures', 'hypothesis', 'aiff',
-  'autokeep', 'affirm', 'collections', 'carry', 'scan', 'scale', 'playertab'];
+  'autokeep', 'affirm', 'collections', 'carry', 'scan', 'scale', 'playertab', 'queue'];
 
 // The page's own scripts: a syntax error in one is a blank reader, and nothing above would see it.
 const PAGE = ['app.js', 'local.js', 'sw.js', 'vault.js', 'trust.js', ...readdirSync(join(hub, 'js')).filter((f) => f.endsWith('.js')).map((f) => `js/${f}`)];
