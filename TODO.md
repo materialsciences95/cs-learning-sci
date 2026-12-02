@@ -57,6 +57,16 @@ Asked: new uploads from the installed reader on the hub computer did not seem to
 - [ ] Not seen in real Safari or the installed app on the Mac (the check's stand-in is not WebKit's own lost Blob), on the iPhone or on Windows; the whole browser suite not run
 - [ ] The user's stuck file: discard it from the installed app on the hub computer (Safari's tabs and the installed app keep separate storage) and add it again; the files behind it go by themselves once this is loaded
 
+## Tracks cut short on a phone; the read-ahead of the track starting (2 December 2026, asked)
+
+Asked, after PR 121: "Wheres the queue or play history on mobile? And songs still only play one at a time, some tracks cutting short and skipping to the next randomly".
+
+- [x] A track that ends well before its length (more than `CUT_SHORT`, 2 s, from it) goes on from where it stopped, on the same element, nothing awaited (so it holds out of sight on an iPhone), instead of the next track beginning: `ended` in `app.js`, `cutShort` in `hub/js/queue.js`. Twice at most for a track, and not again within a second of the same place (where a file whose length was guessed long really ends). Said in the console (`[hub] "…" ended at … s of … s`). Why: WebKit can end a file early when its loading stalls or its length is guessed wrong; this is a likely cause, not one seen on the device.
+- [x] `notePlayed` (PR 121) stored the queue through `saveQueue`, which read ahead "the next track" while the old one was still playing: that was the track starting itself, a second whole copy of it in memory on an iPhone (`keptBlob` reads a kept file whole there). It now stores without reading ahead (`storeQueue`); `playTrack` reads what follows once the track has begun, as before.
+- [x] `npm run test:queue` (50 checks: six for `cutShort`), in `npm run quicktest`.
+- [ ] The queue on a phone is where it was: the player's sheet (the name of what is playing at the foot of the file list, or the music button on the note box), under the controls; the file list's foot also lists it ("Up next"). A phone running the copy of the page it kept shows the old queue until "a newer version is ready" is taken, and the hub's computer must have `main` pulled. Not changed here: asked the user what they see.
+- [ ] "Songs only play one at a time": not clear yet (stops after one track out of sight, or a press asking "Play this instead?"); asked. Not seen on the iPhone; the browser suites not run here (no mbedTLS 3 in this container).
+
 ## The queue as a history: played above, what is playing in the middle, the queue below (2 December 2026, asked)
 
 Asked: "Queued tracks that are listened should go above in history, so its a list with the currently playing in the middle, and user can go back and start from an earlier place in the history and the queue will replay, but dont keep tracks in the queue the way they do now".

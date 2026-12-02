@@ -15,7 +15,7 @@ import { validList as validAffirmations, merge as mergeAffirmations, covers as a
 import { planCarry } from './js/carry.js';
 import { nextToSend, heldSays as heldSaysOf, heldActions, swapWarning, toSay } from './js/outbox.js';
 import { playerTabPlan, withPlayerTab } from './js/playertab.js';
-import { historyOf, upcomingOf, trim as trimHistory, begin as beginInQueue, stepOf, addLast, addNext, move as moveInQueue, shuffled as shuffledQueue, unshuffled as unshuffledQueue } from './js/queue.js';
+import { cutShort, historyOf, upcomingOf, trim as trimHistory, begin as beginInQueue, stepOf, addLast, addNext, move as moveInQueue, shuffled as shuffledQueue, unshuffled as unshuffledQueue } from './js/queue.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
 import { copySet, copyMarkdown, writeRich, quoteMdBlock } from './js/copy.js';
 import { liftPictures, placeOf, pictureBytes, sizeOf as pictureSize } from './js/pictures.js';
@@ -9934,7 +9934,8 @@ let shuffled = false, unshuffled = [], cleared = null;
 // Whether the user made the queue (queued something, played a folder, shuffled), so repeat "all" goes round to its top
 // at its end (2 December 2026, asked); a list of tracks only played from the library goes on through the library.
 let made = false;
-const saveQueue = () => { queue = trimHistory(queue, music.path); store.set('queue:' + config.root, { list: queue, repeat, shuffled, unshuffled, made }); readyNext(); };
+const storeQueue = () => { queue = trimHistory(queue, music.path); store.set('queue:' + config.root, { list: queue, repeat, shuffled, unshuffled, made }); };
+const saveQueue = () => { storeQueue(); readyNext(); };
 const upNext = () => upcomingOf(queue, music.path);   // what is queued after what is playing
 const queued = (path) => upNext().includes(path);   // what follows may have changed
 function loadQueue() {
@@ -10658,7 +10659,9 @@ function oncePerSet(paths, prefer = '') {
 }
 const playPath = (path, how) => (isVideo(path) ? playVideo(path) : playTrack(path, true, how));
 // The list once `path` begins: it goes in after what was playing, which joins the history.
-function noteQueuePlayed(path, how) { const now = music.path; const list = beginInQueue(queue, now, path, how); if (list !== queue) { queue = list; saveQueue(); } }
+// Kept without reading ahead: what follows is read once the track has begun (playTrack's readyNext). Read here, with
+// the old track still the one playing, it was this track itself, a second whole copy of it in memory on an iPhone.
+function noteQueuePlayed(path, how) { const now = music.path; const list = beginInQueue(queue, now, path, how); if (list !== queue) { queue = list; storeQueue(); } }
 // A press on a track's line (in the list, the queue, a folder's page) while something is playing asks first: a line
 // is easily pressed by accident, on a phone above all, and what was playing is then lost with its place. Nothing
 // playing, or paused: it plays at once. The player's own buttons (next, previous) and the end of a track never ask.
@@ -10789,8 +10792,23 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) sayHe
 addEventListener('pageshow', wake);
 addEventListener('focus', wake);
 addEventListener('pagehide', () => sayHeard(true));
-// A sound or video file reached its end.
+// A sound or video file reached its end. One that ends well before its length (WebKit, when loading stalls or the
+// length was guessed wrong) goes on from where it stopped, on the same element, with nothing awaited (js/queue.js,
+// cutShort; 2 December 2026, asked: "some tracks cutting short and skipping to the next randomly").
+let shortAt = { path: '', tried: [] };
 function ended(media) {
+  const path = music.path, t = media.currentTime, d = media.duration;
+  if (shortAt.path !== path) shortAt = { path, tried: [] };
+  if (path && wanted && cutShort(t, d, shortAt.tried)) {
+    shortAt.tried.push(t);
+    console.info(`[hub] "${path}" ended at ${t.toFixed(1)} s of ${d.toFixed(1)} s: going on from there`);
+    try { media.currentTime = t; } catch {}
+    media.play().catch(() => { if (music.path === path && wanted) finishTrack(media); });
+    return;
+  }
+  finishTrack(media);
+}
+function finishTrack(media) {
   if (repeat === 'one') { media.currentTime = 0; media.play().catch(playRefused); return; }
   if (!oneAtATime()) return stepTrack(1, true);
   // One at a time: stopped here, the next made ready, paused, at its start (a video at its end is left as it is).

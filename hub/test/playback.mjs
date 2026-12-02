@@ -150,8 +150,8 @@ async function run(name, iphone) {
   await queueArt(ART);
   await queueArt(A);
   await until((q) => document.querySelector(q + ' .qart img')?.naturalWidth > 0, qLine(A), 10000).then(() => check(true, 'a track of an album shows the album\'s picture on its line of the queue, with the server off'), () => check(false, 'a track of an album shows the album\'s picture on its line of the queue, with the server off'));
-  await p.evaluate((q) => document.querySelector(q + ' > button.q[data-icon="remove"]').click(), qLine(A));
-  await until((q) => !document.querySelector(q), qLine(A));
+  // A is ready to play, so its line is the middle of the list (2 December 2026) and has no ×: it stays; ART is queued after it.
+  check(await p.evaluate((q) => !document.querySelector(q + ' > button.q[data-icon="remove"]'), qLine(A)), 'the line of what is playing (or ready) has no × to take it out');
   await until((q) => { const i = document.querySelector(q + ' .qart img'); return i && i.complete && i.naturalWidth > 0; }, qLine(ART), 10000)
     .then(async () => check(await p.evaluate((q) => document.querySelector(q + ' .qart img').src.startsWith('blob:'), qLine(ART)), 'a line of the queue shows its track\'s artwork, from this device with the server off'), () => check(false, 'a line of the queue shows its track\'s artwork, from this device with the server off'));
   // Its artwork lost (as for a track kept before this was made): made again from the copy, behind the start, with the server off.
