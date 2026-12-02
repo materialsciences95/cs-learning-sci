@@ -8,6 +8,8 @@ import { isAiff, aiffToWav } from './js/aiff.js';
 import { validAuto, mergeAuto, setAuto, autoOn, dueOf, coveredBy } from './js/autokeep.js';
 import { validList as validAffirmations, merge as mergeAffirmations, covers as affirmationsCover, added as affirmationAdded, without as affirmationWithout, drawFly as drawAffirmations, play as playAffirmations } from './js/affirm.js';
 import { planCarry } from './js/carry.js';
+import { playerTabPlan, withPlayerTab } from './js/playertab.js';
+import { historyOf, upcomingOf, trim as trimHistory, begin as beginInQueue, stepOf, addLast, addNext, move as moveInQueue, shuffled as shuffledQueue, unshuffled as unshuffledQueue } from './js/queue.js';
 import { LIMITS as HYP_LIMITS, readExport as readHypothesisExport, pageKey, savedFrom, byPage as hypothesisPages, planPage as planHypothesisPage, tally as hypothesisTally } from './js/hypothesis.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
 import { copySet, copyMarkdown, writeRich } from './js/copy.js';
@@ -6988,9 +6990,13 @@ function applySpeed(a = player) { a.defaultPlaybackRate = speed(); a.playbackRat
 const tracks = () => docs.filter((d) => isAudio(d.path));
 
 // The queue: sound and video files lined up to play one after another, in the
-// order they were added. While it is empty the player goes through every sound
-// file, as before. When it runs out it starts again from the top, unless
-// repeat is set to one song or switched off.
+// order they were added. Since 2 December 2026 (asked) it is a history too (js/queue.js has the rules): one list
+// read around what is playing, what was played above it, what is queued below it. A track that begins goes in right
+// after the one that was playing, which slides up into the history; a press on the history goes back there and what
+// follows plays again. With nothing queued after what is playing, the player goes on through every sound file from
+// the one after it, as with nothing queued at all; the queue no longer starts again from its top by itself. Repeat
+// "all" takes the end of a queue the user made round to the top of the list (`made`), and the library's end to its
+// start; "off" stops at the library's end; "one" repeats this song.
 //
 // Shuffle is a switch (12 November 2026; before, the button shuffled once and there was no way back): on, the queue is
 // put in a random order and what is added meanwhile goes somewhere random after what is playing; off, the queue goes
@@ -6999,47 +7005,64 @@ const tracks = () => docs.filter((d) => isAudio(d.path));
 // switch, "shuffle again" and "clear the queue". Clearing can be undone (`cleared`) until something is queued again.
 let queue = [], repeat = 'all';   // repeat: 'all' (the queue), 'one' (this song), 'off'
 let shuffled = false, unshuffled = [], cleared = null;
-const saveQueue = () => { store.set('queue:' + config.root, { list: queue, repeat, shuffled, unshuffled }); readyNext(); };   // what follows may have changed
+// Whether the user made the queue (queued something, played a folder, shuffled), so repeat "all" goes round to its top
+// at its end (2 December 2026, asked); a list of tracks only played from the library goes on through the library.
+let made = false;
+const saveQueue = () => { queue = trimHistory(queue, nowPath()); store.set('queue:' + config.root, { list: queue, repeat, shuffled, unshuffled, made }); readyNext(); };
+const upNext = () => upcomingOf(queue, nowPath());   // what is queued after what is playing
+const queued = (path) => upNext().includes(path);   // what follows may have changed
 function loadQueue() {
   const q = store.get('queue:' + config.root);
   queue = Array.isArray(q?.list) ? q.list : [];
   repeat = ['all', 'one', 'off'].includes(q?.repeat) ? q.repeat : 'all';
   shuffled = q?.shuffled === true;
   unshuffled = shuffled && Array.isArray(q?.unshuffled) ? q.unshuffled : [];
+  made = typeof q?.made === 'boolean' ? q.made : queue.length > 0;   // kept before there was a history: it was a queue made
   cleared = null;
 }
-// Paths put in the queue: at its end, or with shuffle on, each somewhere random after what is playing.
+// Paths put in the queue: at its end (one in the history leaves it), or with shuffle on, each somewhere random after what is playing.
 function enqueue(paths) {
-  const add = paths.filter((p, i) => !queue.includes(p) && paths.indexOf(p) === i);
+  const now = nowPath();
+  if (now && paths.includes(now) && !queue.includes(now)) { queue = addLast(queue, now, [now]); cleared = null; }   // what is playing or ready: at its place, first
+  const add = paths.filter((p, i) => p !== now && !queued(p) && paths.indexOf(p) === i);
   if (!add.length) return;
-  cleared = null;
-  if (!shuffled) { queue = [...queue, ...add]; return; }
+  cleared = null; made = true;
+  if (!shuffled) { queue = addLast(queue, now, add); return; }
   unshuffled = [...unshuffled, ...add.filter((p) => !unshuffled.includes(p))];
+  queue = queue.filter((p) => !add.includes(p));
   const from = queue.indexOf(nowPath()) + 1;   // 0 when nothing queued is playing
   for (const p of add) queue.splice(from + Math.floor(Math.random() * (queue.length - from + 1)), 0, p);
 }
 // The queue made `list` (a folder's tracks, say): with shuffle on, in a random order.
+// The history stays above it; what was playing joins it as the first of these begins.
 function replaceQueue(list) {
-  cleared = null;
-  queue = [...list];
-  if (shuffled) { unshuffled = [...list]; mix(queue); }
+  cleared = null; made = true;
+  const now = nowPath(), next = [...list];
+  if (shuffled) { unshuffled = [...list]; mix(next); }
+  queue = [...historyOf(queue, now).filter((p) => !next.includes(p)), ...(now && !next.includes(now) ? [now] : []), ...next];
 }
 const mix = (list) => { for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; } return list; };
+// In the queue (after what is playing): taken out; otherwise added last.
 function toggleQueue(path) {
-  if (queue.includes(path)) { queue = queue.filter((p) => p !== path); unshuffled = unshuffled.filter((p) => p !== path); } else enqueue([path]);
+  if (queued(path)) dropFromQueue(path); else { enqueue([path]); saveQueue(); renderPlayers(); }
+}
+// A line taken out of the list, the history's or the queue's.
+function dropFromQueue(path) {
+  queue = queue.filter((p) => p !== path);
+  unshuffled = unshuffled.filter((p) => p !== path);
   saveQueue();
   renderPlayers();
 }
 function clearQueue() {
   if (!queue.length) return;
-  cleared = { queue, shuffled, unshuffled };
-  queue = []; shuffled = false; unshuffled = [];
+  cleared = { queue, shuffled, unshuffled, made };
+  queue = []; shuffled = false; unshuffled = []; made = false;
   saveQueue();
   renderPlayers();
 }
 function undoClear() {
   if (!cleared) return;
-  ({ queue, shuffled, unshuffled } = cleared);
+  ({ queue, shuffled, unshuffled, made } = cleared);
   cleared = null;
   saveQueue();
   renderPlayers();
@@ -7049,14 +7072,12 @@ function undoClear() {
 // going through every track, so the queue becomes what is playing and this after it. Shuffle keeps it there: the
 // order before the shuffle has it at its end if it was not in it.
 const nextAt = () => queue.indexOf(nowPath()) + 1;
-const isNext = (path) => queue[nextAt()] === path && queue.indexOf(path) === nextAt();
+const isNext = (path) => upNext()[0] === path;
 function playNext(path) {
   const now = nowPath();
   if (path === now) return;
-  cleared = null;
-  if (!queue.length && now && docOf(now)) queue = [now];
-  queue = queue.filter((p) => p !== path);
-  queue.splice(nextAt(), 0, path);
+  cleared = null; made = true;
+  queue = addNext(queue, now && docOf(now) ? now : null, [path]);
   if (shuffled && !unshuffled.includes(path)) unshuffled = [...unshuffled, path];
   saveQueue();
   renderPlayers();
@@ -7068,47 +7089,57 @@ function playNext(path) {
 // through the folder and not through every track. With shuffle on they go in at random after what is playing, as
 // anything queued then does. The folder is where the track is: a track reached from a tag or a collection has no
 // other "playlist" the reader knows of.
+// Since 2 December 2026 (asked: "Always show … that will insert above or below the current queue") the button is
+// there whenever a track of a folder plays (off when nothing follows it there), and asks where: before the queue
+// (straight after what is playing; those of the folder queued already are lifted up with them) or after it (at the
+// end; those queued already stay where they are). With nothing queued it adds them at once.
 function restOf() {
   const now = nowPath();
   if (!now || !isAudio(now) || !docOf(now)) return [];
   const folder = folderOf(now), all = tracks().map((t) => t.path).filter((p) => folderOf(p) === folder && !gateOf(p)), at = all.indexOf(now);
-  return at < 0 ? [] : all.slice(at + 1).filter((p) => !queue.includes(p));
+  return at < 0 ? [] : all.slice(at + 1);
 }
-function queueRest() {
+function queueRest(where = 'next') {
   const rest = restOf(), now = nowPath();
   if (!rest.length) return;
-  cleared = null;
-  if (!queue.length) { queue = [now]; if (shuffled) unshuffled = [now]; }
-  if (shuffled) enqueue(rest); else queue.splice(nextAt(), 0, ...rest);
+  cleared = null; made = true;
+  if (!queue.includes(now)) { queue = [now, ...queue.filter((p) => p !== now)]; if (shuffled && !unshuffled.length) unshuffled = [now]; }
+  if (where === 'last') { if (shuffled) enqueue(rest); else queue = addLast(queue, now, rest); }
+  else { queue = addNext(queue, now, rest); if (shuffled) unshuffled = [...unshuffled, ...rest.filter((p) => !unshuffled.includes(p))]; }
   saveQueue();
   renderPlayers();
 }
-const restLabel = () => { const n = restOf().length, f = folderOf(nowPath() || '').split('/').pop(); return n ? `add the rest of ${f ? '“' + f + '”' : 'the top level'} · ${n}` : ''; };
-// Move a line of the queue: one place up or down (-1, 1), or to its top or its bottom. What is playing goes on playing.
+const restName = () => { const f = folderOf(nowPath() || '').split('/').pop(); return f ? '“' + f + '”' : 'the top level'; };
+// '' with nothing of a folder playing; otherwise the button's words, whether or not anything follows.
+const restLabel = () => (restOf().length ? `add the rest of ${restName()} · ${restOf().length}` : nowPath() && isAudio(nowPath()) && docOf(nowPath()) ? `nothing after this in ${restName()}` : '');
+// A press on it: with something queued, where they go; with nothing queued, they are added at once.
+function askRest(b) {
+  if (!upNext().length) return queueRest('next');
+  const n = restOf().length;
+  showTrackFly(b, [[`Before the queue: next, ${n === 1 ? 'it' : 'all ' + n}`, () => queueRest('next')], [`After the queue: last`, () => queueRest('last')]]);
+}
+// Move a line of the queue: one place up or down (-1, 1), or to its top (next to play) or its bottom; never above what
+// is playing, which goes on playing.
 function moveQueue(path, to) {
-  const at = queue.indexOf(path), end = queue.length - 1;
-  const put = to === 'top' ? 0 : to === 'bottom' ? end : Math.min(end, Math.max(0, at + to));
-  if (at < 0 || put === at) return;
-  const list = queue.filter((p) => p !== path);
-  list.splice(put, 0, path);
+  const list = moveInQueue(queue, nowPath(), path, to);
+  if (list.join('\n') === queue.join('\n')) return;
   queue = list;
   saveQueue();
   renderPlayers();
 }
-// Put the queue in a random order, keeping what is playing at the top. With
-// nothing queued, every sound file is queued first. Turns shuffle on; pressed again ("shuffle again"), a new order.
+// Put what is queued in a random order, the history and what is playing where they are. With nothing queued, every
+// sound file is queued first. Turns shuffle on; pressed again ("shuffle again"), a new order.
 function shuffleQueue() {
-  if (!shuffled) { unshuffled = [...queue]; shuffled = true; }
-  cleared = null;
-  const now = nowPath(), list = mix((queue.length ? queue : tracks().map((t) => t.path)).filter((p) => p !== now));
-  queue = now && (!queue.length || queue.includes(now)) ? [now, ...list] : list;
+  if (!shuffled) { unshuffled = [...upNext()]; shuffled = true; }
+  cleared = null; made = true;
+  queue = shuffledQueue(queue, nowPath(), tracks().map((t) => t.path), mix);
   saveQueue();
   renderPlayers();
 }
-// Shuffle off: the order the queue had before, what was added since after it, what was taken out left out.
+// Shuffle off: what is queued in the order it had before, what was added since after it, what was taken out left out.
 function unshuffle() {
   if (!shuffled) return;
-  queue = unshuffled.length ? [...unshuffled.filter((p) => queue.includes(p)), ...queue.filter((p) => !unshuffled.includes(p))] : [];
+  queue = unshuffledQueue(queue, nowPath(), unshuffled);
   shuffled = false;
   unshuffled = [];
   saveQueue();
@@ -7153,10 +7184,13 @@ function showQueueFly(anchor, focus) {
     again.onclick = () => { shuffleQueue(); queueFly.querySelector('[aria-pressed="true"]')?.focus(); };
     list.push(again);
   }
-  if (restLabel()) {   // also here, so it is at hand from the small player too
-    const more = el('button', 'item', restLabel().replace(/^add/, 'Add'));
-    more.onclick = () => { queueRest(); queueFly.querySelector('[aria-pressed="true"]')?.focus(); };
-    list.push(more);
+  if (restOf().length) {   // also here, so it is at hand from the small player too: before the queue, or after it
+    const label = restLabel().replace(/^add/, 'Add');
+    for (const [where, said] of upNext().length ? [['next', ' before the queue'], ['last', ' after the queue']] : [['next', '']]) {
+      const more = el('button', 'item', label + said);
+      more.onclick = () => { queueRest(where); queueFly.querySelector('[aria-pressed="true"]')?.focus(); };
+      list.push(more);
+    }
   }
   const clear = el('button', 'item danger', queue.length ? `Clear the queue (${queue.length})` : 'The queue is empty');
   clear.disabled = !queue.length;
@@ -7176,7 +7210,7 @@ function showQueueFly(anchor, focus) {
 }
 document.addEventListener('pointerdown', (e) => { if (!queueFly.hidden && !queueFly.contains(e.target) && !e.target.closest?.('.pl-shuf')) closeQueueFly(); }, true);
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && !queueFly.hidden) closeQueueFly(); });
-const REPEATS = { all: ['repeat', 'Repeating the queue. Press to repeat this song only.'], one: ['repeat1', 'Repeating this song. Press to stop repeating.'], off: ['repeat', 'Not repeating. Press to repeat the queue.'] };
+const REPEATS = { all: ['repeat', 'Repeating the queue. Press to repeat this song only.'], one: ['repeat1', 'Repeating this song. Press to stop repeating.'], off: ['repeat', 'Not repeating: at the end of the queue the library goes on. Press to repeat the queue.'] };
 function cycleRepeat() {
   repeat = { all: 'one', one: 'off', off: 'all' }[repeat];
   saveQueue();
@@ -7209,7 +7243,8 @@ function makeVideo() {
 // Play a video from the queue. The one video element is reused. If a video
 // is on show in a pane, the new one takes its place there; otherwise it plays
 // out of sight (sound only), like a video left playing in the background.
-function playVideo(path) {
+function playVideo(path, how) {
+  notePlayed(path, how);
   hush();
   if (!bg) { bg = { el: makeVideo(), path }; $('park').append(bg.el); }
   bg.path = path;
@@ -7294,7 +7329,7 @@ addEventListener('keydown', (e) => { if (e.key === 'Escape' && !trackFly.hidden)
 // "Add last"; for a file in the queue already, "Play next" or "Take out of the queue".
 // Every one on the page is kept in step with the queue by paintQueueBtns().
 function paintQueueBtn(b) {
-  const inQ = queue.includes(b.dataset.q);
+  const inQ = queued(b.dataset.q);
   setIcon(b, inQ ? 'queued' : 'queue', inQ ? 'In the queue. Press to play it next, or to take it out.' : 'Add to the queue: next, or last');
   b.classList.toggle('on', inQ);
 }
@@ -7340,7 +7375,7 @@ function queueBtn(path) {
   b.onclick = (e) => {
     e.stopPropagation();
     const first = ['Play next', () => playNext(path), nowPath() === path || isNext(path)];
-    showTrackFly(b, [first, queue.includes(path) ? ['Take out of the queue', () => toggleQueue(path)] : ['Add last', () => toggleQueue(path)]]);
+    showTrackFly(b, [first, queued(path) ? ['Take out of the queue', () => toggleQueue(path)] : ['Add last', () => toggleQueue(path)]]);
   };
   return b;
 }
@@ -7374,16 +7409,29 @@ async function wavOf(path, blob = null, quiet = false) {
   }
 }
 
+// The first time music plays in a visit, the player's page (the player and the queue) is added as a tab in the pane
+// being read, behind it: not gone to (2 December 2026, asked; js/playertab.js has the rule). Once a visit, and not if a
+// tab shows a player already. Another song, next, previous, the end of a track or play after pause open nothing.
+let playerTabbed = false;
+function playerTabOnce() {
+  const path = music.path, plan = playerTabPlan({ panes: state.panes, active: state.active, path, done: playerTabbed, isAudio });
+  playerTabbed = true;
+  if (!plan || !docOf(path)) return;
+  if (plan.front) return void openDoc(path, { pane: plan.pane, keep: true });   // an empty pane: nothing to keep in front
+  const p = state.panes[plan.pane];
+  Object.assign(p, withPlayerTab(p, path));   // in place: the pane's object is held elsewhere
+  save();
+  renderTabs(plan.pane);
+}
 let playTurn = 0;
-async function playTrack(path, start = true) {
+async function playTrack(path, start = true, how) {
   if (!playable(path)) { net.said = 'That track is not on this device, and the server is not reachable.'; renderNet(); return; }
   // A track playing gives way to this one: with crossfade on, it fades out in an element of its own as this fades in.
   const turn = ++playTurn;   // a track asked for after this one, while this one is still being read, wins
   const fadeFrom = start && fadeOn() && music.path && !player.paused && !player.ended && !player.error && player.currentTime > 0.2;
-  const fromSilence = start && (!music.path || player.paused || player.ended);   // nothing was playing (12 November 2026, asked)
   endFade();   // a fade still under way ends here: its old track stops
   fadeAsked = null;
-  if (start) { wanted = true; cut = false; }
+  if (start) { wanted = true; cut = false; notePlayed(path, how); }   // into the list after what was playing, which joins the history
   // Its address. A copy on this device read ahead (`ahead`) is there already: nothing is waited for, so the element
   // is given it and started in the same turn as the end of the track before, which is what an iPhone asks of a page
   // out of sight. Otherwise the copy is read now, and what was playing plays on meanwhile.
@@ -7422,15 +7470,15 @@ async function playTrack(path, start = true) {
   sayHeard(true);
   readyNext();
   if (isAudio(activeDoc() || '')) { renderContext(); renderNotes(false); }   // the player's notes are its track's
-  // Played from silence on a computer: the player opens in the right pane, beside what is being read, unless a pane
-  // shows it already. Not on a phone (one pane: it would cover what is read) or when the player is what is open.
-  if (fromSilence && !phone.matches && !state.panes.some((x) => isAudio(x?.active || ''))) openDoc(path, { pane: 0, side: true });
+  // The player's page is opened by the first song of a visit, behind what is read (playerTabOnce, from "play"). It
+  // was opened in the right pane, in front, at every start from silence on a computer, until 2 December 2026 (asked).
 }
 // Next, or previous. "Previous" first goes back to the start of the track; a
 // second press within three seconds goes to the track before.
-// What next and previous step through: the queue, or every sound file if nothing is queued.
-const playList = () => (queue.length ? queue : tracks().map((t) => t.path)).filter((p) => docOf(p) && playable(p));
-const playPath = (path) => (isVideo(path) ? playVideo(path) : playTrack(path));
+// `how.back`: gone back to (a press on the history, previous), so what follows it plays again (js/queue.js, begin).
+const playPath = (path, how) => (isVideo(path) ? playVideo(path, how) : playTrack(path, true, how));
+// The list once `path` begins: it goes in after what was playing, which joins the history.
+function notePlayed(path, how) { const now = nowPath(); const list = beginInQueue(queue, now, path, how); if (list !== queue) { queue = list; saveQueue(); } }
 // A press on a track's line (in the list, the queue, a folder's page) while something is playing asks first: a line
 // is easily pressed by accident, on a phone above all, and what was playing is then lost with its place. Nothing
 // playing, or paused: it plays at once. The player's own buttons (next, previous) and the end of a track never ask.
@@ -7440,9 +7488,9 @@ document.body.append(askEl);
 const closeAsk = () => { askEl.hidden = true; askEl.replaceChildren(); };
 askEl.onclick = (e) => { if (e.target === askEl) closeAsk(); };
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && !askEl.hidden) closeAsk(); });
-function askPlay(path) {
+function askPlay(path, how) {
   const now = nowPath(), media = nowEl();
-  if (!now || !docOf(now) || media.paused || media.ended) return playPath(path);
+  if (!now || !docOf(now) || media.paused || media.ended) return playPath(path, how);
   const box = el('div'), row = el('div', 'row'), same = now === path;
   box.setAttribute('role', 'dialog');
   box.setAttribute('aria-modal', 'true');
@@ -7453,9 +7501,9 @@ function askPlay(path) {
   if (!same) ask.append(el('b', '', showName(path)));
   const stay = el('button', '', 'Keep playing'), go = el('button', 'main', same ? 'Start again' : 'Play instead');
   stay.onclick = closeAsk;
-  go.onclick = () => { closeAsk(); playPath(path); };
+  go.onclick = () => { closeAsk(); playPath(path, how); };
   row.append(stay);
-  if (!same && !queue.includes(path)) {
+  if (!same && !queued(path)) {
     const later = el('button', '', 'Add to queue');
     later.onclick = () => { closeAsk(); toggleQueue(path); };
     row.append(later);
@@ -7468,22 +7516,20 @@ function askPlay(path) {
 }
 // `auto`: the track ended by itself, so with repeat off the end of the list is the end.
 function stepTrack(dir, auto) {
-  const list = playList();
-  if (!list.length) return;
   if (dir < 0 && nowEl().currentTime > 3) { nowEl().currentTime = 0; return; }
-  const at = list.indexOf(nowPath());
-  const to = at < 0 ? (dir > 0 ? 0 : list.length - 1) : at + dir;
-  if (auto && repeat === 'off' && to >= list.length) { wanted = false; return; }
-  playPath(list[(to + list.length) % list.length]);
+  const to = stepTo(dir);
+  if (!to) { if (auto) wanted = false; return; }
+  playPath(to, dir < 0 ? { back: true } : undefined);
 }
+// What comes after what is playing (dir 1), or before it (-1): the queue's next or the history's last, or with
+// nothing there the library's (js/queue.js, stepOf). Repeat "off": nothing past the library's end.
+const stepTo = (dir) => stepOf(queue, nowPath(), tracks().map((t) => t.path), dir, repeat, (p) => !!docOf(p) && playable(p), { loop: made });
 // What follows the track playing when it ends by itself, if that is a sound file: null with repeat one (itself), at
-// the end of the list with repeat off, or when a video follows.
+// the end with repeat off, or when a video follows.
 function nextUp() {
   if (repeat === 'one' || !music.path || nowEl() !== player) return null;
-  const list = playList(), at = list.indexOf(music.path), to = at + 1;   // not in the list: its first
-  if (!list.length || (to >= list.length && repeat === 'off')) return null;
-  const p = list[to % list.length];
-  return p === music.path || !isAudio(p) ? null : p;
+  const p = stepTo(1);
+  return !p || p === music.path || !isAudio(p) ? null : p;
 }
 // The copy on this device of the track that follows, read while this one plays (see the top of this section). One
 // track ahead and no more, and not a file over AHEAD_MAX: on an iPhone a kept file is read whole into memory to be
@@ -7558,13 +7604,13 @@ function ended(media) {
 // The button is drawn as pressed at once (an element says it is playing from the moment it is asked to), not when the
 // first sound comes.
 const togglePlay = () => {
-  if (!music.path) { const first = playList()[0]; if (first) playPath(first); }
+  if (!music.path) { const first = stepTo(1); if (first) playPath(first); }
   else if (player.paused) { wanted = true; cut = false; player.play().catch(() => {}); }
   else hush();
   tickPlayers();
 };
 const onPlayerEnded = () => ended(player);
-const onPlayerPlay = () => { cut = false; const was = lastMedia; lastMedia = 'music'; if (bg && !bg.el.paused) bg.el.pause(); if (was !== 'music') renderPlayers(); else tickPlayers(); sayPlace(); };
+const onPlayerPlay = () => { cut = false; const was = lastMedia; lastMedia = 'music'; if (bg && !bg.el.paused) bg.el.pause(); if (was !== 'music') renderPlayers(); else tickPlayers(); sayPlace(); playerTabOnce(); };
 // Paused (by its button, a video, the system) in a crossfade: the one ending stops too. Paused while sound was wanted:
 // the system did it (`cut`), and `wake` starts it again.
 const onPlayerPause = () => { endFade(); if (wanted && !player.ended) cut = true; sayHeard(true); sayPlace(); };
@@ -7665,8 +7711,7 @@ function fadeSoon() {
   if (!fadeOn() || fading || repeat === 'one' || player.paused || !music.path || !isFinite(player.duration)) return;
   const secs = fadeSecs();
   if (player.duration - player.currentTime > secs || player.duration < secs * 2 || fadeAsked === music.path) return;
-  const list = playList(), at = list.indexOf(music.path);
-  if (!list.length || (repeat === 'off' && at === list.length - 1)) return;
+  if (!stepTo(1)) return;
   fadeAsked = music.path;
   stepTrack(1, true);
 }
@@ -7800,37 +7845,44 @@ function queueArt(path) {
   coverSeen.observe(box);
   return box;
 }
-// The rows of the queue, in order. `where` adds the folder beside each name (the player has room for it; the sidebar does not).
+// The rows of the list, in order: the history (played, above, drawn faint: a press goes back there and what follows
+// plays again), what is playing, then the queue. `where` adds the folder beside each name (the player has room for
+// it; the sidebar does not).
 function queueRows(where) {
-  const rows = [];
+  const rows = [], now = nowPath(), past = new Set(historyOf(queue, now)), up = upNext();
   for (const p of queue) {
     if (gateOf(p)) continue;   // in a locked folder: not named until it is opened
-    const ok = !!docOf(p) && playable(p);
-    const row = el('div', 'track' + (p === nowPath() ? ' cur' : '') + (ok ? '' : ' gone'));
+    const ok = !!docOf(p) && playable(p), heard = past.has(p), cur = p === now;
+    const row = el('div', 'track' + (cur ? ' cur' : '') + (heard ? ' past' : '') + (ok ? '' : ' gone'));
     row.dataset.path = p;
     row.tabIndex = 0;
     row.setAttribute('role', 'button');
+    if (heard) row.title = 'Played. Press to go back to it; what follows plays again.';
     row.append(queueArt(p), el('span', '', showName(p)));
     if (where) row.append(isVideo(p) ? el('small', '', 'video') : pathLabel(p.split('/').slice(0, -1).join(' / ') || 'top level'));
-    // Its place in the queue: one up, one down; the rest (play next, to the top, to the bottom) in the ⋯'s menu.
-    const moves = el('div', 'mvs'), first = p === queue[0], last = p === queue[queue.length - 1];
-    const now = p === nowPath();
-    for (const [icon, label, to, off] of [['up', 'One place up', -1, first], ['down', 'One place down', 1, last]]) {
-      const b = iconBtn(icon, label, 'q mv');
-      b.disabled = off;
-      b.onclick = (e) => { e.stopPropagation(); moveQueue(p, to); };
-      moves.append(b);
+    // Its place in the queue: one up, one down; the rest (play next, to the top, to the bottom) in the ⋯'s menu. Only
+    // for what is queued: the history is what was played, in the order it was.
+    if (!heard && !cur) {
+      const moves = el('div', 'mvs'), first = p === up[0], last = p === up[up.length - 1];
+      for (const [icon, label, to, off] of [['up', 'One place up', -1, first], ['down', 'One place down', 1, last]]) {
+        const b = iconBtn(icon, label, 'q mv');
+        b.disabled = off;
+        b.onclick = (e) => { e.stopPropagation(); moveQueue(p, to); };
+        moves.append(b);
+      }
+      const more = iconBtn('more', 'Play next, to the top, to the bottom', 'q mv more');
+      more.setAttribute('aria-haspopup', 'menu');
+      more.onclick = (e) => { e.stopPropagation(); showTrackFly(more, [['Play next', () => playNext(p), isNext(p)], ['To the top of the queue', () => moveQueue(p, 'top'), first], ['To the bottom of the queue', () => moveQueue(p, 'bottom'), last]]); };
+      moves.append(more);
+      row.append(moves);
     }
-    const more = iconBtn('more', 'Play next, to the top, to the bottom', 'q mv more');
-    more.setAttribute('aria-haspopup', 'menu');
-    more.onclick = (e) => { e.stopPropagation(); showTrackFly(more, [['Play next', () => playNext(p), now || isNext(p)], ['To the top of the queue', () => moveQueue(p, 'top'), first], ['To the bottom of the queue', () => moveQueue(p, 'bottom'), last]]); };
-    moves.append(more);
-    row.append(moves);
-    const out = iconBtn('remove', 'Take out of the queue', 'q');
-    out.onclick = (e) => { e.stopPropagation(); toggleQueue(p); };
     if (docOf(p) && canKeep(p)) row.append(keepBtn(p));   // keep a copy of it on this device, or remove the copy
-    row.append(out);
-    row.onclick = () => ok && askPlay(p);
+    if (!cur) {
+      const out = iconBtn('remove', heard ? 'Take out of the history' : 'Take out of the queue', 'q');
+      out.onclick = (e) => { e.stopPropagation(); dropFromQueue(p); };
+      row.append(out);
+    }
+    row.onclick = () => ok && !cur && askPlay(p, heard ? { back: true } : undefined);
     rows.push(row);
   }
   return rows;
@@ -7905,19 +7957,22 @@ function renderPlayers() {
     if (playing) fileThumb(playing).then((u) => { if (u && box.isConnected && music.path === playing && !box.querySelector('img.nowArt')) { const a = thumbImg(playing, u); a.classList.add('nowArt'); box.prepend(a); } });
     if (music.path) box.append(marksRail(music.path), stampRow(music.path));
     // The queue, under the controls: what plays next, in order.
-    const qHead = el('h5', 'qhead', 'Queue' + (queue.length ? ' · ' + queue.length : '') + (shuffled ? ' · shuffled' : ''));
+    // The history above what is playing, the queue below it (queueRows), one list.
+    const ahead = upNext().length;
+    const qHead = el('h5', 'qhead', 'Queue' + (ahead ? ' · ' + ahead + ' up next' : '') + (shuffled ? ' · shuffled' : ''));
     if (queue.length) qHead.append(clearQBtn());
-    box.append(qHead);
-    if (!queue.length) {
-      const none = el('p', 'qnone', 'Nothing queued, so the player goes through every track. Press the queue button on a track or a video to line it up.');
-      if (cleared) none.prepend('Queue cleared. ', undoQBtn(), ' ');
+    box.append(qHead, ...queueRows(true));
+    if (!ahead) {
+      const none = el('p', 'qnone', queue.length ? 'Nothing queued after this, so the player goes on through every track. Press a played track above to go back to it.' : 'Nothing queued, so the player goes through every track. Press the queue button on a track or a video to line it up.');
+      if (cleared && !queue.length) none.prepend('Queue cleared. ', undoQBtn(), ' ');
       box.append(none);
     }
-    box.append(...queueRows(true));
-    if (restLabel()) {   // the tracks that follow what is playing in its folder, not queued yet
+    if (restLabel()) {   // the tracks that follow what is playing in its folder: always there while one plays
       const more = el('button', 'qlink qrest', restLabel());
-      more.title = 'Queue the tracks that follow this one in its folder, straight after it';
-      more.onclick = queueRest;
+      more.disabled = !restOf().length;
+      more.title = 'Queue the tracks that follow this one in its folder: before the queue or after it';
+      more.setAttribute('aria-haspopup', 'menu');
+      more.onclick = (e) => { e.stopPropagation(); askRest(more); };
       box.append(more);
     }
     if (queue.length) {
@@ -7999,13 +8054,13 @@ function renderPlayers() {
   }
   // The queue, under the small controls: three rows show at a time, the rest by scrolling.
   if (!mini.hidden && queue.length) {
-    const list = el('div', 'mini-q'), now = nowPath(), head = el('div', 'mini-qh', 'Up next · ' + queue.length + (shuffled ? ' · shuffled' : ''));
+    const list = el('div', 'mini-q'), now = nowPath(), head = el('div', 'mini-qh', 'Up next · ' + upNext().length + (shuffled ? ' · shuffled' : ''));
     head.append(clearQBtn());
     list.append(...queueRows(false));
     mini.append(head, list);
-    // Keep the place it was scrolled to, unless what is playing has changed.
+    // Keep the place it was scrolled to, unless what is playing has changed: then it is in the middle, the history above.
     const cur = list.querySelector('.cur');
-    list.scrollTop = now === miniQ.now || !cur ? miniQ.top : cur.offsetTop;
+    list.scrollTop = now === miniQ.now || !cur ? miniQ.top : Math.max(0, cur.offsetTop - (list.clientHeight - cur.offsetHeight) / 2);
     miniQ.now = now;
     list.onscroll = () => { miniQ.top = list.scrollTop; };
     miniQ.top = list.scrollTop;
@@ -8020,7 +8075,7 @@ function renderPlayers() {
 // "clear" beside the queue's heading, in the player and in the sidebar; "undo" once it has been.
 function clearQBtn() {
   const b = el('button', 'qclear', 'clear');
-  b.title = `Take all ${queue.length} out of the queue (it can be undone)`;
+  b.title = `Take all ${queue.length} out of the queue, the played ones too (it can be undone)`;
   b.setAttribute('aria-label', 'Clear the queue');
   b.onclick = (e) => { e.stopPropagation(); clearQueue(); };
   return b;
@@ -10804,7 +10859,7 @@ function folderCards(pane, kids, into = null) {   // `into`: a run of cards to a
       play.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${PLAY_ICONS.play}</svg>`;
       play.title = songs.length === 1 ? 'Play it' : `Play these ${songs.length} tracks, one after another`;
       play.setAttribute('aria-label', play.title);
-      play.onclick = (e) => { e.stopPropagation(); replaceQueue(songs); saveQueue(); playTrack(queue[0]); renderPlayers(); };
+      play.onclick = (e) => { e.stopPropagation(); replaceQueue(songs); saveQueue(); playTrack(upNext()[0]); renderPlayers(); };
       t.append(play);
     }
     const go = (e) => {
@@ -11223,7 +11278,7 @@ function folderPanel(pane, path) {
     play.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${PLAY_ICONS.play}</svg>`;
     play.title = songs.length === 1 ? 'Play it' : `Play these ${songs.length} tracks, one after another`;
     play.setAttribute('aria-label', play.title);
-    play.onclick = (e) => { e.stopPropagation(); replaceQueue(songs); saveQueue(); playTrack(queue[0]); renderPlayers(); };
+    play.onclick = (e) => { e.stopPropagation(); replaceQueue(songs); saveQueue(); playTrack(upNext()[0]); renderPlayers(); };
     extras.push(play);
   }
   return foldPanel({
