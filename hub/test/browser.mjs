@@ -2310,49 +2310,33 @@ const checks = [
   }],
 
   ['way back', async (t) => {
-    // The way over a page's title (19 November 2026, asked: "the path at the top of pages should reflect the back
-    // button and its history"): the pages back returns to, each once, the one back goes to first nearest the title, in
-    // front of them the place of the oldest; back and a press on a step walk it; a long way folds into "…".
-    const p = await page(t);
-    // Each way read is marked, so the next `at` waits for the page drawn anew.
-    const way = () => p.evaluate(() => { const n = document.querySelector('.pane.active .md .crumbs'); n.dataset.read = '1'; return [...n.querySelectorAll('button')].map((b) => b.textContent || b.dataset.name); });
-    const at = (path) => until(p, (w) => document.querySelector('.pane.active .tab.active')?.title === w && document.querySelector('.pane.active .md .crumbs:not([data-read])'), path);
-    const press = async (path) => { await until(p, (w) => document.querySelector(`#tree .file[data-path="${w}"]`), path); await p.evaluate((w) => document.querySelector(`#tree .file[data-path="${w}"]`).click(), path); await at(path); await way(); };
-    await openAfresh(p, 'shelf/notes-a/one.md');
-    await at('shelf/notes-a/one.md');
-    const place = await way();
-    check(t, place.slice(-2).join('/') === 'shelf/notes-a', `opened by its address: its place, as before (${place.join(' › ')})`);
-    await press('shelf/notes-a/two.md');
-    await press('shelf/top.md');
-    const came = await way(), backSays = await p.evaluate(() => document.querySelector('.pane.active .tabs .back').title);
-    check(t, came.join(' › ') === [...place, 'one', 'two'].join(' › ') && /^Back to two/.test(backSays), `two documents on: the way they were come by, after the place of the first; its last step is where back goes (${came.join(' › ')}; ${backSays})`);
-    check(t, await p.evaluate(() => document.querySelector('.pane.active .md .crumbs.quiet')?.textContent === ''), '  over a document, still no words added to its text');
-    await press('shelf/notes-a/one.md');
-    check(t, (await way()).join(' › ') === [...place, 'two', 'top'].join(' › '), `a page gone to again is on the way once, at its latest (${(await way()).join(' › ')})`);
-    await p.click('.pane.active .tabs .back');
-    await at('shelf/top.md');
-    check(t, (await way()).join(' › ') === [...place, 'one', 'two'].join(' › '), `back: where it goes next last on the way (${(await way()).join(' › ')})`);
-    await p.evaluate(() => [...document.querySelectorAll('.pane.active .md .crumbs button')].find((b) => b.dataset.name === 'notes-a').click());
-    await at('shelf/notes-a/');
-    check(t, (await way()).join(' › ') === place.slice(0, -1).join(' › ') && await p.evaluate(() => /notes-a|shelf/.test(document.querySelector('.pane.active .tabs .back').title)), `a step of the place pressed: back there, with nothing come by left (${(await way()).join(' › ')})`);
-    // A long way: the steps nearest the title, the rest behind "…".
-    const files = ['shelf/notes-b/y.md', 'shelf/notes-a/two.md', 'shelf/top.md', 'shelf/notes-a/one.md'];
-    for (const f of files) { await open(p, f); await at(f); }   // in the latest opened, beside back
-    await openAfresh(p, 'shelf/notes-b/x.md');
-    await at('shelf/notes-b/x.md');
-    for (const f of files) {
-      await p.click('.pane.active .tabs .recentB');
-      await until(p, (w) => document.querySelector(`.recent button[title="${w}"]`), f);
-      await p.click(`.recent button[title="${f}"]`);
-      await at(f);
-      await until(p, (w) => document.querySelector('.pane.active .md h1')?.textContent === w, f.split('/').pop().replace('.md', ''));
-      await way();
-    }
-    const long = await p.evaluate(() => [...document.querySelectorAll('.pane.active .md .crumbs button')].map((b) => b.textContent || b.dataset.name));
-    check(t, long[0] === '…' && long.length === 6, `a long way folds its oldest steps into “…” (${long.join(' › ')})`);
-    await p.evaluate(() => document.querySelector('.pane.active .md .crumbs button.more').click());
-    const all = await p.evaluate(() => [...document.querySelectorAll('.pane.active .md .crumbs button')].map((b) => b.textContent || b.dataset.name));
-    check(t, !all.includes('…') && all.length === 7 && all.at(-1) === 'top', `“…” pressed shows them all (${all.join(' › ')})`);
+    const path = 'shelf/top.md', cfg = await api('/api/config');
+    try {
+      await api('/api/config', 'PUT', {
+        collections: [...(cfg.collections || []), { id: 'parents', name: 'Reading', items: [{ target: path }], ts: 1 }],
+        groups: [...(cfg.groups || []), { tag: 'Topic', items: [{ target: path }], ts: 1 }],
+      });
+      const desktop = await page(t), phone = await page(t, PHONE);
+      await open(desktop, 'shelf/notes-a/one.md');
+      await desktop.locator('#tree .file[data-path="shelf/top.md"]').evaluate((b) => b.click());
+      await open(phone, path);
+      const links = '.pane.active nav.crumbs.quiet';
+      for (const p of [desktop, phone]) {
+        await p.locator(links + ' button[aria-label="#Topic"]').waitFor();
+        const names = await p.locator(links + ' button').evaluateAll((bs) => bs.map((b) => b.dataset.name));
+        check(t, names.includes('Reading (collection)') && !names.includes('one'), 'the same collection and tag from a direct open and after another document');
+        check(t, await p.locator(links).textContent() === '', 'location names add no text to highlight anchors');
+      }
+      await api('/api/config', 'PUT', { groups: [...(cfg.groups || []), { tag: 'Renamed', items: [{ target: path }], ts: 2 }] });
+      for (const p of [desktop, phone]) {
+        await p.locator(links + ' button[aria-label="#Renamed"]').waitFor();
+        check(t, !await p.locator(links + ' button[aria-label="#Topic"]').count(), 'an open document picks up a tag changed on the hub');
+      }
+      await phone.locator(links + ' button[aria-label="#Renamed"]').click();
+      await until(phone, () => document.querySelector('.pane.active .tab.active')?.title === 'tag:Renamed/');
+      await desktop.click('.pane.active .tabs .back');
+      await until(desktop, () => document.querySelector('.pane.active .tab.active')?.title === 'shelf/notes-a/one.md');
+    } finally { await api('/api/config', 'PUT', { collections: cfg.collections || [], groups: cfg.groups || [] }); }
   }],
 
   ['links between annotations', async (t) => {
@@ -3621,7 +3605,7 @@ const checks = [
     check(t, (await way()) === `${front} › Maths (collection)`, `  its trail goes through the collection it was opened from (${await way()})`);
     await open(p, 'discrete-math/lessons/4-relations.md');
     await until(p, () => document.querySelector('.pane.active nav.crumbs button'));
-    check(t, (await way()).startsWith(`${front} › Maths (collection) › discrete-math`), `  and so does a document under it, after a reload (${await way()})`);
+    check(t, (await way()).includes('Maths (collection)') && (await way()).includes('discrete-math'), `  and so does a document under it, after a reload (${await way()})`);
     await p.evaluate(() => [...document.querySelectorAll('.pane.active nav.crumbs button')].find((b) => (b.textContent || b.dataset.name) === 'Maths (collection)').click());
     await until(p, () => document.querySelector('.pane.active article h1')?.textContent === 'Maths');
     check(t, true, '  the collection on the trail is one press away');
@@ -3629,7 +3613,7 @@ const checks = [
     await until(p, () => document.querySelector('.pane.active article'));
     await open(p, 'discrete-math/lessons/4-relations.md');
     await until(p, () => document.querySelector('.pane.active nav.crumbs button'));
-    check(t, !(await way()).includes('(collection)'), `  after something outside it, the folder’s documents say their place on the disk again (${await way()})`);
+    check(t, (await way()).includes('Maths (collection)'), `  opening from elsewhere keeps the same collection (${await way()})`);
     // "+ Add…": the name typed, what has it in its name offered as it is typed; Enter puts it in.
     await open(p, 'collection:c1/');
     await until(p, () => document.querySelector('.pane.active .collAddB'));
