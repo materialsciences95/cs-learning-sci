@@ -38,5 +38,9 @@ check(h >= 24 && h < plainH, `its buttons are lower than the top bar's (${h} px,
 check(/body\.barLow #composer #mobileBar \{[^}]*flex: 0 0 100%/.test(html), 'a line of its own in the note box');
 check(/#mWhere:not\(\[hidden\]\)/.test(rules.map((m) => m[0]).join('\n')), 'a PDF\'s page beside the title only when there is one (never over [hidden])');
 
+// The quick row's buttons centred (2 December 2026, asked), by auto margins, so a row wider than the screen still
+// scrolls from its first button.
+check(/#composer\.idle #quickRow::before \{ margin-left: auto;/.test(html) && /#composer\.idle #quickRow::after \{ margin-right: auto;/.test(html) && !/#quickRow \{[^}]*justify-content: center/.test(html), 'the quick row is centred by auto margins at its ends, never justify-content: center (which cuts a wide row\'s first buttons off)');
+
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
 console.log('\nphone bar at the foot: all passed');

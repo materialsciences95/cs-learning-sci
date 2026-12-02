@@ -2718,6 +2718,14 @@
     #composer.idle .inner { flex-wrap: wrap; }
     #composer.idle #quickRow { display: flex; flex: 0 0 100%; gap: 6px; padding: 0 0 6px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; max-height: 44px; transition: max-height .2s, padding .2s, opacity .2s; }
     #composer.idle #quickRow::-webkit-scrollbar { display: none; }
+    /* Centred (2 December 2026, asked: "center those quick options. buttons"): an empty item with auto margins at each end,
+       which take the room left over and none when the row is wider than the screen, so it still scrolls from its first
+       button (justify-content: center would cut the first ones off out of reach). */
+    #composer.idle #quickRow::before, #composer.idle #quickRow::after { content: ''; flex: none; }
+    #composer.idle #quickRow::before { margin-left: auto; margin-right: -6px; }   /* the row's gap given back, so the two add no room */
+    #composer.idle #quickRow::after { margin-right: auto; margin-left: -6px; }
+    body.qbar #composer.idle #quickRow::before { margin-right: -4px; }
+    body.qbar #composer.idle #quickRow::after { margin-left: -4px; }
     #composer.idle #quickRow.shut { display: none; }   /* on a document, until asked for (bareQuick) */
     #composer.idle #quickRow.folded { max-height: 0; padding: 0; opacity: 0; pointer-events: none; }
     body:is(.m-side, .m-right, .lightbox, .picking) #quickRow { display: none !important; }
