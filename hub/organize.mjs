@@ -240,7 +240,7 @@ async function organizeWorkspace(options, selection, tag, collection) {
     tags: delta, collection: create ? { create: create.name, tags: create.tags } :
       update ? { extend: update.name, add: plan.edits[0].add } : null }, null, 2));
   if (!delta.length && !create && !update) return console.log('No changes.');
-  if (!options.apply) return console.log('Preview only. Repeat with --apply --workspace ' + JSON.stringify(cfg.workspace));
+  if (!options.apply) return console.log('Preview only. Append these flags to the same command: --apply --workspace ' + JSON.stringify(cfg.workspace));
 
   // Only append missing targets to existing tags.
   const backup = await api('config/copy', {});

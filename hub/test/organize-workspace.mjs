@@ -47,6 +47,7 @@ test('organize existing files on a fresh Hub and repeat apply', async () => {
     const paths = ['Course', 'Course/Week One/book.zip', 'Music', 'inbox', 'inbox/live.mp3'];
     const preview = await run(...paths);
     assert.match(preview, /"tracks": 2/);
+    assert.match(preview, /Append these flags to the same command/);
     assert.doesNotMatch(preview, /Other\/|Music:Disc/);
     await assert.rejects(run('--apply', '--workspace', 'wrong', ...paths), /does not match/);
     assert.equal((await get('config')).rev, undefined);
