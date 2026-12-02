@@ -7,8 +7,10 @@
 // so the one before slides up into the history; one pressed further down the queue is lifted to there, so what was
 // queued before it is not lost; one pressed in the history is gone back to, and everything after it plays again, in
 // order. When nothing is queued after what is playing, the player goes on through the library (every track, in
-// order, from the one after it), each track joining the list as it begins; the queue no longer starts over from its
-// top by itself (it did, with repeat "all", until this). The history is kept to HISTORY_MAX tracks.
+// order, from the one after it), each track joining the list as it begins. With repeat "all" and a queue the user made
+// (something queued, a folder played, a shuffle), the end of the queue goes round to the top of the list, the history
+// first (2 December 2026, asked: "if repeat … the queue loops to the top at the end"); with repeat off, or with only
+// tracks played from the library in the list, the library goes on. The history is kept to HISTORY_MAX tracks.
 //
 // This file knows nothing of the page: app.js (the queue's section) keeps the list and asks these what to do, so the
 // rules are checked in Node (test/queue.mjs).
@@ -41,14 +43,16 @@ export function begin(list, now, path, { back = false, keep = HISTORY_MAX } = {}
   return trim(out, path, keep);
 }
 
-// What plays after `now` (dir 1) or before it (dir -1): the list's next or the history's last; with nothing there,
-// the library's (`all`, every track in order). At the library's end: its start, or null with repeat "off".
+// What plays after `now` (dir 1) or before it (dir -1): the list's next or the history's last. At the end of the
+// queue, with `loop` (a queue the user made) and repeat "all": the top of the list. Otherwise, with nothing there,
+// the library's (`all`, every track in order); at the library's end its start, or null with repeat "off".
 // `ok(path)`: whether it can be played (on this device, or the server reachable).
-export function stepOf(list, now, all, dir, repeat = 'all', ok = () => true) {
+export function stepOf(list, now, all, dir, repeat = 'all', ok = () => true, { loop = false } = {}) {
   const l = list.filter((p) => p === now || ok(p)), a = all.filter((p) => p === now || ok(p));
   const i = now ? l.indexOf(now) : -1;
   if (dir > 0 && l[i + 1]) return l[i + 1];
   if (dir < 0 && i > 0) return l[i - 1];
+  if (dir > 0 && loop && repeat === 'all' && l.length > 1 && i === l.length - 1) return l[0];   // the queue round to its top
   if (!a.length) return null;
   const at = now ? a.indexOf(now) : -1;
   if (at < 0) return dir > 0 ? a[0] : a[a.length - 1];

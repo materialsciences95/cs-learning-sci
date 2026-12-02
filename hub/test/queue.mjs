@@ -36,6 +36,11 @@ eq(stepOf(['a', 'c'], 'c', all, 1), 'd', 'nothing queued after: the library goes
 eq(stepOf(['b', 'e'], 'e', all, 1), 'a', 'the library ends: its start, with repeat on');
 eq(stepOf(['b', 'e'], 'e', all, 1, 'off'), null, '… and nothing with repeat off');
 eq(stepOf(['c'], 'c', all, -1), 'b', 'no history: previous in the library');
+eq(stepOf(['e', 'a', 'c'], 'c', all, 1, 'all', undefined, { loop: true }), 'e', 'repeat on, a queue the user made: its end goes round to the top of the list, the history first');
+eq(stepOf(['e', 'a', 'c'], 'c', all, 1, 'off', undefined, { loop: true }), 'd', 'repeat off: no going round, the library goes on');
+eq(stepOf(['e', 'a', 'c'], 'c', all, 1, 'all'), 'd', 'only tracks played from the library in the list: the library goes on');
+eq(stepOf(['c'], 'c', all, 1, 'all', undefined, { loop: true }), 'd', 'one track in the list: not round to itself');
+eq(stepOf(['e', 'a', 'c'], 'a', all, 1, 'all', undefined, { loop: true }), 'c', 'going round only at the end of the queue');
 eq(stepOf([], null, all, 1), 'a', 'nothing playing: the library\'s first');
 eq(stepOf(['a', 'b', 'c'], 'a', all, 1, 'all', (p) => p !== 'b'), 'c', 'one that cannot be played now is passed over');
 eq(stepOf(['a'], 'a', ['a'], 1), null, 'one track in all: nothing after it');
