@@ -12,6 +12,7 @@ import { validGroups, mergeGroups, bringTogether, seenOf, changesOf, keyOf as ta
 import { KINDS as ITEM_KINDS, kindById, kindPath, isKindPath, kindIdOf, kindOf as itemKind, byTag, byFolder, FOLDERS_OVER, CARDS_AT_ONCE } from './js/kinds.js';
 import { validList as validAffirmations, merge as mergeAffirmations, covers as affirmationsCover, added as affirmationAdded, without as affirmationWithout, drawFly as drawAffirmations, play as playAffirmations } from './js/affirm.js';
 import { planCarry } from './js/carry.js';
+import { nextToSend, heldSays } from './js/outbox.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
 import { copySet, copyMarkdown, writeRich, quoteMdBlock } from './js/copy.js';
 import { liftPictures, placeOf, pictureBytes, sizeOf as pictureSize } from './js/pictures.js';
@@ -3574,7 +3575,16 @@ function renderNet() {
   // Auto-download at work (autoGo), or stopped for want of room (the reason is said under it, roomSaid).
   if (keeping?.label === AUTO_LABEL) box.append(el('div', 'sub', `Auto-downloading what is new under your tags and collections: ${keeping.done} of ${keeping.total}…`));
   else if (autoRoom) box.append(el('div', 'say', 'Auto-download stopped: this browser has no room left. Remove copies under “On this device”, and it goes on.'));
-  if (stuck) box.append(el('div', 'say', stuck));
+  if (stuck) {
+    const say = el('div', 'say', stuck + ' ');
+    // A file added here that cannot be read: discarded from here, rather than hunting for its ↑ mark in the list.
+    for (const path of heldFiles.filter((p) => isPending(p))) {
+      const b = el('button', 'danger', `discard “${path.split('/').pop()}”`);
+      b.onclick = async () => { b.disabled = true; await discardPending(path); heldFiles = heldFiles.filter((p) => p !== path); stuck = ''; await flush(); renderNet(); };
+      say.append(b, ' ');
+    }
+    box.append(say);
+  }
   if (refused.length) {
     const list = el('div', 'say', `${refused.length} change${refused.length > 1 ? 's were' : ' was'} refused by the server and not saved: ` + refused.map((x) => `${x.what} (${x.why})`).join('; ') + '. ');
     const ok = el('button', '', 'dismiss');
@@ -4784,7 +4794,7 @@ async function noteOp(op) {
 // unseen. Anything else (not paired, storage full, a server fault, silence)
 // keeps it waiting, and everything behind it, to be tried again.
 const FINAL = new Set([400, 404, 409, 410, 413, 415, 422]);
-let refused = [], stuck = '';
+let refused = [], stuck = '', heldFiles = [];   // heldFiles: the paths of files added here that cannot be read (flush), offered to discard
 const opLabel = (op) => (op.kind === 'upload' ? `what follows the upload of “${op.title}” (its front page, lock and tags)` : op.kind === 'file' ? `the file “${op.path.split('/').pop()}”` : op.kind === 'add' ? (op.note.text ? 'a note' : 'a highlight') : op.kind === 'del' ? 'a deletion' : 'an edit to a note');
 const mergedNow = [];   // files sent from here that the hub had already, asked about once the outbox is through (the sync dialog)
 async function flush() {
@@ -4794,9 +4804,15 @@ async function flush() {
   const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
   let sentFile = false;
   stuck = '';
+  // A file added here whose bytes this device can no longer read (REVIEW.md 250) is held: it stays in the outbox, read
+  // again on each pass, and what was made after it is sent all the same, but for what needs it (js/outbox.js). Until 2
+  // December 2026 it held the whole outbox, and every file added after it waited on this device for good.
+  const unread = new Map();   // op → why, found on this pass
+  const isHeld = (op) => unread.has(op);
+  const noteDoc = (id) => notes.find((n) => n.id === id)?.doc || '';
   try {
-    while (outbox.length) {
-      const op = outbox[0];
+    for (let i; (i = nextToSend(outbox, isHeld, noteDoc)) >= 0;) {
+      const op = outbox[i];
       let r = null, f = null;
       const gen = op.again || 0;   // written again while this is on its way (replaceScan): what was sent is then the older one
       if (op.kind === 'add') r = await call('/api/notes', json('POST', op.at ? { ...op.note, at: op.at } : op.note));
@@ -4807,8 +4823,13 @@ async function flush() {
         f = await idb.get('files', keyOf(op.path));
         // WebKit: a Blob from IndexedDB handed to fetch may fail as one shown from there does (see keptBlob), and the
         // failure would look like the hub being out of reach, for ever: its bytes are read first and sent from memory.
+        // Elsewhere the Blob is sent as it is, so it is tried here first: one that cannot be read failed inside fetch,
+        // which was taken for the hub being out of reach, for ever.
         let body = f?.blob;
-        if (body && WEBKIT) { try { body = new Blob([await body.arrayBuffer()], { type: body.type }); } catch (e) { stuck = `“${op.path.split('/').pop()}”, added on this device, cannot be read from its storage (${e?.name || 'Error'}: ${e?.message || e}). It is kept waiting; discard it (its ↑ mark) and add it again.`; break; } }
+        try {
+          if (body && WEBKIT) body = new Blob([await body.arrayBuffer()], { type: body.type });
+          else if (body) await body.slice(0, Math.min(body.size, 64)).arrayBuffer();
+        } catch (e) { unread.set(op, `${e?.name || 'Error'}: ${e?.message || e}`); continue; }
         if (f) r = op.replace ? await sendReplace(op, body) : await sendFile(op, body);
         else { refused.push({ what: opLabel(op), why: 'its contents were not kept on this device, so it could not be sent', ts: Date.now() }); store.set('refused:' + config.root, refused); }
       } else if (op.kind === 'upload') await finishUpload(op);   // an upload held here: what follows once its files are there (holdUpload)
@@ -4841,10 +4862,18 @@ async function flush() {
         // Kept by the hub under a shorter name (its own was too long for the hub's system): a tab showing it follows.
         if (at !== op.path) for (const pane of state.panes) { pane.tabs = pane.tabs.map((t) => (t === op.path ? at : t)); if (pane.active === op.path) pane.active = at; }
       }
-      outbox.shift();
+      // Taken out by itself, not by its place: the outbox may have been changed while this was on its way (a file
+      // discarded, a note made), and its place with it.
+      const k = outbox.indexOf(op);
+      if (k >= 0) outbox.splice(k, 1);
       saveLocal();
     }
   } catch { /* still out of reach: everything left stays in the outbox */ }
+  if (unread.size) {
+    const ops = [...unread.keys()].filter((op) => outbox.includes(op));
+    if (ops.length) { stuck = (stuck ? stuck + ' ' : '') + heldSays(ops.map((op) => op.path.split('/').pop()), ops.length === 1 ? unread.get(ops[0]) : ''); heldFiles = ops.map((op) => op.path); }
+    saveLocal();
+  } else heldFiles = [];
   flushing = false;
   renderNet();
   if (mergedNow.length) queueAsks([{ kind: 'merged', pairs: mergedNow.splice(0) }]);
@@ -5068,6 +5097,14 @@ setInterval(() => { if (stuck && net.online && !gateOpen()) flush(); }, 30000);
 // Each is kept on this device until sent, so files larger than this device
 // should be asked to hold (200 MB) go by "Upload a folder" (the folder button), which sends straight
 // from the disk. Whatever is left out is listed with the reason, not dropped.
+// What is written to this device for a file picked or dropped, to be sent later. WebKit: the File itself, stored in
+// IndexedDB, can come back as a record whose bytes are gone ("NotFoundError: The object can not be found here", seen
+// for a week on the hub computer's installed reader, 2 December 2026; REVIEW.md 250), as a Blob from IndexedDB stored
+// again can (keptBlob, keepSent). Its bytes are read and a Blob made of them is stored instead, one file at a time.
+async function bytesToKeep(file) {
+  if (!WEBKIT) return file;
+  return new Blob([await file.arrayBuffer()], { type: file.type });
+}
 async function addFiles(fileList, tags = [], dir = 'inbox', { wait = true, onKept = null } = {}) {   // `tags`: the dialog's "Tags"; `dir`: the folder they go to (a voice memo's is "Voice memos"); `wait: false`: back as soon as they are kept on this device, the sending left to go on (a clip: addClip)
   const left = [], added = [];   // what was not taken, and why: said, not dropped quietly; and where each taken one went
   const limit = Math.min(uploadLimit, 200 * 1024 * 1024);   // what the server takes, and at most what this device is asked to hold
@@ -5081,7 +5118,9 @@ async function addFiles(fileList, tags = [], dir = 'inbox', { wait = true, onKep
     // part of, is said so, and for want of room with what the browser reports (noteRefusal), never as added.
     const room = await roomLeft();
     if (room != null && file.size > room) { noteRefusal(new DOMException('no room', 'QuotaExceededError'), path); left.push(`no room on this device for “${name}” (${mb(file.size)}; the browser reports ${mb(Math.max(0, room))} left)`); continue; }
-    if (!(await idb.put('files', { key: keyOf(path), root: config.root, path, blob: file }))) {
+    let blob;
+    try { blob = await bytesToKeep(file); } catch (e) { left.push(`“${name}” could not be read from where it was picked (${e?.name || 'Error'}: ${e?.message || e})`); continue; }
+    if (!(await idb.put('files', { key: keyOf(path), root: config.root, path, blob }))) {
       const err = idb.refused;
       left.push(noteRefusal(err, path) ? `no room on this device for “${name}”` : `“${name}” could not be kept on this device${err?.message ? ': ' + err.message : ''}`);
       continue;
@@ -5168,7 +5207,9 @@ async function holdUpload(list, job, step = () => {}) {
   for (const [i, { path, file }] of fresh.entries()) {
     step(i, fresh.length);
     const name = path.split('/').pop();
-    if (!(await idb.put('files', { key: keyOf(path), root: config.root, path, blob: file }))) {
+    let blob;
+    try { blob = await bytesToKeep(file); } catch (e) { await undo(); return said(`“${name}” could not be read from where it was picked (${e?.name || 'Error'}: ${e?.message || e}), so none of it was held`); }
+    if (!(await idb.put('files', { key: keyOf(path), root: config.root, path, blob }))) {
       const err = idb.refused;
       await undo();
       return said(noteRefusal(err, path) ? `there was no room on this device for “${name}” (${await roomSays()}), so none of it was held` : `“${name}” could not be kept on this device${err?.message ? ': ' + err.message : ''}, so none of it was held`);

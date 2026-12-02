@@ -1,3 +1,15 @@
+## A file that cannot be read no longer holds back every upload after it (2 December 2026, asked; `REVIEW.md` 250)
+
+Asked: new uploads from the installed reader on the hub computer did not seem to reach other devices, and "“All I want for Christmas is you jazz guitar cover.md”, added on this device, cannot be read from its storage (NotFoundError …)" had been said for a week.
+
+- [x] Cause: `flush` stopped the whole outbox at a file whose Blob would not read (`break`), so everything added after it waited on that device for good. Now such a file is held and the rest is sent, but for what needs it (`hub/js/outbox.js`: `nextToSend`, `waitsFor`, `heldSays`; `flush` in `app.js`)
+- [x] The Blob is tried before sending on every browser (outside WebKit an unreadable one failed in `fetch` and looked like the hub being away); an entry sent is taken out by itself, not by its place
+- [x] "discard “name”" beside the message in the connection panel (`heldFiles`)
+- [x] WebKit: a picked or dropped file is stored as a Blob of its bytes, not as the `File` (`bytesToKeep` in `addFiles` and `holdUpload`), as kept copies already were: the likely cause of the lost bytes, not proven
+- [x] Checked: `npm run test:outbox` (new; in `quicktest`, `package.json` with its `:win` twin, CI), `npm run quicktest`, `test:shell`, `test:kept`
+- [ ] Not seen in Safari or the installed app on the Mac, on the iPhone or on Windows; an unreadable Blob cannot be made in Chromium, so the held path is checked in Node only
+- [ ] The user's stuck file: discard it from the installed app on the hub computer (Safari's tabs and the installed app keep separate storage) and add it again; the files behind it go by themselves once this is loaded
+
 ## The quick tests: one fast command for small and mid-size changes (1 December 2026, asked)
 
 Asked: a separate, much faster and more concise set of tests to run for most small to mid-size features, beside the compartmentalized scripts (`test:<name>`), not replacing them.
