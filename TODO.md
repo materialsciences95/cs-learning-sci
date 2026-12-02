@@ -1,3 +1,15 @@
+## The phone's document bar at the foot, lower (2 December 2026, asked; `REVIEW.md` 248)
+
+Asked: "On phone, make the header for documents like md with the tab title, back button, find and search, Notes(n) and ..., reduce the height of that bar and move it to the bottom, above the text input but under the thunderbolt quick action menu, and the top of the screen is free for the document".
+
+- [x] `seatLow` in `app.js` (first in `seatBar`, so on every `paintQuickRow`): a phone, a document in front (`body.fullable`), not full screen, no picture over the page, the note box shown: `#mobileBar` goes after `#quickRow` in the note box, else back first in `#app`. `body.barLow` in `index.html` (phone media query only): a line of its own, no band, buttons 32 px, the name 13 px, a PDF's page beside it.
+- [x] The bar's buttons are `type="button"` (in a form they were submit buttons: Enter in the note box would have pressed back).
+- [x] Find in the page lies under the toggle and ⚡ while the bar is below (`placeFind`).
+- [x] `npm run quicktest` brought to this branch from `main` (`hub/test/quick.mjs`, `quicktest`/`quicktest:win`), with this branch's own Node checks in its `UNITS` (not `hypothesis`, which is `main`'s alone; not `tint`, 7 s) and the new `test:phonebar` (also in CI). When `main` is merged here, keep this `UNITS` list.
+- [x] Checked: `quicktest` (76 pass, 2 s); `test:changed`: "phone bar" (changed to the bar at the foot) and `test:offline` part `qbar` pass; only listed known failures ("documents full screen on a phone"; the flaky "a note is copied with the server off"). Pictures at 390×844 with "quick buttons below" off (⚡ pressed) and on: `/mnt/project-files/phone-bar-bottom/`.
+- [ ] Not seen on the iPhone (the home bar's room under the note box, the keyboard bringing the box and the bar up together).
+- [ ] While a note is written the bar stays below, over the note box's own line; if that takes too much room with the keyboard up, it could go away while writing.
+
 ## The gallery of a file of links: the list at the side off, video pages as cards (1 December 2026, asked; `REVIEW.md` 247)
 
 Asked: "for direct image gallery view with its cards etc, The list panel on the side should be off by default, and video urls cards should show in the rendered cards, not just images".

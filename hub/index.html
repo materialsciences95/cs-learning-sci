@@ -2779,6 +2779,14 @@
     #mobileBar #mFind svg { width: 20px; height: 20px; vertical-align: middle; }
     #mobileBar #mWhere[hidden] { display: none; }
     #mobileBar #mTools { display: none !important; }   /* a PDF's controls are in ⋯ */
+    /* The bar at the foot on a document (2 December 2026, asked; seatLow in app.js, body.barLow): moved into the note box,
+       a line of its own after the quick row (⚡'s) and over the idle line, lower, with no band of its own; the top of the
+       screen is the document's. */
+    body.barLow #composer #mobileBar { order: 0; flex: 0 0 100%; min-width: 0; gap: 4px; padding: 0 0 4px; border: 0; background: none; }
+    body.barLow #composer:not(.idle) #mobileBar { padding-top: 4px; }
+    body.barLow #mobileBar button { min-width: 36px; min-height: 32px; }
+    body.barLow #mobileBar #mHead { font-size: 13px; }
+    body.barLow #mobileBar #mWhere:not([hidden]) { display: inline; margin-left: 6px; }
     /* TAATAP on a phone: under the bar, smaller; its flyout a sheet at the foot, swiped down to close (swipeDown). */
     #taatap { top: 4px; right: 8px; font-size: 28px; }
     #affirmFly { left: 0; right: 0; bottom: 0; top: auto; width: auto; max-height: 75vh; padding: 12px max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); border-radius: var(--r-panel) var(--r-panel) 0 0; border-bottom: 0; }
@@ -3258,7 +3266,7 @@
 <body>
 <div id="skips"><button type="button" id="skipText">Skip to the text</button><button type="button" id="skipNote">Skip to the note box</button></div>
 <div id="app">
-  <header id="mobileBar"><button id="mBack" aria-label="Back" title="Back (hold for the latest opened)">‹</button><button id="mFiles" aria-label="Files and outline">☰</button><button id="mHead" type="button" title="Contents of this document"><span class="dot"></span><span id="mTitle"></span><small id="mWhere" hidden></small></button><button id="mTools" hidden aria-pressed="false" aria-label="This PDF's controls: size, theme, reader, keep" title="This PDF's controls: size, theme, reader, keep"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button><button id="mFind" hidden aria-label="Find words in this PDF" title="Find words in this PDF, every page">find</button><button id="mNotes">Notes</button><button id="mMore" aria-label="More: this page, its tabs, keep it on this device" title="More: this page, its tabs, keep it on this device">⋯</button></header>
+  <header id="mobileBar"><button id="mBack" type="button" aria-label="Back" title="Back (hold for the latest opened)">‹</button><button id="mFiles" type="button" aria-label="Files and outline">☰</button><button id="mHead" type="button" title="Contents of this document"><span class="dot"></span><span id="mTitle"></span><small id="mWhere" hidden></small></button><button id="mTools" type="button" hidden aria-pressed="false" aria-label="This PDF's controls: size, theme, reader, keep" title="This PDF's controls: size, theme, reader, keep"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button><button id="mFind" type="button" hidden aria-label="Find words in this PDF" title="Find words in this PDF, every page">find</button><button id="mNotes" type="button">Notes</button><button id="mMore" type="button" aria-label="More: this page, its tabs, keep it on this device" title="More: this page, its tabs, keep it on this device">⋯</button></header>
   <button id="sideEdge" aria-label="Show sidebar" title="Sidebar (hover to peek, click to keep open)">›</button>
   <div id="sideGrip" title="Drag to make the list wider; double-click for its own width"></div>
   <nav id="side" aria-label="Files and outline">

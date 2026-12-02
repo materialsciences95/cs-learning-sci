@@ -105,6 +105,8 @@ jobs:
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/scan.mjs
       - name: One scale for the sizes in the page's stylesheet
         run: node hub/test/scale.mjs
+      - name: The bar at the foot of a phone's document (seatLow in hub/app.js, body.barLow)
+        run: node hub/test/phonebar.mjs
       - name: One kept copy for each set of the same bytes, read only through the view (hub/app.js)
         run: node hub/test/kept.mjs
       - name: Collections and the versions of a document (hub/js/collections.js, hub/js/alike.js)

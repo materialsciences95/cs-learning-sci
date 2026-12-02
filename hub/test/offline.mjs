@@ -3944,12 +3944,12 @@ async function qbarOff(name, userAgent) {
     await p.tap('#mFind');
     await until(() => { const f = document.querySelector('.mg-find'); return f && !f.hidden; }, null, 8000);
     await settle(300);
-    const empty = await p.evaluate(() => { const f = document.querySelector('.mg-find'), r = f.getBoundingClientRect(); return { v: document.documentElement.style.getPropertyValue('--mg-find-top'), cs: getComputedStyle(f).top, n: document.querySelectorAll('.mg-find').length, cls: f.className, top: Math.round(r.top), bar: Math.round(document.getElementById('mobileBar').getBoundingClientRect().bottom), o: +getComputedStyle(f).opacity }; });
+    const empty = await p.evaluate(() => { const f = document.querySelector('.mg-find'), r = f.getBoundingClientRect(); return { v: document.documentElement.style.getPropertyValue('--mg-find-top'), cs: getComputedStyle(f).top, n: document.querySelectorAll('.mg-find').length, cls: f.className, top: Math.round(r.top), bar: Math.round(document.getElementById('bareBar').getBoundingClientRect().bottom), o: +getComputedStyle(f).opacity }; });
     await p.keyboard.type('Paragraph 3');
     await settle(400);
     const typed = await p.evaluate(() => +getComputedStyle(document.querySelector('.mg-find')).opacity);
     if (shots) await p.screenshot({ path: join(shots, 'qbar-find.png') });
-    check(empty.top >= empty.bar && empty.o < 1 && typed === 1, `find in the page lies under the top bar (${JSON.stringify(empty)}), faint while empty (${empty.o}), clear once typed in (${typed})`);
+    check(empty.top >= empty.bar && empty.o < 1 && typed === 1, `find in the page lies under what is at the top (the toggle and ⚡: the bar is at the foot) (${JSON.stringify(empty)}), faint while empty (${empty.o}), clear once typed in (${typed})`);
     await p.keyboard.press('Escape');
     // The setting off: the top bar as it was.
     await p.evaluate(() => document.getElementById('qbarToggle').click());

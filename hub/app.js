@@ -12127,7 +12127,7 @@ function openFind() {
 function placeFind() {
   // Measured by the layout, not the window: a phone's keyboard coming up for the box scrolls the window as it is placed.
   const bar = $('mobileBar'), work = $('work');
-  const top = !phone.matches ? null : document.body.classList.contains('bare') ? work.offsetTop + bareBar.offsetTop + bareBar.offsetHeight : bar.offsetTop + bar.offsetHeight;
+  const top = !phone.matches ? null : document.body.classList.contains('bare') || document.body.classList.contains('barLow') ? work.offsetTop + bareBar.offsetTop + bareBar.offsetHeight : bar.offsetTop + bar.offsetHeight;   // the bar at the foot (seatLow): under the toggle and ⚡
   const r = document.documentElement.style;   // inherited by every find bar, made now or later
   if (top == null) r.removeProperty('--mg-find-top'); else r.setProperty('--mg-find-top', Math.round(top + 6) + 'px');
 }
@@ -24711,7 +24711,24 @@ function placeBar() {
   paintQuickRow();
 }
 const barInRow = () => $('mFiles').parentElement === quickRow;
+// The bar at the foot on a phone's document (2 December 2026, asked: "reduce the height of that bar and move it to the
+// bottom, above the text input but under the thunderbolt quick action menu, and the top of the screen is free for the
+// document"): with a document in front (body.fullable), the bars out and the note box there, #mobileBar itself, the same
+// element and buttons, is moved into the note box, after the quick row and before the idle line (body.barLow; lower,
+// index.html). Anywhere else (a page the reader draws, an app, Writings with no note box, a picture over the page, a
+// computer) it is back at the top of #app, where it was. Its buttons are type="button", so Enter in the box saves the
+// note rather than pressing back.
+function seatLow() {
+  const c = $('composer'), bar = $('mobileBar'), b = document.body.classList;
+  const low = phone.matches && b.contains('fullable') && !b.contains('bare') && !b.contains('lightbox') && getComputedStyle(c).display !== 'none';
+  b.toggle('barLow', low);
+  if (low && bar.previousElementSibling !== quickRow) quickRow.after(bar);
+  else if (!low && bar.parentElement !== $('app')) $('app').prepend(bar);
+  else return;
+  requestAnimationFrame(placeFind);
+}
 function seatBar() {
+  seatLow();
   const c = $('composer');
   const inRow = document.body.classList.contains('qbar') && c.classList.contains('idle') && getComputedStyle(c).display !== 'none';
   const files = $('mFiles'), find = $('mFind'), notes = $('mNotes'), more = $('mMore');
