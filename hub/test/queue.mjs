@@ -2,7 +2,7 @@
 // history goes back and what follows plays again, the library carries on when nothing is queued, the history is cut.
 // That the player uses them is the page's (app.js, the queue's section).
 //   node test/queue.mjs
-import { HISTORY_MAX, historyOf, upcomingOf, trim, begin, stepOf, addLast, addNext, move, shuffled, unshuffled } from '../js/queue.js';
+import { CUT_SHORT, cutShort, HISTORY_MAX, historyOf, upcomingOf, trim, begin, stepOf, addLast, addNext, move, shuffled, unshuffled } from '../js/queue.js';
 let n = 0, bad = 0;
 const check = (ok, what) => { n++; if (!ok) { bad++; console.log('FAIL  ' + what); } };
 const eq = (got, want, what) => check(JSON.stringify(got) === JSON.stringify(want), `${what}\n   got:  ${JSON.stringify(got)}\n   want: ${JSON.stringify(want)}`);
@@ -65,6 +65,14 @@ eq(shuffled(['a', 'b'], 'b', all, rev), ['e', 'd', 'c', 'a'].length && ['b', 'e'
 eq(unshuffled(['a', 'b', 'e', 'x', 'c'], 'b', ['c', 'd', 'e']), ['a', 'b', 'c', 'e', 'x'], 'shuffle off: the order before, what was added since after it, what was taken out left out');
 eq(unshuffled(['a', 'b', 'e', 'c'], 'b', []), ['a', 'b'], 'a shuffle begun with nothing queued: back to nothing queued');
 eq(unshuffled(['b', 'e', 'c'], 'b', []), [], '… with no history either: the list empty');
+
+// A track that ends early.
+check(!cutShort(180, 180) && !cutShort(179, 180.5), 'at its end, or within CUT_SHORT of it: a real end');
+check(cutShort(62.3, 180), 'well before its length: cut short, go on from there');
+check(cutShort(120, 180, [62.3]) && !cutShort(120, 180, [62.3, 100]), 'twice at most for a track');
+check(!cutShort(62.8, 180, [62.3]), 'not again at the same place: that is where it really ends');
+check(!cutShort(10, NaN) && !cutShort(10, Infinity) && !cutShort(NaN, 180) && !cutShort(0, 0), 'no length known (a stream): nothing to go by');
+check(CUT_SHORT === 2, 'two seconds from the end counts as early');
 
 console.log(bad ? `${bad} of ${n} failed` : `${n} checks pass`);
 process.exit(bad ? 1 : 0);
