@@ -5,7 +5,7 @@ import { asTag, folderTargets, innerFolders, innerTag, mostlySound } from './js/
 import { INNER_TICKED_MOST, moveReport, moveWrites, SKIP_TOPS } from './js/moveover.js';
 import { emptyDraft, newCollection, planApply, editCollection, collectionsOf, collectionsEdited, overLimits, COLL_TAGS_MOST } from './js/organize.js';
 import { targetKind, targetPath } from './js/collections.js';
-import { fold } from './js/tags.js';
+import { fold, isUnder } from './js/tags.js';
 
 const usage = `npm run organize -- [--hub URL] [--workspace ROOT_OR_ID] [--tag NAME] [--collection NAME] [TOP_FOLDER_OR_FILE...]
 Preview the open Hub workspace (default http://127.0.0.1:4321).
@@ -82,6 +82,36 @@ async function main() {
   console.log(lines.join('\n'));
 }
 
+// The CLI shares the local reader's unlock grants. Keep protected paths out of
+// new tags even when an open reader has already unlocked them.
+function protectedItems(cfg, docs) {
+  const folders = Object.keys(cfg.locks || {}).map((path) => path.toLowerCase() + '/');
+  const files = new Set(), tags = Object.keys(cfg.tagLocks || {});
+  const add = (target) => {
+    const path = targetPath(target).toLowerCase();
+    if (targetKind(target) === 'folder' && path) folders.push(path + '/');
+    else if (path) files.add(path);
+  };
+  for (const c of cfg.collections || []) {
+    if (!Object.hasOwn(cfg.collLocks || {}, c.id)) continue;
+    tags.push(...(c.tags || []), ...(c.rule?.tags || []));
+    for (const target of [...(c.items || []).map((it) => it.target), ...(c.keep || [])]) {
+      if (targetKind(target) === 'tag') tags.push(target.slice(1));
+      else add(target);
+    }
+  }
+  const protectedTag = (tag) => tags.some((parent) => isUnder(tag, parent.replace(/^#/, '')));
+  if (tags.length) {
+    for (const g of cfg.tags || []) if (protectedTag(g.tag)) for (const it of g.items) add(it.target);
+    for (const d of docs) if (d.tags?.some(protectedTag)) files.add(d.path.toLowerCase());
+  }
+  const protectedPath = (path) => {
+    const key = path.toLowerCase();
+    return files.has(key) || folders.some((prefix) => key.startsWith(prefix));
+  };
+  return { protectedTag, protectedPath };
+}
+
 // Inventory comes from the running Hub so its paths, access checks and workspace id
 // are the same ones used when writing. Never open or rewrite workspace files here.
 async function organizeWorkspace(options, selection, tag, collection) {
@@ -105,17 +135,18 @@ async function organizeWorkspace(options, selection, tag, collection) {
   }
   if (options.apply && !options.workspace) throw new Error('Apply requires --workspace with the id or root shown in the preview.');
   const docs = await api('docs'), { folders } = await api('files?tops=1');
+  const { protectedTag, protectedPath } = protectedItems(cfg, docs);
   const wanted = new Set(selection.map((p) => p.replace(/\/$/, '')));
   const includes = (p) => !wanted.size || wanted.has(p);
   const skip = new Set(SKIP_TOPS.map((p) => p.toLowerCase()).filter((p) => p !== 'inbox'));
   const files = new Set(), folderPaths = [], singles = [], matched = new Set();
   for (const folder of folders) {
-    if (skip.has(folder.toLowerCase())) continue;
+    if (skip.has(folder.toLowerCase()) || protectedPath(folder + '/')) continue;
     if (!includes(folder) && ![...wanted].some((p) => p.startsWith(folder + '/'))) continue;
     const entries = await api('files?path=' + encodeURIComponent(folder));
     if (includes(folder)) matched.add(folder);
     for (const { path } of entries) {
-      if (!includes(folder) && !includes(path)) continue;
+      if (protectedPath(path) || (!includes(folder) && !includes(path))) continue;
       matched.add(path);
       files.add(path);
       if (includes(folder) && folder.toLowerCase() !== 'inbox') folderPaths.push(path);
@@ -123,7 +154,7 @@ async function organizeWorkspace(options, selection, tag, collection) {
     }
   }
   for (const doc of docs) {
-    if (doc.path.includes('/') || doc.front || doc.path === 'hub.json' || !includes(doc.path)) continue;
+    if (doc.path.includes('/') || doc.front || doc.path === 'hub.json' || protectedPath(doc.path) || !includes(doc.path)) continue;
     files.add(doc.path);
     singles.push(doc.path);
     matched.add(doc.path);
@@ -154,7 +185,7 @@ async function organizeWorkspace(options, selection, tag, collection) {
     const path = decodeURIComponent(target);
     if (!tag || carries(path, tag)) return;
     const g = groupBy.get(fold(tag));
-    if (g?.locked || Object.keys(cfg.tagLocks || {}).some((t) => fold(tag) === fold(t) || fold(tag).startsWith(fold(t) + ':'))) {
+    if (g?.locked || protectedTag(g?.tag || tag)) {
       throw new Error('Review locked tag in Hub: #' + tag);
     }
     if (Buffer.byteLength(target) > 1000) throw new Error('Target exceeds the Hub limit: ' + path);
@@ -179,7 +210,7 @@ async function organizeWorkspace(options, selection, tag, collection) {
   const draft = emptyDraft();
   const tags = [...new Map([...mainTags].map((t) => [fold(t), groupBy.get(fold(t))?.tag || changes.get(fold(t))?.tag || t])).values()];
   const matches = collection ? collections.filter((c) => c.name.toLowerCase() === collection.toLowerCase()) : [];
-  if (matches.length > 1 || matches.some((c) => c.locked || c.v !== 2)) throw new Error('Choose an unambiguous, unlocked group collection.');
+  if (matches.length > 1 || matches.some((c) => c.locked || Object.hasOwn(cfg.collLocks || {}, c.id) || c.v !== 2)) throw new Error('Choose an unambiguous, unlocked group collection.');
   const existing = matches[0];
   if (collection && tags.length) {
     if (Buffer.byteLength(collection) > 100 || /[\x00-\x1f\x7f]/.test(collection)) throw new Error('Choose a collection name within 100 bytes without control characters.');

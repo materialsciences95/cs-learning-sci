@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { pbkdf2Sync } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -71,6 +72,23 @@ test('organize existing files on a fresh Hub and repeat apply', async () => {
     assert.deepEqual(new Set(extended.collections[0].tags), new Set([...collection.tags, 'Other']));
     assert.deepEqual(targets(extended, 'Files'), ['Other/keep.md', 'inbox/paper.md']);
     assert.match(await run(...apply, '--tag', 'Files', 'Other/keep.md'), /No changes/);
+    // The desktop browser and the command share the server's local device identity.
+    const salt = Buffer.from('saltsaltsaltsalt').toString('base64');
+    const password = 'scratch password';
+    const hash = pbkdf2Sync(password, Buffer.from(salt, 'base64'), 100_000, 32, 'sha256').toString('base64');
+    async function write(api, method, body) {
+      const response = await fetch(url + '/api/' + api, {
+        method, headers: { 'Content-Type': 'application/json', 'X-Hub-Reader': '6' }, body: JSON.stringify(body),
+      });
+      assert.ok(response.ok, await response.text());
+    }
+    await write('config', 'PUT', { locks: { Music: { salt, hash } }, tagLocks: { Files: { salt, hash } } });
+    for (const target of ['Music', '#Files']) await write('unlock', 'POST', { target, password });
+    assert.ok((await get('docs')).some((d) => d.path === 'inbox/paper.md'), 'the existing grant reaches the CLI');
+    const protectedPreview = await run('--tag', 'Reviewed');
+    assert.doesNotMatch(protectedPreview, /Music\/|inbox\/paper|Other\/keep/);
+    assert.match(protectedPreview, /inbox\/live\.mp3/);
+    await assert.rejects(run(...apply, 'Music'), /No eligible/);
     for (const path of files) assert.equal(await readFile(join(root, path), 'utf8'), path);
   } finally {
     if (child?.pid && child.exitCode === null && child.signalCode === null) {
