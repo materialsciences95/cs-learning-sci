@@ -1,3 +1,18 @@
+## Writings as a sheet from the foot of a phone's screen (2 December 2026, asked; `REVIEW.md` 252)
+
+KA: "Make Writings app, on phone only come up as a bottom panel/tab by clicking writings tab or its app - draggable up to open in full, navigate with tabs just the same as the notes, or able to keep it on the bottom while viewing another tab at once - this view also shows when looking/navigating/finding/adding another document to Writings".
+
+- [x] On a phone Writings is never a tab: `openDoc('app:writings')` (its line among the apps, a piece's link, "✎ in Writings") brings up `#wrSheet`, a sheet over the foot of the screen with its own frame (`makeAppFrame`, shared with `showHubApp`); a Writings tab kept from before or gone back to is taken out of its pane and becomes the sheet (`drawDoc` → `wrSheetFromTab`). A computer, and a phone's window grown into one, keeps the tab.
+- [x] Three heights: its bar (`peek`), half, the whole screen. Its bar dragged (a flick goes on one height, under its bar it closes), pressed (up one height; from full back to half), ↑/↓ and ×. How it was left is this device's (`state.wrSheet`), back after a reload. Closed, the frame is kept, so it opens again at once and nothing typed is lost.
+- [x] Docked (its bar or half, `body.wrDock`, `--wrH`) the reader stands above it: `#app`, the drawers, the dialogs, the search, the player's sheet and the passing notices. So the tabs are stepped through and read with the piece below, the way the notes' sheet stays up.
+- [x] Writings' own errands go to its bar and back (`wrSheetLift`, `wrSheetBack`): its search (`wrSearch`: the search over the rest, the sheet under it), Bring in (`wrPick`), Link a document (`wrLinkPick`), its pictures (the gallery above it). A document opened while the sheet is up comes in above it, in a tab of its own when opened from the piece; from full the sheet goes to its bar (`docOpened`).
+- [x] What it does is `hub/js/wrsheet.js` (nothing of the reader in it): `npm run test:wrsheet`, in `npm run quicktest` and CI.
+- [x] Seen in Chromium at 390 × 844 (pictures in the pull request).
+- [ ] Not seen on the iPhone: the keyboard over a sheet at the foot (iOS moves the page), the drag in a home-screen app, the home bar's room.
+- [x] The phone's Writings checks follow the sheet (CI on the pull request failed on them, 2 December 2026): `test:offline` parts `writings` and `wrjoin` (both at 390 × 844) find the frame in `#wrSheet` and wait for it to come back up from its bar before pressing in it; the browser suite's "Writings application prompts" on a phone expects the sheet up, not a tab, once the roundup opens. Found by them and fixed: the contents button lists the piece's headings from the sheet (at the whole screen, or at half when it was pressed last: `WrSheet.outlines`, `wrSheet.front`), and a picture opened in the hub's gallery puts the sheet to its bar and back when it closes (`gallery.fromSheet`, through `wrSheetLift`/`wrSheetBack`).
+- [x] Found failing on the base as well and listed in `hub/test/known-failures.json`: `test:offline` part `chooser` (the HEIC line of the files dialog).
+- [ ] A browser check of the sheet itself (dragged, pressed, docked under another tab): seen by hand in Chromium only.
+
 ## The phone's document bar at the foot, lower (2 December 2026, asked; `REVIEW.md` 251)
 
 Asked: "On phone, make the header for documents like md with the tab title, back button, find and search, Notes(n) and ..., reduce the height of that bar and move it to the bottom, above the text input but under the thunderbolt quick action menu, and the top of the screen is free for the document".
