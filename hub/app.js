@@ -7,11 +7,13 @@ import { alikeSets, replacePlan, heldPath, secondsPlan, foldSame } from './js/al
 import { songSets, songKey, keepOf, formatOf, formatsSaid } from './js/formats.js';
 import { keptBy, keptSays, holdsKept, withoutKept, PROGRAMS as KEPT_PROGRAMS } from './js/keptby.js';
 import { isAiff, aiffToWav } from './js/aiff.js';
+import { fromHeic, isHeic as heicFile } from './js/heic.js';
 import { validAuto, mergeAuto, setAuto, autoOn, dueOf, coveredBy, dueItems } from './js/autokeep.js';
 import { validGroups, mergeGroups, bringTogether, seenOf, changesOf, keyOf as tagKeyOf, validLog, recordKey, aliasOf, cleanName, isUnder, under as tagsUnder, levels as tagLevels, parentOf as tagParent, fold as tagFold, matches as tagMatches, tree as tagTree, renameUnder } from './js/tags.js';
 import { KINDS as ITEM_KINDS, kindById, kindPath, isKindPath, kindIdOf, kindOf as itemKind, byTag, byFolder, FOLDERS_OVER, CARDS_AT_ONCE } from './js/kinds.js';
 import { validList as validAffirmations, merge as mergeAffirmations, covers as affirmationsCover, added as affirmationAdded, without as affirmationWithout, drawFly as drawAffirmations, play as playAffirmations } from './js/affirm.js';
 import { planCarry } from './js/carry.js';
+import { nextToSend, heldSays as heldSaysOf, heldActions, swapWarning, toSay } from './js/outbox.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
 import { copySet, copyMarkdown, writeRich, quoteMdBlock } from './js/copy.js';
 import { liftPictures, placeOf, pictureBytes, sizeOf as pictureSize } from './js/pictures.js';
@@ -20,10 +22,10 @@ import { bringCollections, collChangesOf, renameAsks, addAsks, askKey, keptBoth 
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf, isGroup, groupMembers, translate as translateCollection, placeIn as placeInGroup, cleanTags } from './js/collections.js';
 import { asTag, innerFolders, mostlySound, innerTag, freeFolder, existingTag, folderTargets, mergedTargets, worthAsking } from './js/uploads.js';
 import { moveReport, reviewed, moveWrites, withTags, locksDue, lockedAway, STARTER_TAG, INNER_TICKED_MOST, SKIP_TOPS } from './js/moveover.js';
-import { validDraft, keepable as orgKeepable, draftCount as orgCount, addTags, dropTags, setFields, renameInDraft, through as orgThrough, newCollection, addToNew, sayAlike, markRemove, keepOne, matchSet, pickLines, keepHash, hashFresh, rowOf, rowSets, filterRows, sortRows, sameSize, setNames, keepPattern, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, editCollection, collectionsEdited, changeLines, dropChange, forgetPath, afterApply, topOf, overLimits, SELECTED_MOST, PATHS_MOST, COLLS_MOST } from './js/organize.js';
+import { validDraft, keepable as orgKeepable, draftCount as orgCount, addTags, dropTags, setFields, renameInDraft, through as orgThrough, newCollection, addToNew, sayAlike, markRemove, keepOne, matchSet, pickLines, keepHash, hashFresh, rowOf, rowSets, filterRows, byTermsHeld, sortRows, sameSize, setNames, keepPattern, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, editCollection, collectionsEdited, changeLines, dropChange, forgetPath, afterApply, topOf, overLimits, SELECTED_MOST, PATHS_MOST, COLLS_MOST } from './js/organize.js';
 import { CODEC_FIELD, audioMeta, detailsOf, applyEdit, cleanField, shared as sharedDetails, SEVERAL, FIELDS, NUMBER_FIELDS, FIELD_MOST, EDITS_AT_ONCE, albumsOf, trackOrder, STUDIO, studioPanels, valueOf, NAME_FIELD, LENGTH_FIELD } from './js/meta.js';
 import { findableNames, authorsKey } from './js/names.js';
-import { parse as parseFind, found as foundFind, where as whereFind, markupAway, said as saidFind, fold as foldFind, QUERY_MOST } from './js/find.js';
+import { parse as parseFind, found as foundFind, which as whichFind, where as whereFind, markupAway, said as saidFind, fold as foldFind, QUERY_MOST } from './js/find.js';
 const FIND_HEAD = 2 << 20;   // how much of a kept copy is searched with the hub out of reach: the hub's own 2 MB
 import { compile as compileName, partsOf as nameParts, plan as namePlan, format as formatName, templateNames, detailsFrom, cleanName as cleanFileName, placeOf as namePlace, tailOf as nameTail, artistOff } from './js/rename.js';
 import { validRule as validCollRule, isEmpty as ruleEmpty, partsOf as ruleParts, dropPart, saysPart } from './js/rules.js';
@@ -1216,7 +1218,7 @@ function setSettingsOpen(open) {
   paintTocBtn();   // on a phone the contents button is the settings' while they are up
 }
 $('settingsBtn').onclick = () => setSettingsOpen($('settings').hidden);
-$('netBrief').onclick = () => setSettingsOpen(true);
+$('netBrief').onclick = () => (heldSaid && $('netBrief').textContent === heldSaid ? openHeld() : setSettingsOpen(true));   // a file that cannot be read: its dialog
 $('sideEdge').onclick = () => { setSideOpen(true); save(); focusTree(); };
 $('sideEdge').addEventListener('mouseenter', () => { if (!document.body.classList.contains('side-peek')) focusTree(); document.body.classList.add('side-peek'); });
 // The ⋯ over a line of the list and the menu it opens lie outside the sidebar (in the body): going onto them is not
@@ -3575,6 +3577,16 @@ function renderNet() {
   if (keeping?.label === AUTO_LABEL) box.append(el('div', 'sub', `Auto-downloading what is new under your tags and collections: ${keeping.done} of ${keeping.total}…`));
   else if (autoRoom) box.append(el('div', 'say', 'Auto-download stopped: this browser has no room left. Remove copies under “On this device”, and it goes on.'));
   if (stuck) box.append(el('div', 'say', stuck));
+  // Files added here that cannot be read: the dialog for each (openHeld). Said in red until each is dealt with or left;
+  // left, they are named quietly here, still waiting.
+  if (heldFiles.length) {
+    const left = heldFiles.length - toSay(heldFiles).length;
+    const line = heldSaid ? el('div', 'say', heldSaid + ' ') : el('div', 'sub', `${left} file${left > 1 ? 's' : ''} added on this device cannot be read and ${left > 1 ? 'are' : 'is'} left waiting. `);
+    const fix = el('button', '', heldSaid ? 'choose what to do…' : 'see them…');
+    fix.onclick = openHeld;
+    line.append(fix);
+    box.append(line);
+  }
   if (refused.length) {
     const list = el('div', 'say', `${refused.length} change${refused.length > 1 ? 's were' : ' was'} refused by the server and not saved: ` + refused.map((x) => `${x.what} (${x.why})`).join('; ') + '. ');
     const ok = el('button', '', 'dismiss');
@@ -3671,7 +3683,7 @@ function renderNet() {
   // With the settings folded away, anything that needs attention still shows, in one line. Being out of reach of the
   // server is not among them: the reader is used without it as much as with it, and a line saying so hung over the
   // page (with search to get around) in the way. The dot in the top bar says it (yellow), and the settings say more.
-  const brief = (roomSaid ? 'No room left on this device for copies' : '') || net.said || stuck || (refused.length ? `${refused.length} change${refused.length > 1 ? 's' : ''} refused by the server` : '') || (local.full ? 'Storage on this device is full' : local.unsaved ? 'Something could not be saved on this device' : '');
+  const brief = (roomSaid ? 'No room left on this device for copies' : '') || net.said || stuck || heldSaid || (refused.length ? `${refused.length} change${refused.length > 1 ? 's' : ''} refused by the server` : '') || (local.full ? 'Storage on this device is full' : local.unsaved ? 'Something could not be saved on this device' : '');
   $('netBrief').hidden = !brief;
   $('netBrief').textContent = brief;
   $('seekGear')?.classList.toggle('attn', !!brief);   // with search to get around: a dot on its gear (see applySeek)
@@ -4785,6 +4797,16 @@ async function noteOp(op) {
 // keeps it waiting, and everything behind it, to be tried again.
 const FINAL = new Set([400, 404, 409, 410, 413, 415, 422]);
 let refused = [], stuck = '';
+// Files added here whose bytes cannot be read (flush): [{ path, why, quiet }], `quiet` once "leave it" was chosen in
+// their dialog (openHeld), kept on the outbox entry as `op.quiet`. `heldSaid` is the alert for those not left.
+let heldFiles = [], heldSaid = '';
+const heldOp = (path) => outbox.find((o) => o.kind === 'file' && o.path === path);
+function sayHeld() {
+  heldFiles = heldFiles.filter((h) => heldOp(h.path) && isPending(h.path));
+  for (const h of heldFiles) h.quiet = !!heldOp(h.path).quiet;
+  const said = toSay(heldFiles);
+  heldSaid = heldSaysOf(said.map((h) => h.path.split('/').pop()), said.length === 1 ? said[0].why : '');
+}
 const opLabel = (op) => (op.kind === 'upload' ? `what follows the upload of “${op.title}” (its front page, lock and tags)` : op.kind === 'file' ? `the file “${op.path.split('/').pop()}”` : op.kind === 'add' ? (op.note.text ? 'a note' : 'a highlight') : op.kind === 'del' ? 'a deletion' : 'an edit to a note');
 const mergedNow = [];   // files sent from here that the hub had already, asked about once the outbox is through (the sync dialog)
 async function flush() {
@@ -4794,9 +4816,15 @@ async function flush() {
   const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
   let sentFile = false;
   stuck = '';
+  // A file added here whose bytes this device can no longer read (REVIEW.md 250) is held: it stays in the outbox, read
+  // again on each pass, and what was made after it is sent all the same, but for what needs it (js/outbox.js). Until 2
+  // December 2026 it held the whole outbox, and every file added after it waited on this device for good.
+  const unread = new Map(), readOk = new Set();   // op → why, found unreadable on this pass; ops read whole on it
+  const isHeld = (op) => unread.has(op);
+  const noteDoc = (id) => notes.find((n) => n.id === id)?.doc || '';
   try {
-    while (outbox.length) {
-      const op = outbox[0];
+    for (let i; (i = nextToSend(outbox, isHeld, noteDoc)) >= 0;) {
+      const op = outbox[i];
       let r = null, f = null;
       const gen = op.again || 0;   // written again while this is on its way (replaceScan): what was sent is then the older one
       if (op.kind === 'add') r = await call('/api/notes', json('POST', op.at ? { ...op.note, at: op.at } : op.note));
@@ -4807,8 +4835,14 @@ async function flush() {
         f = await idb.get('files', keyOf(op.path));
         // WebKit: a Blob from IndexedDB handed to fetch may fail as one shown from there does (see keptBlob), and the
         // failure would look like the hub being out of reach, for ever: its bytes are read first and sent from memory.
+        // Elsewhere the Blob is sent as it is, so it is tried here first: one that cannot be read failed inside fetch,
+        // which was taken for the hub being out of reach, for ever.
         let body = f?.blob;
-        if (body && WEBKIT) { try { body = new Blob([await body.arrayBuffer()], { type: body.type }); } catch (e) { stuck = `“${op.path.split('/').pop()}”, added on this device, cannot be read from its storage (${e?.name || 'Error'}: ${e?.message || e}). It is kept waiting; discard it (its ↑ mark) and add it again.`; break; } }
+        try {
+          if (body && WEBKIT) body = new Blob([await body.arrayBuffer()], { type: body.type });
+          else if (body) await body.slice(0, Math.min(body.size, 64)).arrayBuffer();
+        } catch (e) { unread.set(op, `${e?.name || 'Error'}: ${e?.message || e}`); continue; }
+        readOk.add(op.path);
         if (f) r = op.replace ? await sendReplace(op, body) : await sendFile(op, body);
         else { refused.push({ what: opLabel(op), why: 'its contents were not kept on this device, so it could not be sent', ts: Date.now() }); store.set('refused:' + config.root, refused); }
       } else if (op.kind === 'upload') await finishUpload(op);   // an upload held here: what follows once its files are there (holdUpload)
@@ -4841,10 +4875,18 @@ async function flush() {
         // Kept by the hub under a shorter name (its own was too long for the hub's system): a tab showing it follows.
         if (at !== op.path) for (const pane of state.panes) { pane.tabs = pane.tabs.map((t) => (t === op.path ? at : t)); if (pane.active === op.path) pane.active = at; }
       }
-      outbox.shift();
+      // Taken out by itself, not by its place: the outbox may have been changed while this was on its way (a file
+      // discarded, a note made), and its place with it.
+      const k = outbox.indexOf(op);
+      if (k >= 0) outbox.splice(k, 1);
       saveLocal();
     }
   } catch { /* still out of reach: everything left stays in the outbox */ }
+  // What was found unreadable on this pass joins what was before and was not read whole since (a pass cut short by the
+  // hub going away may not have come to it: it is still said).
+  heldFiles = heldFiles.filter((h) => !readOk.has(h.path) && ![...unread.keys()].some((op) => op.path === h.path));
+  for (const [op, why] of unread) if (outbox.includes(op)) heldFiles.push({ path: op.path, why, quiet: !!op.quiet });
+  sayHeld();
   flushing = false;
   renderNet();
   if (mergedNow.length) queueAsks([{ kind: 'merged', pairs: mergedNow.splice(0) }]);
@@ -5068,9 +5110,32 @@ setInterval(() => { if (stuck && net.online && !gateOpen()) flush(); }, 30000);
 // Each is kept on this device until sent, so files larger than this device
 // should be asked to hold (200 MB) go by "Upload a folder" (the folder button), which sends straight
 // from the disk. Whatever is left out is listed with the reason, not dropped.
+// What is written to this device for a file picked or dropped, to be sent later. WebKit: the File itself, stored in
+// IndexedDB, can come back as a record whose bytes are gone ("NotFoundError: The object can not be found here", seen
+// for a week on the hub computer's installed reader, 2 December 2026; REVIEW.md 250), as a Blob from IndexedDB stored
+// again can (keptBlob, keepSent). Its bytes are read and a Blob made of them is stored instead, one file at a time.
+async function bytesToKeep(file) {
+  if (!WEBKIT) return file;
+  return new Blob([await file.arrayBuffer()], { type: file.type });
+}
+// HEIC photos made into what every browser shows before they are kept (js/heic.js; 2 December 2026, asked: "GIF for
+// moving, JPEG for still"; REVIEW.md 249): one picture a JPEG at full size, several (a burst, a sequence) a looping GIF,
+// under the file's own name with the new ending. One that cannot be (the decoder neither from the hub nor kept on this
+// device, a file it cannot read) is added as it is, and `asIs` says why: it shows in Safari alone.
+async function heicAsShown(files, asIs) {
+  const out = [];
+  for (const f of files) {
+    if (!heicFile(f)) { out.push(f); continue; }
+    try { out.push((await fromHeic(f)).file); }
+    catch (e) { out.push(f); asIs.push(`“${f.name}” was added as a HEIC, which only Safari shows (${e.message}).`); }
+  }
+  return out;
+}
 async function addFiles(fileList, tags = [], dir = 'inbox', { wait = true, onKept = null } = {}) {   // `tags`: the dialog's "Tags"; `dir`: the folder they go to (a voice memo's is "Voice memos"); `wait: false`: back as soon as they are kept on this device, the sending left to go on (a clip: addClip)
   const left = [], added = [];   // what was not taken, and why: said, not dropped quietly; and where each taken one went
   const limit = Math.min(uploadLimit, 200 * 1024 * 1024);   // what the server takes, and at most what this device is asked to hold
+  const asIs = [];   // HEICs that could not be made into what every browser shows: added as they are, and said
+  fileList = await heicAsShown([...fileList], asIs);
   for (const file of fileList) {
     const name = file.name.replace(/[\\/]/g, ' ').replace(/^\.+/, '').trim();
     if (!name) continue;
@@ -5081,7 +5146,9 @@ async function addFiles(fileList, tags = [], dir = 'inbox', { wait = true, onKep
     // part of, is said so, and for want of room with what the browser reports (noteRefusal), never as added.
     const room = await roomLeft();
     if (room != null && file.size > room) { noteRefusal(new DOMException('no room', 'QuotaExceededError'), path); left.push(`no room on this device for “${name}” (${mb(file.size)}; the browser reports ${mb(Math.max(0, room))} left)`); continue; }
-    if (!(await idb.put('files', { key: keyOf(path), root: config.root, path, blob: file }))) {
+    let blob;
+    try { blob = await bytesToKeep(file); } catch (e) { left.push(`“${name}” could not be read from where it was picked (${e?.name || 'Error'}: ${e?.message || e})`); continue; }
+    if (!(await idb.put('files', { key: keyOf(path), root: config.root, path, blob }))) {
       const err = idb.refused;
       left.push(noteRefusal(err, path) ? `no room on this device for “${name}”` : `“${name}” could not be kept on this device${err?.message ? ': ' + err.message : ''}`);
       continue;
@@ -5096,7 +5163,7 @@ async function addFiles(fileList, tags = [], dir = 'inbox', { wait = true, onKep
     allDocs.push({ path, group: dir, title: name, side: false, front: false, pendingAt: at });
     applyLocks();
   }
-  if (left.length) { net.said = 'Not added: ' + left.join('; ') + '.'; setTimeout(() => { net.said = ''; renderNet(); }, 10000); }
+  if (left.length || asIs.length) { net.said = [left.length ? 'Not added: ' + left.join('; ') + '.' : '', asIs.join(' ')].filter(Boolean).join(' '); setTimeout(() => { net.said = ''; renderNet(); }, 10000); }
   // Under the tags asked for as they were added (the dialog's "Tags"), before they are sent: a file waiting to be sent
   // is under its tag already, and one given another name on its way (renamePending) keeps it.
   if (tags.length && added.length) {
@@ -5120,6 +5187,121 @@ async function addFiles(fileList, tags = [], dir = 'inbox', { wait = true, onKep
 const wentTo = new Map();   // a file added here -> where it went on its way to the hub; read and let go by addFiles
 const went = (from, to) => { wentTo.set(from, to); if (wentTo.size > 500) wentTo.delete(wentTo.keys().next().value); };   // sent later, offline: the oldest let go
 const taggedOnAdd = new Set();   // the files added here with tags, this visit (see addFiles, renamePending)
+// The files added here that cannot be read, one line each with what can be done (2 December 2026, asked: "when you
+// click that error/warning, it opens a dialog and you can choose to cancel/re-create/reupload each file, then clear
+// the error once its done with"; "an option to just leave it but clear the alert"; js/outbox.js, heldActions):
+// re-upload puts a file picked again in place of the lost bytes, under the same name (its notes, tags and upload stay
+// with it), re-create writes a text file's words again from a box, leave keeps it waiting and stops saying it, cancel
+// discards it here. The alert goes when none is left to say; the dialog closes when nothing is left in it.
+function openHeld() {
+  sayHeld();
+  if (!heldFiles.length) { renderNet(); return; }
+  showGate(heldFiles.length === 1 ? 'A file that cannot be read' : `${heldFiles.length} files that cannot be read`, (card) => {
+    card.append(el('p', 'sub', 'Added on this device, these were kept to be sent, and their contents can no longer be read from its storage. Everything else was sent. For each, choose what to do.'));
+    const list = el('div', 'heldList'), done = el('p', 'sub');
+    done.setAttribute('role', 'status');
+    card.append(done, list);
+    // What was just done is said in the dialog, not in the warning's place (which would show it as one).
+    const after = async (said) => {
+      sayHeld();
+      renderNet();
+      renderTree();
+      done.textContent = said || '';
+      if (!heldFiles.length) { closeGate(); await flush(); return; }
+      draw();
+      flush();
+    };
+    // New bytes for a held file, under its own name: kept here and read back before it counts, as addFiles does.
+    const putBack = async (path, blob) => {
+      const key = keyOf(path);
+      if (!(await idb.put('files', { key, root: config.root, path, blob }))) return noteRefusal(idb.refused, path) ? 'there is no room on this device for it' : `this device would not keep it${idb.refused?.message ? ': ' + idb.refused.message : ''}`;
+      if (!(await idb.readable('files', key, { size: blob.size }))) return 'it did not read back whole from this device\'s storage';
+      const op = heldOp(path);
+      if (op) delete op.quiet;
+      if (blobUrls.has(path)) { URL.revokeObjectURL(blobUrls.get(path)); blobUrls.delete(path); }
+      heldFiles = heldFiles.filter((h) => h.path !== path);
+      saveLocal();
+      return '';
+    };
+    const draw = () => {
+      list.replaceChildren();
+      for (const h of heldFiles) {
+        const name = h.path.split('/').pop(), row = el('div', 'heldRow');
+        row.append(el('b', '', name), el('div', 'sub', `${h.path}${h.quiet ? ' · left waiting' : ''}${h.why ? ' · ' + h.why : ''}`));
+        const acts = el('div', 'acts'), said = el('div', 'say');
+        said.hidden = true;
+        const tell = (t) => { said.textContent = t; said.hidden = !t; };
+        for (const a of heldActions(h.path)) {
+          if (a === 'leave' && h.quiet) continue;
+          const b = el('button', a === 'cancel' ? 'danger' : a === 'reupload' ? 'main' : '', { reupload: 'Re-upload…', recreate: 'Re-create…', leave: 'Leave it', cancel: 'Discard' }[a]);
+          b.title = { reupload: 'Pick the file again from this device: it is sent under the same name, its notes and tags kept', recreate: 'Write its text again: saved under the same name and sent', leave: 'Keep it waiting as it is, and stop the warning; re-upload it later, on the device that has it', cancel: 'Take it off this device: it was never sent, so it is gone' }[a];
+          b.onclick = async () => {
+            tell('');
+            if (a === 'leave') { const op = heldOp(h.path); if (op) op.quiet = true; saveLocal(); return after(`“${name}” is left waiting; the warning is cleared.`); }
+            if (a === 'cancel') {
+              if (!confirmTwice(b)) return;
+              await discardPending(h.path);
+              heldFiles = heldFiles.filter((x) => x.path !== h.path);
+              return after(`“${name}” was discarded from this device.`);
+            }
+            if (a === 'reupload') {
+              const i = el('input');
+              i.type = 'file';
+              i.addEventListener('change', async () => {
+                const f = i.files?.[0];
+                i.remove();
+                if (!f) return;
+                const warn = swapWarning(h.path, f.name);
+                if (warn && !b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Re-upload anyway…'; return tell(warn + ' Press again to pick it anyway.'); }
+                let blob;
+                try { blob = await bytesToKeep(f); } catch (e) { return tell(`It could not be read from where it was picked (${e?.name || 'Error'}: ${e?.message || e}).`); }
+                const why = await putBack(h.path, blob);
+                if (why) return tell(`Not put in its place: ${why}.`);
+                await after(`“${name}” was put back from “${f.name}” and is being sent.`);
+              });
+              Object.assign(i.style, { position: 'fixed', left: '-1000px', top: '0', opacity: '0' });
+              document.body.append(i);
+              i.click();
+              return;
+            }
+            if (a === 'recreate') {
+              if (row.querySelector('textarea')) return;
+              const box = el('textarea');
+              box.rows = 8;
+              box.placeholder = `The text of “${name}”`;
+              const save = el('button', 'main', 'Save and send'), no = el('button', 'quiet', 'Cancel');
+              const bar = el('div', 'acts');
+              bar.append(save, no);
+              no.onclick = () => { box.remove(); bar.remove(); };
+              save.onclick = async () => {
+                if (!box.value.trim()) return tell('Write something first, or choose another way.');
+                save.disabled = true;
+                const why = await putBack(h.path, new Blob([box.value], { type: 'text/plain' }));
+                save.disabled = false;
+                if (why) return tell(`Not saved: ${why}.`);
+                await after(`“${name}” was written again and is being sent.`);
+              };
+              row.append(box, bar);
+              box.focus();
+            }
+          };
+          acts.append(b);
+        }
+        row.append(acts, said);
+        list.append(row);
+      }
+    };
+    draw();
+  }, true);
+}
+// A press that cannot be undone, asked on the button itself: the first press says so, the second does it.
+function confirmTwice(b) {
+  if (b.dataset.armed) return true;
+  b.dataset.armed = '1';
+  b.textContent = 'Discard: press again';
+  setTimeout(() => { if (b.isConnected) { delete b.dataset.armed; b.textContent = 'Discard'; } }, 4000);
+  return false;
+}
 async function discardPending(path) {
   // An edited scan waiting to replace the hub's: its note moves are taken back too, the notes put back as they were.
   const edit = outbox.find((op) => op.kind === 'file' && op.path === path && op.replace);
@@ -5168,7 +5350,9 @@ async function holdUpload(list, job, step = () => {}) {
   for (const [i, { path, file }] of fresh.entries()) {
     step(i, fresh.length);
     const name = path.split('/').pop();
-    if (!(await idb.put('files', { key: keyOf(path), root: config.root, path, blob: file }))) {
+    let blob;
+    try { blob = await bytesToKeep(file); } catch (e) { await undo(); return said(`“${name}” could not be read from where it was picked (${e?.name || 'Error'}: ${e?.message || e}), so none of it was held`); }
+    if (!(await idb.put('files', { key: keyOf(path), root: config.root, path, blob }))) {
       const err = idb.refused;
       await undo();
       return said(noteRefusal(err, path) ? `there was no room on this device for “${name}” (${await roomSays()}), so none of it was held` : `“${name}” could not be kept on this device${err?.message ? ': ' + err.message : ''}, so none of it was held`);
@@ -5337,7 +5521,7 @@ async function keepOcr() {
 // A file over what the server takes is listed and said, and not added. `tags`: written in "Tags" to begin with.
 // Kinds of photo and video a phone makes that the hub keeps when sent but does not list (`listed` in hub.cpp lists only
 // what the reader can show everywhere: `is_media`): said in the dialog rather than left to vanish after adding.
-const unlisted = (name) => /\.(heic|heif|avif|tiff?|bmp|dng|3gp|avi|mkv|hevc)$/i.test(name || '');
+const unlisted = (name) => /\.(avif|tiff?|bmp|dng|3gp|avi|mkv|hevc)$/i.test(name || '');   // not HEIC: made a JPEG or a GIF as it is added (heicAsShown)
 function addOrScan(files, tags = []) {
   let list = files.filter((f) => f.name.replace(/[\\/]/g, ' ').replace(/^\.+/, '').trim());
   // Nothing usable chosen is said too (29 November 2026: a chooser that came back with nothing showed nothing).
@@ -5348,15 +5532,16 @@ function addOrScan(files, tags = []) {
   const ok = () => list.filter((f) => f.size <= limit);
   const paint = () => {
     const fits = ok(), big = list.length - fits.length, one = list.length === 1
-    const hidden = list.filter((f) => unlisted(f.name)).length;
+    const hidden = list.filter((f) => unlisted(f.name)).length, heics = list.filter((f) => f.size <= limit && heicFile(f)).length;
     said.textContent = `${one ? 'One file' : `${list.length} files`}, ${size(list.reduce((n, f) => n + f.size, 0))}. ${one ? 'It goes' : 'They go'} in the inbox${net.online ? '' : ': kept on this device now, and sent when the hub is in reach'}.`
       + (big ? ` ${big === 1 ? 'One is' : `${big} are`} over ${mb(limit)} and will not be added: put ${big === 1 ? 'it' : 'them'} in a folder and use “Upload a folder”, which sends large files straight from the disk.` : '')
-      + (hidden ? ` ${hidden === 1 ? 'One is' : `${hidden} are`} of a kind the hub keeps but does not list (${[...new Set(list.filter((f) => unlisted(f.name)).map((f) => f.name.split('.').pop().toUpperCase()))].join(', ')}), so ${hidden === 1 ? 'it' : 'they'} will not show after adding. On an iPhone, photos chosen from the photo library come as JPEG; from Files a photo stays HEIC, and can be made a PDF instead when everything chosen is a photo.` : '');
+      + (hidden ? ` ${hidden === 1 ? 'One is' : `${hidden} are`} of a kind the hub keeps but does not list (${[...new Set(list.filter((f) => unlisted(f.name)).map((f) => f.name.split('.').pop().toUpperCase()))].join(', ')}), so ${hidden === 1 ? 'it' : 'they'} will not show after adding. On an iPhone, photos chosen from the photo library come as JPEG; from Files a photo stays HEIC, and can be made a PDF instead when everything chosen is a photo.` : '')
+      + (heics ? ` ${heics === 1 ? 'The HEIC photo is' : `The ${heics} HEIC photos are`} made a JPEG as ${heics === 1 ? 'it is' : 'they are'} added, or a looping GIF where one holds several pictures (a burst), so every browser shows ${heics === 1 ? 'it' : 'them'}.` : '');
     rows.replaceChildren(...list.map((f) => {
       const row = el('div', 'upFile' + (f.size > limit ? ' big' : '')), out = el('button', 'link', 'leave out');
       out.type = 'button';
       out.onclick = () => { list = list.filter((x) => x !== f); if (list.length) paint(); else closeGate(); };
-      row.append(el('span', 'nm', f.name), el('small', '', size(f.size) + (f.size > limit ? ', too large' : '') + (unlisted(f.name) ? ', kept but not listed' : '')), ...(one ? [] : [out]));
+      row.append(el('span', 'nm', f.name), el('small', '', size(f.size) + (f.size > limit ? ', too large' : '') + (unlisted(f.name) ? ', kept but not listed' : '') + (heicFile(f) ? ', made a JPEG or GIF' : '')), ...(one ? [] : [out]));
       return row;
     }));
     add.textContent = fits.length === 1 ? (one ? 'Add it' : 'Add the one that fits') : `Add ${fits.length} files`;
@@ -7221,9 +7406,19 @@ function drawFound() {
     for (const c of collsFound.slice(0, 6)) row(c.name, 'collection', collLocks()[c.id] ? 'locked' : isGroup(c) ? `a group of ${countOf((c.tags || []).length, 'tag')}` : countOf((c.items || []).length, 'item'), (e) => openDoc(collPath(c.id), { side: aside(e) }), { path: collPath(c.id) });
     if (tagsFound.length > 8 || collsFound.length > 6) foundEl.append(el('div', 'sub', `and ${[tagsFound.length > 8 ? countOf(tagsFound.length - 8, 'tag') : '', collsFound.length > 6 ? countOf(collsFound.length - 6, 'collection') : ''].filter(Boolean).join(' and ')} more: type more of the name`));
   }
+  // Several terms: a file holding more of them at once comes first (1 December 2026, asked; js/find.js, `which`), its
+  // name and every line found inside it counted together, so a file whose name has one term and whose text has another
+  // holds two. Then the closer find (nameScore, `strong`), then freshness.
+  const fileTerms = new Map(), unitOf = (p) => (isBookPage(p) ? bookOf(p) : p);
+  const termsHeld = (p) => fileTerms.get(unitOf(p))?.size || 0;
+  if (!findTag && findTerms.length > 1) {
+    const add = (p, idx) => { if (!idx.length) return; const k = unitOf(p), set = fileTerms.get(k) || fileTerms.set(k, new Set()).get(k); for (const i of idx) set.add(i); };
+    for (const h of (inside && inside.q === finding ? inside.hits : [])) add(h.path, whichFind(findTerms, h.text));
+    for (const d of docs) if (!gateOf(d.path)) add(d.path, whichFind(findTerms, d.title + ' ' + givenName(d.path) + ' ' + d.path + ' · ' + findableBy(d.path)));
+  }
   const nameScore = (d) => (findTag || !findTerms.length ? 0 : foundFind(findTerms, (d.book ? d.title : d.title + ' ' + givenName(d.path)) + ' ' + d.path + ' · ' + findableBy(d.book || d.path), findAny()));
   // One line for each set of the same bytes (step 8b), shown at the path picked for it; locked paths were left out already.
-  const names = foldSame(asItems(docs.filter((d) => matchesFind(d) && inView(d))), (d) => setOf(d.book || d.path), shownPicker()).sort((a, b) => nameScore(b) - nameScore(a) || byFresh(a.path, b.path)), most = findTag ? 50 : 20;   // the closer finds first, then the latest
+  const names = foldSame(asItems(docs.filter((d) => matchesFind(d) && inView(d))), (d) => setOf(d.book || d.path), shownPicker()).sort((a, b) => termsHeld(b.book || b.path) - termsHeld(a.book || a.path) || nameScore(b) - nameScore(a) || byFresh(a.path, b.path)), most = findTag ? 50 : 20;   // the closer finds first, then the latest
   for (const d of names.slice(0, most)) {
     // A book is one line: found by its own name, it opens where it was last read; found by a page's name, at that page.
     if (d.book) {
@@ -7240,7 +7435,7 @@ function drawFound() {
   // What was found inside is for the words it was asked with: typed on since, it is not drawn under the new words (it
   // was, until the next answer came: MIGRATION-READINESS.md, G5, "a result drawn over a newer query").
   const ins = inside && inside.q === finding ? inside : null;
-  const q = ins?.q, hitSeen = new Set(), hits = (ins?.hits || []).filter((h) => docOf(h.path) && !gateOf(h.path) && (asideShown.on || !putAway(h.path))).map((h, i) => [h, i]).sort(([a, i], [b, j]) => strong(b) - strong(a) || byFresh(a.path, b.path) || i - j).map(([h]) => h)
+  const q = ins?.q, hitSeen = new Set(), hits = (ins?.hits || []).filter((h) => docOf(h.path) && !gateOf(h.path) && (asideShown.on || !putAway(h.path))).map((h, i) => [h, i]).sort(([a, i], [b, j]) => termsHeld(b.path) - termsHeld(a.path) || strong(b) - strong(a) || byFresh(a.path, b.path) || i - j).map(([h]) => h)
     .filter((h) => { const k = sameKey(h.path) + '\n' + (h.item ?? h.line); return !hitSeen.has(k) && !!hitSeen.add(k); });   // a line found in each of two files with the same bytes: once
   const newest = (a, b) => byFresh(a.doc, b.doc) || String(b.ts || '').localeCompare(String(a.ts || ''));
   const mine = (ins?.mine || []).filter((n) => docOf(n.doc)).sort(newest);
@@ -18360,10 +18555,7 @@ function askDelete(path) {
       let done;
       try { done = await api('/api/file?path=' + encodeURIComponent(path), 'DELETE'); }
       catch (e) { go.disabled = no.disabled = false; say.textContent = e.offline ? 'The hub went out of reach: nothing was deleted.' : e.message; return; }
-      await afterTakenOff([path]);
-      await loadDocs();
-      renderTree(); renderNet(); paintFolderKeeps(); autoRun();
-      for (let i = 0; i < views.length; i++) { const p = state.panes[i]?.active; if (p && (isFront(p) || p.startsWith('collection:') || p.startsWith('tag:') || p.startsWith('kind:') || docOf(p)?.gallery)) showDoc(i, null, true); }
+      await afterDeleted([path]);
       showGate(`“${name}” was deleted`, (c2) => {
         c2.classList.add('deleteDone');
         const back = el('button', '', 'Put it back'), ok = el('button', 'main', 'OK'), w = el('p', 'say');
@@ -21494,6 +21686,7 @@ function openOrganize() {
     e.stopPropagation();
     if (e.key === 'Escape' && !e.defaultPrevented && !gateOpen() && !(e.target.matches?.('input[type="search"]') && e.target.value)) { e.preventDefault(); if (org?.side && !org.side.hidden) orgCloseSide(); else closeOrganize(); }
   });
+  root.addEventListener('contextmenu', orgContextMenu);   // every line of it has the hub's own menu (orgContextMenu)
   document.body.append(root);
   document.body.classList.add('organizing');
   $('app').inert = true;   // the reader behind it takes no press or focus while it is open (the small dialogs it opens are beside it)
@@ -21537,6 +21730,141 @@ function closeOrganize() {
   document.body.classList.remove('organizing');
   $('app').inert = false;
   org = null;
+}
+// ---- Organize: the hub's own menu on every line (1 December 2026, asked: "Allow deleting from everything in the
+// Organize tab, in bulk etc via right click - give all organize items the regular file context menu that exists in the
+// regular hub"; REVIEW.md 247). A right click (a long press, on a touch screen, outside the Files table, whose long press
+// picks) on a line of any tab opens the same menu the reader gives that thing (itemActions): a file's or a book's line
+// in Files or under Duplicates, a folder's under Folders → tags, a tag's under Tags, a collection's under Collections.
+// What it does is done at once, as from the reader, not put in the draft (the draft's own buttons stay for that); a
+// line that opens a page closes Organize first, its draft and place kept, as its own "Open" does; "Edit in Organize…"
+// is left out (it is here). In Files, a right click on a line not picked picks it alone first, as a file manager does;
+// on one of several picked it opens the menu for all of them (orgManyActs): Delete…, kept on this device or not, put
+// away, and the draft's Tag…, Untag…, Details…, Collection…. The same menu is "More…" on the bar over the table, so a
+// phone has it too. A file the reader does not list (a .zip) has Download and Delete… only.
+function orgContextMenu(e) {
+  if (e.defaultPrevented || e.target.closest('input, textarea, select, [contenteditable]')) return;
+  const line = e.target.closest('.orgRow[data-path]:not(.orgHead), [data-org-path], [data-org-folder], [data-org-tag], [data-org-coll]');
+  if (!line) return;
+  const touchy = phone.matches || touch.matches;
+  if (line.matches('.orgRow') && touchy) { e.preventDefault(); return; }   // its long press picks the line (orgFiles): the bar over the table has "More…"
+  e.preventDefault();
+  const x = e.clientX, y = e.clientY;
+  if (line.matches('.orgRow')) {
+    const path = line.dataset.path;
+    if (keptBy(path)) return showMenu([[`It is ${keptSays(path)}: nothing is done to it here`, null]], x, y);
+    const sel = org.selected?.() || [];
+    if (sel.length > 1 && sel.includes(path)) return showMenu(orgManyActs(sel), x, y);
+    if (!sel.includes(path) || sel.length !== 1) org.pickOne?.(path);
+    return showMenu(orgOneActs(path), x, y);
+  }
+  if (line.dataset.orgPath) return showMenu(orgOneActs(line.dataset.orgPath), x, y);
+  if (line.dataset.orgFolder) return showMenu(orgWrapActs(itemActions({ kind: 'folder', path: line.dataset.orgFolder })), x, y);
+  if (line.dataset.orgTag) return showMenu(orgWrapActs(itemActions({ kind: 'tag', tag: line.dataset.orgTag })), x, y);
+  if (line.dataset.orgColl) return showMenu(orgWrapActs(itemActions({ kind: 'collection', id: line.dataset.orgColl })), x, y);
+}
+// The reader's lines for one thing, as Organize offers them: a line that opens a page closes Organize first (its draft
+// kept), "Edit in Organize…" left out, and the table drawn again after (a tag given, a copy kept, a file deleted).
+function orgWrapActs(acts) {
+  return acts.filter(([label]) => label !== 'Edit in Organize…').map(([label, go, ask, why]) => [label, go && (async () => {
+    if (/^Open/.test(label)) closeOrganize();
+    const again = () => { orgRowsAt = null; if (org) orgRepaint(); };
+    await go();
+    again();
+    // A line that asks first (Tag…, Details…, Delete…) changes things when its dialog is done: drawn again then too.
+    if (!gate.hidden) { const mo = new MutationObserver(() => { if (gate.hidden) { mo.disconnect(); again(); } }); mo.observe(gate, { attributes: true, attributeFilter: ['hidden'] }); }
+  }), ask, why]);
+}
+function orgOneActs(path) {
+  const it = itemFromPath(path);
+  if (it && (it.kind === 'file' || it.kind === 'book')) return orgWrapActs(itemActions(it));
+  // A file the hub keeps that the reader does not list (no Kind): what can be done with any file.
+  const acts = [['Look at it here', () => orgOpenSide(path)]];
+  if (!isPending(path)) acts.push(['Download', () => openOut(rawUrl(path), path.split('/').pop())]);
+  if (deletable(path)) acts.push(['Delete…', () => askDeleteMany([path])]);
+  return acts;
+}
+// The lines for several files picked in Files.
+function orgManyActs(paths) {
+  const n = paths.length, can = paths.filter((p) => deletable(p)), keepable = paths.filter((p) => docOf(p) && canKeep(p) && !gateOf(p) && !isPending(p));
+  const acts = [];
+  acts.push([`Delete ${n === can.length ? '' : `${can.length} of `}${countOf(n, 'file')}…`, can.length ? () => askDeleteMany(paths) : null, false, 'None of these can be deleted from here']);
+  if (net.online && keepable.some((p) => !kept.has(p))) acts.push(['Keep on this device', async () => { for (const p of keepable) if (!kept.has(p)) await keepCopy(p, true); renderTree(); renderNet(); paintKeepBtns(); orgSay(`Kept on this device: ${countOf(keepable.length, 'file')}.`); }]);
+  if (keepable.some((p) => kept.has(p))) acts.push(['Remove the copies from this device', async () => { for (const p of keepable) if (kept.has(p)) await dropCopy(p); renderTree(); renderNet(); paintKeepBtns(); orgSay('The copies on this device were removed; the files stay on the hub.'); }, true]);
+  acts.push(['Put away on this device', () => { putAside(paths); orgSay(`${countOf(n, 'file')} put away on this device.`); }]);
+  acts.push(['Tag… (in the draft)', () => orgAskTag(paths)], ['Untag… (in the draft)', () => orgAskUntag(paths)], ['Details… (in the draft)', () => orgAskDetails(paths)], ['Collection… (in the draft)', () => orgAskCollection(paths)]);
+  return acts;
+}
+// Several files deleted at once (1 December 2026, asked: "in bulk"): asked once with every file named (the first
+// dozen, and how many more), then DELETE /api/file for each in turn, as "Delete…" does one: kept aside seven days,
+// "Put them all back" at once or "removed files and folders…" in the settings. What cannot be deleted from here
+// (replaceCannot) is named and left. Stops if the hub goes away part way, saying how many went.
+const nameForDelete = (path) => (bookSet.has(path) ? givenName(path) : docOf(path) && !isBinary(path) ? titleOf(docOf(path)) : showName(path));
+function askDeleteMany(paths) {
+  const list = [...new Set(paths)], can = list.filter((p) => deletable(p)), cannot = list.filter((p) => !deletable(p));
+  if (list.length === 1 && can.length === 1 && docOf(list[0])) return askDelete(list[0]);
+  showGate(can.length === 1 ? `Delete “${nameForDelete(can[0])}”?` : `Delete ${countOf(can.length || list.length, 'file')}?`, (card) => {
+    card.classList.add('deleteAsk');
+    card.append(el('p', '', `${can.length === 1 ? 'It is' : 'They are'} taken off the hub and out of every list, on every device. Copies kept on this device go now; other devices let theirs go when they next reach the hub. The hub keeps what it removes aside for seven days, and “removed files and folders…” in the settings puts it back.`));
+    const ul = el('ul', 'deleteList');
+    for (const p of can.slice(0, 12)) { const li = el('li', '', nameForDelete(p)); li.title = p; ul.append(li); }
+    if (can.length > 12) ul.append(el('li', 'sub', `and ${can.length - 12} more`));
+    if (can.length) card.append(ul);
+    const n = can.reduce((k, p) => k + notesUnder(p).length, 0);
+    if (n) card.append(el('p', 'sub', `${countOf(n, 'note')} on them stay${n === 1 ? 's' : ''} with them, out of sight, and come back if they are put back.`));
+    if (cannot.length) card.append(el('p', 'sub', `Left as ${cannot.length === 1 ? 'it is' : 'they are'}: ${cannot.slice(0, 5).map((p) => `“${p.split('/').pop()}” (${hub.url ? 'it is on another hub' : replaceCannot(p)})`).join('; ')}${cannot.length > 5 ? `; and ${cannot.length - 5} more` : ''}.`));
+    if (!can.length) { card.append(el('p', 'say', 'Nothing here can be deleted from here.')); return; }
+    if (!net.online) { card.append(el('p', 'say', 'The hub is out of reach: files can be deleted only while it answers.')); return; }
+    const go = el('button', 'danger', can.length === 1 ? 'Delete' : `Delete ${can.length}`), no = el('button', '', 'Cancel'), say = el('p', 'say');
+    no.onclick = closeGate;
+    go.onclick = async () => {
+      go.disabled = no.disabled = true;
+      const gone = [], undos = [], failed = [];
+      let away = false;
+      for (const [i, p] of can.entries()) {
+        say.textContent = `Deleting ${i + 1} of ${can.length}…`;
+        try { const done = await api('/api/file?path=' + encodeURIComponent(p), 'DELETE'); gone.push(p); if (done?.undo) undos.push(done.undo); }
+        catch (e) { if (e.offline) { away = true; break; } failed.push(`“${p.split('/').pop()}”: ${e.message}`); }
+      }
+      if (gone.length) await afterDeleted(gone);
+      showGate(`${countOf(gone.length, 'file')} deleted`, (c2) => {
+        c2.classList.add('deleteDone');
+        const ok = el('button', 'main', 'OK'), back = el('button', '', gone.length === 1 ? 'Put it back' : 'Put them all back'), w = el('p', 'say');
+        if (away) c2.append(el('p', 'say', `The hub went out of reach part way: ${countOf(can.length - gone.length - failed.length, 'file')} not deleted.`));
+        if (failed.length) c2.append(el('p', 'say', `Not deleted: ${failed.slice(0, 5).join('; ')}${failed.length > 5 ? `; and ${failed.length - 5} more` : ''}.`));
+        if (gone.length) c2.append(el('p', 'sub', undos.length === gone.length ? 'Kept aside on the hub for seven days; “removed files and folders…” in the settings puts them back later too.' : undos.length ? `${countOf(undos.length, 'file')} kept aside for seven days; the hub could not keep the rest aside: they are gone for good.` : 'The hub could not keep them aside: they are gone for good.'));
+        c2.append(ok);
+        if (undos.length) c2.append(back);
+        c2.append(w);
+        ok.onclick = closeGate;
+        back.onclick = async () => {
+          back.disabled = true;
+          try {
+            for (const [i, undo] of undos.entries()) { w.textContent = `Putting back ${i + 1} of ${undos.length}…`; await api('/api/folder/restore', 'POST', { undo }); }
+            await loadConfig(); await loadDocs(); await locksChanged();
+            renderTree(); if (org) { orgRowsAt = null; orgSizes.at = null; orgFetchSizes(); orgRepaint(); }
+            closeGate();
+          } catch (e) { back.disabled = false; w.textContent = e.offline ? 'The hub is out of reach.' : e.message; }
+        };
+        ok.focus();
+      }, true);
+    };
+    card.append(go, no, say);
+  }, true);
+}
+// What follows files deleted, on this device: as after "Delete…" (afterTakenOff, the list again, the pages that list
+// them drawn again), and in Organize: their lines, what the draft said of them and their picking let go of.
+async function afterDeleted(paths) {
+  await afterTakenOff(paths);
+  await loadDocs();
+  renderTree(); renderNet(); paintFolderKeeps(); autoRun();
+  for (let i = 0; i < views.length; i++) { const p = state.panes[i]?.active; if (p && (isFront(p) || p.startsWith('collection:') || p.startsWith('tag:') || p.startsWith('kind:') || docOf(p)?.gallery)) showDoc(i, null, true); }
+  const d = orgDraft(), gone = new Set(paths);
+  for (const p of paths) { forgetPath(d, p); orgSizes.got.delete(p); }
+  d.view.sel = (d.view.sel || []).filter((p) => !gone.has(p));
+  if (gone.has(d.view.open)) { d.view.open = ''; if (org) orgCloseSide(); }
+  orgRowsAt = null;
+  orgChanged();
 }
 // Said under the dialog for a while (what was put in the draft, what could not be).
 function orgSay(text) {
@@ -21720,6 +22048,8 @@ function orgFiles(host) {
   // keys move, with Shift they stretch; ⌘A / Ctrl+A picks every line shown; Escape lets go. On a phone a tap opens the
   // line's side as before, a long press picks it, and while anything is picked a tap picks or lets go.
   org.pickAt ||= { anchor: '', cursor: '' };
+  org.selected = () => v.sel.slice();   // for the right click's menu (orgContextMenu)
+  org.pickOne = (path) => pickAct({ how: 'one', path });
   const pickAct = (act, open = false) => {
     const r = pickLines(shown.map((x) => x.path), { sel: v.sel, ...org.pickAt }, act, { can: (p) => !keptBy(p), at: placeOf });
     org.pickAt = { anchor: r.anchor, cursor: r.cursor };
@@ -21774,6 +22104,8 @@ function orgFiles(host) {
       orgBtn('Untag…', '', () => orgAskUntag(paths), 'Take a tag off the picked files'),
       orgBtn('Details…', '', () => orgAskDetails(paths), 'Write the details of the picked files (title, artist, album…); the files themselves are never changed'),
       orgBtn('Collection…', '', () => orgAskCollection(paths), 'Put the picked files in a collection: one on the hub, one new in the draft, or a new one'),
+      orgBtn('Delete…', '', () => askDeleteMany(paths), 'Take the picked files off the hub, on every device, at once (not a draft; kept aside seven days)'),
+      orgBtn('More…', '', (e) => { const r = e.currentTarget.getBoundingClientRect(); showMenu(orgManyActs(paths), r.left, r.bottom + 4); }, 'Everything that can be done with the picked files, as a right click on one of them'),
       orgBtn('Clear', 'quiet', () => setSel(new Set())));
   };
   allBox.onchange = () => { if (allBox.checked) pickAct({ how: 'all' }); else { const s = sel(); for (const r of shown) s.delete(r.path); setSel(s); } };
@@ -21855,7 +22187,7 @@ function orgFiles(host) {
   scroll.addEventListener('scroll', () => requestAnimationFrame(paint), { passive: true });
   org.paintTable = () => {
     const rows = orgRows(), s = sel();
-    shown = sortRows(filterRows(rows, v), v.sort, pat.on ? { tags: (r) => newNameOf(patOf(r)) || null } : {});   // with the pattern, the last column is the new name
+    shown = byTermsHeld(sortRows(filterRows(rows, v), v.sort, pat.on ? { tags: (r) => newNameOf(patOf(r)) || null } : {}), v);   // several terms: the lines holding the most of them first   // with the pattern, the last column is the new name
     if (pat.on) {
       const before = shown.length;
       const matching = patC?.tokens ? shown.filter((r) => patOf(r)) : [];
@@ -22309,6 +22641,7 @@ function orgCollsTab(host) {
       ...putHere(() => { const n = editCollection(d, c.id, { paths: sel }); orgChanged(); orgSay(`${countOf(n, 'file')} put in “${c.name}” in the draft.`); }),
       ...(e ? [orgBtn('Take back', 'quiet', () => { dropChange(d, { kind: 'edit', id: c.id }); orgChanged(); orgSay(`The changes to “${c.name}” taken out of the draft.`); })] : []),
     ]);
+    b.dataset.orgColl = c.id;   // its menu on a right click (orgContextMenu)
     if (why) b.append(el('p', 'sub', why));
     else {
       const stays = (c.tags || []).map((t) => orgThrough(t, d.renames)), drop = e?.drop || [];
@@ -22360,6 +22693,7 @@ function orgFoldersTab(host) {
   doneBox.append(el('summary', '', `Done: ${countOf(doneRows.length, 'folder')} held by ${doneRows.length === 1 ? 'its tag' : 'their tags'}`));
   for (const x of rows) {
     const { f, r } = x, row = el('div', 'orgFolder' + (x.due ? ' pending' : '')), headLine = el('div', 'orgFolderHead');
+    row.dataset.orgFolder = f.name;   // its menu on a right click (orgContextMenu)
     headLine.append(el('b', '', f.name + '/'), el('small', 'sub', [countOf(f.count, 'file'), sizeText(sizeIn(f.name)), f.locked ? 'locked' : '', f.served ? 'served where it is' : '', f.front ? 'has a front page' : ''].filter((t) => t && t !== '—').join(' · ')));
     const status = x.held.length && !x.due ? `held by ${x.held.map((t) => '#' + t).join(' ')}` : r.skip ? 'left as it is' : x.lockDue && x.held.length && x.confirmed ? 'its lock goes on its tag when applied' : x.confirmed ? 'confirmed: applied with the rest' : 'suggested';
     headLine.append(el('span', 'orgStatus ' + (x.due ? 'due' : x.confirmed ? 'ok' : ''), status));
@@ -22433,6 +22767,7 @@ function orgTagsTab(host) {
     for (const nd of nodes) {
       const t = was.get(nd.path.toLowerCase()), c = coming.get(nd.path.toLowerCase()), line = el('div', 'orgTagLine');
       line.style.paddingLeft = 8 + depth * 16 + 'px';
+      if (t) line.dataset.orgTag = t.tag;   // its menu on a right click (orgContextMenu)
       const tick = el('input');
       tick.type = 'checkbox';
       tick.setAttribute('aria-label', 'Tick #' + nd.path);
@@ -22505,6 +22840,7 @@ function orgSameTab(host) {
     const ul = el('ul', 'orgList');
     for (const p of s.paths) {
       const li = el('li'), n = ctx.notes(p), removing = d.remove.includes(p);
+      li.dataset.orgPath = p;   // its menu on a right click (orgContextMenu)
       li.append(orgBtn(p, 'qlink', () => { orgTab('files'); orgOpenSide(p); }, 'Look at this one'), el('small', 'sub', [p === keeper ? 'kept' : '', n ? countOf(n, 'note') : '', keptHere(p) ? 'on this device' : '', removing ? 'taken off when applied' : ''].filter(Boolean).join(' · ')));
       if (p !== keeper || removing) {
         // A copy with notes is taken off only with its notes moved onto the one kept (keepOne; the hub checks the two
@@ -22529,7 +22865,7 @@ function orgSameTab(host) {
   const saidSame = (paths) => d.alike.same.some((l) => paths.every((p) => l.includes(p))), saidApart = (paths) => paths.slice(1).every((p) => d.alike.apart.some(([a, b]) => (a === paths[0] && b === p) || (b === paths[0] && a === p)));
   for (const s of alike.slice(0, ORG_SETS_AT_ONCE)) {
     const paths = s.items.map((x) => x.path), box = el('div', 'orgSet'), ul = el('ul', 'orgList');
-    for (const p of paths) { const li = el('li'), r = byPath.get(p); li.append(orgBtn(p, 'qlink', () => { orgTab('files'); orgOpenSide(p); }), el('small', 'sub', [r ? sizeText(r.size) : '', r ? dayText(r.changed) : '', ctx.notes(p) ? countOf(ctx.notes(p), 'note') : ''].filter((t) => t && t !== '—').join(' · '))); ul.append(li); }
+    for (const p of paths) { const li = el('li'), r = byPath.get(p); li.dataset.orgPath = p; li.append(orgBtn(p, 'qlink', () => { orgTab('files'); orgOpenSide(p); }), el('small', 'sub', [r ? sizeText(r.size) : '', r ? dayText(r.changed) : '', ctx.notes(p) ? countOf(ctx.notes(p), 'note') : ''].filter((t) => t && t !== '—').join(' · '))); ul.append(li); }
     const same = saidSame(paths), apart = saidApart(paths);
     box.append(ul, el('small', 'sub', same ? 'Versions of one document, in the draft.' : apart ? 'Not the same, in the draft.' : ''),
       orgBtn('versions of one document', same ? 'main' : '', () => { sayAlike(d, paths, true); orgChanged(); }, 'Said to be one document: shown as one, its versions behind it'),
@@ -26297,6 +26633,10 @@ function putInNote(paths, box = input) {
 const PHOTO_EDGE = 2048, PHOTO_QUALITY = 0.85;
 async function notePhoto(file, { crop = false } = {}) {
   if (!/^image\//.test(file.type) && !isHeic(file)) return { file };
+  // A HEIC is made a JPEG, or a looping GIF when it holds several pictures, by the hub's own decoder first (js/heic.js;
+  // 2 December 2026, asked; REVIEW.md 249): in every browser, and a burst keeps its movement. Only where that cannot
+  // be had (the decoder neither from the hub nor kept here) is the browser's own tried (Safari's), as before.
+  if (isHeic(file)) { try { const made = await fromHeic(file); if (made.kind === 'gif') return { file: made.file }; file = made.file; } catch { /* the browser's own, below */ } }
   if (/^image\/(gif|svg)/i.test(file.type)) return { file };
   let pic = null, w = 0, h = 0, url = null;
   try {

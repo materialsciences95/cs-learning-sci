@@ -1,4 +1,4 @@
-## The phone's document bar at the foot, lower (2 December 2026, asked; `REVIEW.md` 248)
+## The phone's document bar at the foot, lower (2 December 2026, asked; `REVIEW.md` 251)
 
 Asked: "On phone, make the header for documents like md with the tab title, back button, find and search, Notes(n) and ..., reduce the height of that bar and move it to the bottom, above the text input but under the thunderbolt quick action menu, and the top of the screen is free for the document".
 
@@ -13,6 +13,51 @@ Asked: "On phone, make the header for documents like md with the tab title, back
 - [x] One button to get around, in its last form (asked the same day: "merge that button with the search magnifying glass icon … enable switching between the 2 nav modes on both/either nav mode's panel, but one button to open the nav/whichever form its in, and persist the latest form its been in, change the icon based on that"): the phone's button was one already (☰ with the list, the magnifier in Search mode: `applySeek` from `view.nav`, which is kept); now each panel has a button to the other form, the search's ☰ (`#seekToList`, before its gear) and the list's magnifier (`#sideToSeek`, before the settings' gear), both `setNav`, on a computer too. Tried in Chromium at a phone's size: list → search → reload (search kept) → list, the button's sign following, no errors. `test:phonebar` checks it.
 - [ ] Not seen on the iPhone (the home bar's room under the note box, the keyboard bringing the box and the bar up together).
 - [ ] While a note is written the bar stays below, over the note box's own line; if that takes too much room with the keyboard up, it could go away while writing.
+
+## A file that cannot be read no longer holds back every upload after it (2 December 2026, asked; `REVIEW.md` 250)
+
+Asked: new uploads from the installed reader on the hub computer did not seem to reach other devices, and "“All I want for Christmas is you jazz guitar cover.md”, added on this device, cannot be read from its storage (NotFoundError …)" had been said for a week.
+
+- [x] Cause: `flush` stopped the whole outbox at a file whose Blob would not read (`break`), so everything added after it waited on that device for good. Now such a file is held and the rest is sent, but for what needs it (`hub/js/outbox.js`: `nextToSend`, `waitsFor`, `heldSays`; `flush` in `app.js`)
+- [x] The Blob is tried before sending on every browser (outside WebKit an unreadable one failed in `fetch` and looked like the hub being away); an entry sent is taken out by itself, not by its place
+- [x] The warning, pressed, opens a dialog (asked): a line for each file with Re-upload…, Re-create… (text files), Leave it (waits quietly, the warning cleared, `op.quiet`) and Discard; the warning goes when nothing is left to say (`openHeld`, `heldActions`, `toSay`, `swapWarning`)
+- [x] WebKit: a picked or dropped file is stored as a Blob of its bytes, not as the `File` (`bytesToKeep` in `addFiles` and `holdUpload`), as kept copies already were: the likely cause of the lost bytes, not proven
+- [x] Checked: `npm run test:outbox` (new; in `quicktest`, `package.json` with its `:win` twin, CI), `npm run quicktest`, `test:shell`, `test:kept`; `test:offline` part `unreadable` (new; fails as Safari on the code before) and parts `added`, `heldup`, `merged`, `edited`
+- [ ] Not seen in real Safari or the installed app on the Mac (the check's stand-in is not WebKit's own lost Blob), on the iPhone or on Windows; the whole browser suite not run
+- [ ] The user's stuck file: discard it from the installed app on the hub computer (Safari's tabs and the installed app keep separate storage) and add it again; the files behind it go by themselves once this is loaded
+
+## The quick tests: one fast command for small and mid-size changes (1 December 2026, asked)
+
+Asked: a separate, much faster and more concise set of tests to run for most small to mid-size features, beside the compartmentalized scripts (`test:<name>`), not replacing them.
+
+- [x] `npm run quicktest` (`quicktest:win` the same), `hub/test/quick.mjs`: the fifteen checks that need no server and no browser (`anchors`, `links`, `thumbs`, `memo`, `sheets`, `copy`, `stamps`, `pictures`, `aiff`, `autokeep`, `affirm`, `collections`, `carry`, `scan`, `scale`), run side by side, plus `node --check` on every script the page loads (`app.js`, `local.js`, `sw.js`, `vault.js`, `trust.js`, `js/*.js`), which none of the others would catch. One line each, a failing one's output in full, exit 1 on any failure; names after it run only those that start so. About 0.4 s here, against minutes for the browser suite.
+- [x] Left out on purpose, said at the top of the file: the server (`npm test`), the browser suite, `test:offline`, `test:playback`, `test:versions`, `test:suite`, `test:capture` (~30 s, stand-ins) and `test/service-worker.mjs` (fails without this change: it wants `/vendor/marginalia/manifest.json`). CI is unchanged: it still runs each script on its own.
+- [x] Checked: all 38 pass on Linux with the installed engine 0.10.2; a syntax error put in a scratch `js/` file fails it and names the file; a name filter runs only those.
+- [ ] A new check that needs neither server nor browser goes in `UNITS` in `test/quick.mjs` as well as in `package.json` and CI.
+- [ ] Not tried on Windows or macOS (plain Node, no shell: expected to be the same). A quick slice of the browser suite (the server built, a few checks by name) is a possible next step; not done, as the server could not be built here (no mbedTLS).
+## HEIC photos made a JPEG, or a looping GIF when they move, as they are added (2 December 2026, asked; `REVIEW.md` 249)
+
+KA: "make all HEICs import as GIF"; on the question, "GIF for moving, JPEG for still".
+
+- [x] `hub/js/heic.js`, `hub/js/heic-worker.mjs`: libheif (WebAssembly) in a worker, gifenc for the GIF; one picture → JPEG at full size, several → looping GIF (640 px, at most 60 frames, 0.1 s each).
+- [x] `addFiles` (`heicAsShown`) and `notePhoto` use it; the add dialog says so; HEIC out of `unlisted`.
+- [x] Served at `/vendor/heic/` (`hub.cpp`; the worker's own policy allows WebAssembly), kept by the service worker when first fetched.
+- [x] `npm run test:heic`, browser check "HEIC photos added", contract "vendor heic", `npm run quicktest` brought to this line with `find`, `organize`, `heic`.
+- [ ] "Upload a folder" still sends HEICs as they are.
+- [ ] Not seen on the iPhone or in Safari, nor with a real burst or a 12-megapixel photo (time and memory on a phone), nor with the server stopped.
+
+## Organize: the hub's menu on every line and bulk delete; several search terms ranked; HEIC pictures in a gallery (1 December 2026, asked; `REVIEW.md` 248)
+
+Asked: "Allow deleting from everything in the Organize tab, in bulk etc via right click - give all organize items the regular file context menu that exists in the regular hub"; "when more than one search term is used separated by comma, prioritize at the top files that match the most terms at once"; and an item of a saved-links JSON with `mediaUrl` (a `.heic`), `postUrl`, `linkUrl`, `isVideo`, `width`, `height`, `source`, `username`, `title` "should show in json cards as a gallery / web archive type".
+
+- [x] A right click on any line of Organize (Files, Duplicates, Folders → tags, Tags, Collections) opens the reader's own menu for it (`orgContextMenu`, `orgWrapActs`, `orgOneActs` in `app.js`): done at once, not a draft; "Open…" lines close Organize first; "Edit in Organize…" left out; the table drawn again after
+- [x] Several picked in Files: a right click on one of them is the menu for all (`orgManyActs`): "Delete N files…", keep, remove copies, put away, and the draft's Tag…, Untag…, Details…, Collection…; the bar over the table has "Delete…" and "More…" too (a phone's way, its long press still picking)
+- [x] Bulk delete (`askDeleteMany`, `afterDeleted`): one question naming them, `DELETE /api/file` each, "Put them all back"; the single "Delete…" shares `afterDeleted`
+- [x] Several terms between ", ": what holds the most at once first, in the reader's search (`which` in `js/find.js`, `termsHeld` in `drawFound`: a file's name and the lines found in it together) and in Organize's table (`byTermsHeld`)
+- [x] `.heic`/`.heif` are pictures in a file of links (`kind_of` in `server-cpp/src/links.hpp`), so such an item is a card; the gallery's script says "HEIC picture: Safari shows it" where the browser cannot draw it (`unshown`)
+- [x] Checked: browser check "organize right click" (new), `test:find` and `test:organize` (new cases), `make test` (`b/heic.json`), small profile, `make memory`, `npm run test:changed`
+- [ ] Not seen on the iPhone or in Safari (where HEIC draws), nor on Windows; the search's new order not checked in a browser
+- [ ] Maybe: use `width` and `height` from a saved item to give its card its shape before the picture loads (now it takes it when the picture arrives); and turn a HEIC into a JPEG for other browsers (no decoder here: left)
 
 ## The gallery of a file of links: the list at the side off, video pages as cards (1 December 2026, asked; `REVIEW.md` 247)
 
