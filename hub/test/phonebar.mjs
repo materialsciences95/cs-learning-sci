@@ -20,12 +20,12 @@ check(buttons.length >= 7 && !untyped.length, `every button of the bar is type="
 const made = [...app.matchAll(/\$\('mobileBar'\)\.(?:append|prepend)\(/g)].length;
 check(!/mobileBar[^\n]*\.append\(\s*el\('button'/.test(app), `nothing adds a button with no type to the bar by code (${made} append(s) of its own buttons)`);
 
-// Where it goes: after the quick row (⚡'s), so over the idle line; back to the top of #app anywhere else.
+// Where it goes: after the quick row (⚡'s), so over the idle line; otherwise in the last row of #app.
 const seat = /function seatLow\(\) \{([\s\S]*?)\n\}/.exec(app)?.[1] || '';
-check(/quickRow\.after\(bar\)/.test(seat) && /\$\('app'\)\.prepend\(bar\)/.test(seat), 'seatLow puts the bar after the quick row, or back first in #app');
-for (const c of ['phone.matches', "'fullable'", "'bare'", "'lightbox'", "display !== 'none'"]) check(seat.includes(c), `only on a phone's document with the bars out and the note box there: ${c}`);
+check(/quickRow\.after\(bar\)/.test(seat) && /\$\('app'\)\.append\(bar\)/.test(seat), 'seatLow puts the bar after the quick row, or at the foot of #app');
+for (const c of ['phone.matches', "'bare'", "'lightbox'", "display !== 'none'"]) check(seat.includes(c), `on a phone with the bars out and the note box there: ${c}`);
 check(/function seatBar\(\) \{\s*seatLow\(\);/.test(app), 'seatBar seats it first, so every redraw of the quick row (paintBare, chrome, the note box idle or busy) does');
-check(/barLow/.test(/function placeFind\(\) \{[\s\S]*?\n\}/.exec(app)?.[0] || ''), 'find in the page goes under the toggle and ⚡ while the bar is at the foot');
+check(/bareBar\.offsetHeight/.test(/function placeFind\(\) \{[\s\S]*?\n\}/.exec(app)?.[0] || ''), 'find in the page goes under the toggle and ⚡ while the bar is at the foot');
 
 // Lower, and a phone's alone: its rules only inside the phone's media query.
 const phone = '@media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {';

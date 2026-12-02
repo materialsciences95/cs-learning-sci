@@ -1297,11 +1297,12 @@ function paintBare() {
   document.body.classList.toggle('bare', on);
   document.body.classList.toggle('fullable', reading);   // a phone with a document in front: the toggle over the page is there either way
   b.setAttribute('aria-pressed', on);
-  b.title = on ? 'Show the tabs and the top bar again' : 'Put the tabs and the top bar away, for more room to read';
+  const bars = phone.matches ? 'navigation bar' : 'tabs and the top bar';
+  b.title = on ? 'Show the ' + bars : 'Hide the ' + bars;
   b.setAttribute('aria-label', b.title);
   bareFull.hidden = !reading;   // made a little further down: paintBare is first called once the page has started
   bareFull.setAttribute('aria-pressed', on);
-  bareFull.title = on ? 'Leave full screen: the top bar back' : 'Full screen: the top bar away';
+  bareFull.title = on ? 'Leave full screen and show navigation' : 'Full screen: hide navigation';
   bareFull.setAttribute('aria-label', bareFull.title);
   requestAnimationFrame(placeFind);   // find in the page under what is at the top now
   if (on || reading) paintBareWhere();
@@ -1342,7 +1343,7 @@ bareBar.id = 'bareBar';
 bareGear.id = 'bareGear';
 bareWhere.id = 'bareWhere';
 bareGear.type = 'button';
-bareGear.title = 'Settings and the sidebar: brings the tabs and the top bar back';
+bareGear.title = 'Settings: exit full screen and open settings';
 bareGear.setAttribute('aria-label', bareGear.title);
 bareGear.append($('settingsBtn').querySelector('svg').cloneNode(true));
 // The list (the left nav), out over the page with the bars still away (24 November 2026, asked: "instead of the slider
@@ -1401,8 +1402,8 @@ bareBack.setAttribute('aria-label', 'Back');
   bareBack.oncontextmenu = (e) => { e.preventDefault(); clearTimeout(held); listed = true; showRecent(state.active, bareBack); };
   bareBack.onclick = () => { if (listed) listed = false; else goBack(state.active); };
 }
-// Full screen's toggle on a phone, first over the page's top left after back (see readingKey): drawn as the note box's (#bare), the
-// corners out or in. While the bars are out it is there alone (the rest of this bar is in the top bar then).
+// Full screen's toggle on a phone, first over the page's top left (see readingKey): drawn as the note box's (#bare), the
+// corners out or in. With navigation visible, the quick actions can sit beside it.
 const bareFull = el('button', 'ic');
 bareFull.id = 'bareFull';
 bareFull.type = 'button';
@@ -1435,7 +1436,7 @@ bareTheme.onclick = () => { if (themesHere()) return showLook(); if (plainFront(
   toggleTheme(); paintBareTheme(); };
 paintBareTheme();
 themePainted = paintBareTheme;
-bareBar.append(bareBack, bareFull, bareQuick, bareTheme, bareGear, bareNav, bareFind, bareLess, bareMore, bareWhere);
+bareBar.append(bareFull, bareBack, bareQuick, bareTheme, bareGear, bareNav, bareFind, bareLess, bareMore, bareWhere);
 $('work').append(bareBar);
 bareGear.onclick = () => {
   putBare(false);
@@ -8367,20 +8368,20 @@ seekSettings.onclick = () => { setSettingsOpen($('settings').hidden); if (!$('se
 // the server files any other device has made etc, without doing an app reload"): the hub's view of things fetched
 // again and drawn in place (refreshHub). The hub tells an open page of each change as it is made (listen), but a page
 // asleep on a phone misses what was said meanwhile; this is the press that catches up, not a reload of the reader.
-const seekRefresh = el('button', 'ic seekGear seekRefresh');
+const seekRefresh = el('button', 'ic seekRefresh');
 seekRefresh.id = 'seekRefresh';
 seekRefresh.type = 'button';
-seekRefresh.title = 'Refresh: fetch what other devices added or changed on the hub';
+seekRefresh.title = 'Refresh server files';
 seekRefresh.setAttribute('aria-label', seekRefresh.title);
 seekRefresh.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>';
 seekRefresh.onclick = () => refreshHub();
-// What the last refresh found, under the box (`.wait` while the hub is out of reach); taken away as the search closes.
+// Keep refresh feedback beside the footer actions, outside the scrolling results.
 const seekSaid = el('div', 'seekSaid');
 seekSaid.id = 'seekSaid';
 seekSaid.setAttribute('role', 'status');
 seekSaid.hidden = true;
 let refreshing = false, refreshSaidTimer = 0;
-seekHead.append(seekRefresh, seekSettings, seekX);
+seekHead.append(seekSettings, seekX);
 // One button to get around, in the form it was last in (2 December 2026, asked: "merge that button with the search
 // magnifying glass icon … enable switching between the 2 nav modes on both/either nav mode's panel, but one button to
 // open the nav/whichever form its in, and persist the latest form its been in, change the icon based on that"): the
@@ -8403,7 +8404,7 @@ sideToSeek.setAttribute('aria-label', sideToSeek.title);
 sideToSeek.innerHTML = SEEK_ICON;
 sideToSeek.onclick = () => setNav('search');
 $('settingsBtn').before(sideToSeek);
-seekHead.after(seekSaid);
+seekDock.after(seekSaid);
 const seekBtn = (label, title, onclick) => { const b = el('button', '', label); b.type = 'button'; b.title = title; b.onclick = onclick; return b; };
 const seekBrowse = seekBtn('browse', 'The front page: the folders, opened one level at a time', () => { const f = docs.find((d) => d.front); if (f) openDoc(f.path); });
 const seekNotes = seekBtn('notes', 'Show or hide the notes beside the page', () => { setNotesOpen(!state.notesOpen); save(); });
@@ -8443,9 +8444,11 @@ function applySeek() {
     seekTake($('netBrief'), seekBody, true);
     seekTake($('settings'), seekBody, true);   // first: the gear above opens them
     for (const id of ['treeTools', 'hubSel', 'workspace']) seekTake($(id), seekFoot);
+    $('treeTools').prepend(seekRefresh);
     for (const id of SEEK_NOTICES) seekTake($(id), seekNotices);
   } else {
     closeSeek();
+    seekRefresh.remove();
     for (const [node, m] of seekMarks) m.replaceWith(node);
     seekMarks.clear();
     seekNow.remove();
@@ -9221,8 +9224,10 @@ function showRecent(pane, from) {
   recentEl.hidden = false;
   const r = from.getBoundingClientRect();
   recentEl.style.left = Math.max(8, Math.min(r.left, innerWidth - recentEl.offsetWidth - 8)) + 'px';
-  recentEl.style.top = r.bottom + 2 + 'px';
-  recentEl.style.maxHeight = Math.max(120, innerHeight - r.bottom - 16) + 'px';
+  const below = innerHeight - r.bottom - 10, above = r.top - 10;
+  const rise = below < recentEl.scrollHeight && above > below;
+  recentEl.style.maxHeight = Math.max(0, rise ? above : below) + 'px';
+  recentEl.style.top = (rise ? r.top - recentEl.offsetHeight - 2 : r.bottom + 2) + 'px';
 }
 addEventListener('pointerdown', (e) => { if (!recentEl.hidden && !recentEl.contains(e.target) && !e.target.closest?.('.tabs > .back, .tabs > .recentB')) hideRecent(); }, true);
 addEventListener('keydown', (e) => { if (e.key === 'Escape') hideRecent(); });
@@ -10904,19 +10909,22 @@ function endFade() {
   if (f.url) URL.revokeObjectURL(f.url);
   player.volume = view.volume ?? 1;
 }
-// Its switch, in the sidebar's small player (asked: there, not in the large one). Pressed when off, it is turned on and
-// a flyout over it holds the slider for the fade's length (1 to 12 s), gone again on a press anywhere else or Escape;
-// pressed when on, it is turned off.
+// The full player's crossfade switch and duration control share their setting across panes.
+function paintFade(b) {
+  const on = fadeOn();
+  b.setAttribute('aria-pressed', on);
+  b.title = on ? `Crossfade is on (${fadeSecs()} s). Press to turn it off.` : 'Crossfade: fade each track into the next';
+  b.setAttribute('aria-label', b.title);
+}
 function fadeBtn() {
   const b = iconBtn('fade', '', 'pl-fade');
-  const paint = () => { b.setAttribute('aria-pressed', !!view.crossfade); b.title = view.crossfade ? `Crossfade is on (${fadeSecs()} s): each track fades into the next, at its end and on next or previous. Press to turn it off` : 'Crossfade: fade each track into the next, at its end and on next or previous'; b.setAttribute('aria-label', b.title); };
-  paint();
+  paintFade(b);
   b.onclick = (e) => {
     e.stopPropagation();
     view.crossfade = !view.crossfade;
     store.set('view', view);
     if (view.crossfade) showFadeFly(b); else { endFade(); closeFadeFly(); }
-    paint();
+    document.querySelectorAll('.pl-fade').forEach(paintFade);
   };
   return b;
 }
@@ -10931,7 +10939,12 @@ function showFadeFly(anchor) {
   const secs = el('input'), said = el('span', 'said', fadeSecs() + ' s');
   secs.type = 'range'; secs.min = 1; secs.max = 12; secs.step = 1; secs.value = fadeSecs();
   secs.setAttribute('aria-label', 'How long the crossfade is, in seconds');
-  secs.oninput = () => { view.fadeSecs = Number(secs.value); said.textContent = secs.value + ' s'; store.set('view', view); };
+  secs.oninput = () => {
+    view.fadeSecs = Number(secs.value);
+    said.textContent = secs.value + ' s';
+    store.set('view', view);
+    document.querySelectorAll('.pl-fade').forEach(paintFade);
+  };
   fadeFly.replaceChildren(el('span', 'what', 'Crossfade'), secs, said);
   fadeFly.hidden = false;
   const r = anchor.getBoundingClientRect(), w = fadeFly.offsetWidth, h = fadeFly.offsetHeight;
@@ -11034,6 +11047,7 @@ function transport(withSeek) {
   const again = iconBtn(...REPEATS[repeat], repeat === 'off' ? 'off' : '');
   again.onclick = cycleRepeat;
   how.append(shuffleBtn(), again, speedBtn());
+  if (canFade) how.append(fadeBtn());
   // Keep the track that is playing on this device, or remove its copy.
   if (music.path && !isPending(music.path)) {
     const path = music.path, here = kept.has(path);
@@ -11490,7 +11504,6 @@ function playersRest(name) {
     }
     const row = transport(false);
     row.append(shuffleBtn());
-    if (canFade) row.append(fadeBtn());   // crossfade, on or off; its length in a flyout as it is turned on. Not where a page cannot set the volume (an iPhone)
     if (canKeep(music.path)) row.append(keepBtn(music.path));   // what is playing, kept on this device
     row.append(el('span', 'pl-time', ''));
     mini.replaceChildren(head, row);
@@ -12422,13 +12435,9 @@ function openFind() {
   startFind(path).catch((e) => console.warn('Find could not start.', e));
   return true;
 }
-// Find in this page lies on the document (24 November 2026, asked: "Find in this page overlay is on top of the top
-// settings row, the tab header and the back button etc, it shouldnt do that"): on a phone, under the top bar, or under
-// the small buttons over the page while the bars are away; the engine's bar places itself by --mg-find-top.
+// Keep the find box below the reading controls that still sit over the top of the page.
 function placeFind() {
-  // Measured by the layout, not the window: a phone's keyboard coming up for the box scrolls the window as it is placed.
-  const bar = $('mobileBar'), work = $('work');
-  const top = !phone.matches ? null : document.body.classList.contains('bare') || document.body.classList.contains('barLow') ? work.offsetTop + bareBar.offsetTop + bareBar.offsetHeight : bar.offsetTop + bar.offsetHeight;   // the bar at the foot (seatLow): under the toggle and ⚡
+  const top = phone.matches ? $('work').offsetTop + bareBar.offsetTop + bareBar.offsetHeight : null;
   const r = document.documentElement.style;   // inherited by every find bar, made now or later
   if (top == null) r.removeProperty('--mg-find-top'); else r.setProperty('--mg-find-top', Math.round(top + 6) + 'px');
 }
@@ -18256,7 +18265,7 @@ function collectionOut(it) {
   return null;
 }
 // The menu itself, for any list of [label, what it does, (asks again first)].
-function showMenu(acts, x, y) {
+function showMenu(acts, x, y, above = null) {
   if (!acts.length) return;
   menuAt = { x, y };
   menuSource(null);
@@ -18270,9 +18279,18 @@ function showMenu(acts, x, y) {
     return b;
   }));
   itemMenu.hidden = false;
+  itemMenu.style.maxHeight = '';
+  itemMenu.classList.remove('scrollMenu');
+  const height = itemMenu.offsetHeight, below = innerHeight - y;
+  const rise = above != null && above > below && height > below - 8;
+  const room = above == null ? innerHeight - 16 : (rise ? above : below) - 8;
+  if (height > room) {
+    itemMenu.style.maxHeight = Math.max(0, room) + 'px';
+    itemMenu.classList.add('scrollMenu');
+  }
   const w = itemMenu.offsetWidth, h = itemMenu.offsetHeight;
   itemMenu.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + 'px';
-  itemMenu.style.top = Math.max(8, Math.min(y, innerHeight - h - 8)) + 'px';
+  itemMenu.style.top = Math.max(8, Math.min(rise ? above - h : y, innerHeight - h - 8)) + 'px';
   const first = itemMenu.querySelector('button:not(:disabled)');
   first?.classList.add('cur');
   first?.focus();
@@ -18915,7 +18933,7 @@ function carriedMark(n) {
 }
 
 // ---- the phone's one bar ----------------------------------------------------------------------------------------
-// On a phone the tab bar is not shown (index.html): the top bar has back, files, the title (pressed: the contents; a
+// The phone's bottom navigation bar has back, files, the title (pressed: the contents; a
 // PDF's page under it, pressed: go to a page), find, notes, and ⋯ (pageMenu): the tabs, up, the latest opened, a PDF's
 // controls, and what the item menu offers for the document open. (REVIEW.md 64; TODO.md, the phone fixes, a.)
 function paintPhoneBar() {
@@ -18944,7 +18962,11 @@ function paintPhoneBar() {
     if (e.target.id === 'mWhere') return void pageBox($('mWhere'), state.active);   // a PDF's page: go to another
     if (!$('tocBtn').hidden && getComputedStyle($('tocBtn')).display !== 'none') $('tocBtn').click();
   };
-  $('mMore').onclick = () => { const r = $('mMore').getBoundingClientRect(); showMenu(pageMenu(), r.right - 240, r.bottom + 4); };
+  $('mMore').onclick = () => showPageMenu(pageMenu());
+}
+function showPageMenu(actions) {
+  const r = $('mMore').getBoundingClientRect();
+  showMenu(actions, r.right - 240, r.bottom + 4, r.top - 4);
 }
 // What ⋯ offers for the page open in the active pane.
 document.body.classList.toggle('phoneCards', !!view.phoneCards);
@@ -18969,9 +18991,10 @@ function pageMenu() {
   // The other tabs are one line, opening a menu of them (28 November 2026, asked: "Too many other 'go to' other tabs in
   // the … button on docs, takes up room in the context menu, remove those"; REVIEW.md 223): never a line for each tab here.
   const others = (p?.tabs || []).filter((x) => x !== path);
-  if (others.length) put(`Other tabs · ${others.length}…`, () => { const r = $('mMore').getBoundingClientRect(); showMenu(others.map((t) => [tabName(t), () => { remember(pane); leave(pane); p.active = t; renderTabs(pane); showDoc(pane).then(chrome); }]), r.right - 240, r.bottom + 4); });
+  if (others.length) put(`Other tabs · ${others.length}…`, () => showPageMenu(others.map((t) => [tabName(t), () => { remember(pane); leave(pane); p.active = t; renderTabs(pane); showDoc(pane).then(chrome); }])));
   if (path) put('Close this tab', () => closeTab(pane, path));
   put('Open another page in a new tab', () => addTab());
+  put('Settings…', toggleSettings);
   // A thought caught from whatever page is in front (28 November 2026, asked): a clip typed, or a memo recorded at once.
   put('Write a clip…', () => openClip());
   put('Record a voice memo…', () => openMemo({ now: true }));
@@ -25265,19 +25288,13 @@ function placeBar() {
   paintQuickRow();
 }
 const barInRow = () => $('mFiles').parentElement === quickRow;
-// The bar at the foot on a phone's document (2 December 2026, asked: "reduce the height of that bar and move it to the
-// bottom, above the text input but under the thunderbolt quick action menu, and the top of the screen is free for the
-// document"): with a document in front (body.fullable), the bars out and the note box there, #mobileBar itself, the same
-// element and buttons, is moved into the note box, after the quick row and before the idle line (body.barLow; lower,
-// index.html). Anywhere else (a page the reader draws, an app, Writings with no note box, a picture over the page, a
-// computer) it is back at the top of #app, where it was. Its buttons are type="button", so Enter in the box saves the
-// note rather than pressing back.
+// On a phone, seat the navigation bar after the quick actions and before the note input.
 function seatLow() {
-  const c = $('composer'), bar = $('mobileBar'), b = document.body.classList;
-  const low = phone.matches && b.contains('fullable') && !b.contains('bare') && !b.contains('lightbox') && getComputedStyle(c).display !== 'none';
-  b.toggle('barLow', low);
+  const composer = $('composer'), bar = $('mobileBar'), classes = document.body.classList;
+  const low = phone.matches && !classes.contains('bare') && !classes.contains('lightbox') && getComputedStyle(composer).display !== 'none';
+  classes.toggle('barLow', low);
   if (low && bar.previousElementSibling !== quickRow) quickRow.after(bar);
-  else if (!low && bar.parentElement !== $('app')) $('app').prepend(bar);
+  else if (!low && bar.parentElement !== $('app')) $('app').append(bar);
   else return;
   requestAnimationFrame(placeFind);
 }

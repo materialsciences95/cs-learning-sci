@@ -630,6 +630,13 @@ const checks = [
     // Settings: the gear on the search's first line, open at the top of what is under it, in sight without scrolling.
     await (async () => { await q.tap('#mMore'); await until(q, () => !document.getElementById('itemMenu').hidden); await q.evaluate((l) => [...document.querySelectorAll('#itemMenu button')].find((b) => b.textContent === l).click(), 'Open another page in a new tab'); })();
     await until(q, () => !document.getElementById('seek').hidden);
+    const controls = await q.evaluate(() => {
+      const refresh = document.getElementById('seekRefresh'), add = document.getElementById('newBtn'), voice = document.getElementById('quickMemoBtn');
+      const size = (b) => { const { width, height } = b.getBoundingClientRect(); return `${width}×${height}`; };
+      return { footer: !!refresh.closest('.seekFoot') && refresh.parentElement === add.parentElement && refresh.parentElement === voice.parentElement,
+        sizes: [refresh, add, voice].map(size), feedback: document.getElementById('seekSaid').nextElementSibling?.classList.contains('seekFoot') };
+    });
+    check(t, controls.footer && controls.feedback && new Set(controls.sizes).size === 1 && controls.sizes[0] !== '0×0', `refresh shares the footer and button size with add and record (${JSON.stringify(controls)})`);
     await q.tap('#seekGear');
     await until(q, () => !document.getElementById('settings').hidden);
     const gear = await q.evaluate(() => {
@@ -1409,6 +1416,15 @@ const checks = [
     await m.click('#bareEdge');
     await until(m, () => !document.body.classList.contains('bare'));
     check(t, true, '  a press at the top brings them back');
+    await m.tap('#mMore');
+    const landscapeMenu = await m.evaluate(() => {
+      const menu = document.getElementById('itemMenu'), more = document.getElementById('mMore').getBoundingClientRect(), rect = menu.getBoundingClientRect();
+      menu.scrollTop = menu.scrollHeight;
+      return { inside: rect.top >= 0 && rect.bottom <= more.top, scrolls: menu.scrollTop > 0,
+        settings: [...menu.querySelectorAll('button')].some((b) => b.textContent === 'Settings…') };
+    });
+    check(t, landscapeMenu.inside && landscapeMenu.scrolls && landscapeMenu.settings, `landscape: the page menu fits above navigation and scrolls to the remaining actions (${JSON.stringify(landscapeMenu)})`);
+    await m.keyboard.press('Escape');
     await m.setViewportSize({ width: 390, height: 844 });
     check(t, await m.evaluate(() => !document.body.classList.contains('bare')), '  upright, as they were chosen there');
   }],
@@ -3281,11 +3297,11 @@ const checks = [
     await p.reload();
     const playing = () => p.evaluate(() => window.__auds.filter((a) => !a.paused && a.src).map((a) => ({ src: decodeURIComponent(a.src.split('/').pop()), vol: Math.round(a.volume * 100) / 100, at: Math.round(a.currentTime) })));
     await open(p, 'media/quiet.wav');
-    // Its switch is in the sidebar's small player (not the large one); turned on, a flyout over it holds the length.
-    await until(p, () => document.querySelector('#mini .pl-fade'));
-    check(t, await p.evaluate(() => !document.querySelector('.pane.active .player .pl-fade')), 'the crossfade switch is in the sidebar\'s player, not the large one');
-    await p.click('#mini .pl-fade');
-    await until(p, () => document.querySelector('#mini .pl-fade[aria-pressed="true"]') && !document.getElementById('fadeFly').hidden);
+    const fade = '.pane.active .player .pl-fade';
+    await p.locator(fade).waitFor();
+    check(t, !await p.locator('#mini .pl-fade').count(), 'crossfade is in the full player alongside playback options');
+    await p.click(fade);
+    await until(p, () => document.querySelector('.pane.active .player .pl-fade[aria-pressed="true"]') && !document.getElementById('fadeFly').hidden);
     await p.evaluate(() => { const s = document.querySelector('#fadeFly input'); s.value = 3; s.dispatchEvent(new Event('input')); });
     check(t, /3 s/.test(await p.textContent('#fadeFly .said')), 'turned on, a flyout over it holds the slider for its length (3 s)');
     await p.mouse.click(700, 300);
@@ -3309,8 +3325,8 @@ const checks = [
     await p.waitForTimeout(300);
     check(t, (await playing()).length === 0, 'paused in a fade: both stop');
     // Off: next is a plain switch.
-    await p.click('#mini .pl-fade');
-    check(t, await p.evaluate(() => document.querySelector('#mini .pl-fade').getAttribute('aria-pressed') === 'false' && document.getElementById('fadeFly').hidden), 'pressed again it is off, with no flyout');
+    await p.click(fade);
+    check(t, await p.evaluate(() => document.querySelector('.pane.active .player .pl-fade').getAttribute('aria-pressed') === 'false' && document.getElementById('fadeFly').hidden), 'pressed again it is off, with no flyout');
     await p.click('.pane.active .player .pl-play');
     await until(p, () => window.__auds.some((a) => !a.paused && a.currentTime > 0.5), null, 10000);
     await p.click('.pane.active .player .pl-row button[aria-label="Next track"], .pane.active .player .pl-row button[title="Next track"]');
@@ -6642,6 +6658,39 @@ const checks = [
     await p.tap('#mBack');
     await until(p, () => new URLSearchParams(location.search).get('doc') === 'discrete-math/sources/1-functions-and-proofs.md');
     check(t, true, 'back goes back');
+    await p.locator('#mBack').click({ button: 'right' });
+    await p.locator('.recent').waitFor();
+    const recent = await p.evaluate(() => {
+      const menu = document.querySelector('.recent').getBoundingClientRect(), back = document.getElementById('mBack').getBoundingClientRect();
+      return menu.top >= 0 && menu.height > 0 && menu.bottom <= back.top;
+    });
+    check(t, recent, 'Recent opens above the bottom navigation bar');
+    await p.keyboard.press('Escape');
+    for (const [path, rendered] of [
+      ['FRONTPAGE.md', '.library'],
+      ['trips/', '.md'],
+      ['shelf/find/pages.pdf', '.pdfpages'],
+      ['media/quiet.wav', '.player.inPage'],
+      ['app:chordbook', 'iframe.hubApp'],
+    ]) {
+      await open(p, path);
+      await p.locator('.pane.active ' + rendered).first().waitFor();
+      const placed = await p.evaluate(() => {
+        const bar = document.getElementById('mobileBar'), rect = bar.getBoundingClientRect(), work = document.getElementById('work').getBoundingClientRect();
+        return rect.height > 0 && rect.top > innerHeight / 2 && rect.bottom <= innerHeight && work.top <= 1;
+      });
+      check(t, placed, `${path}: navigation is at the foot of the page`);
+    }
+    await p.tap('#mMore');
+    const fits = await p.evaluate(() => {
+      const b = document.getElementById('mMore').getBoundingClientRect(), m = document.getElementById('itemMenu').getBoundingClientRect();
+      return m.height > 0 && m.top >= 0 && m.bottom <= b.top;
+    });
+    check(t, fits, 'the app page menu opens above the bottom controls');
+    await p.getByRole('menuitem', { name: 'Settings…' }).tap();
+    await p.locator('#settings').waitFor();
+    check(t, true, 'Settings opens directly from an app’s page menu');
+
   }],
   ['annotating on a phone', async (t) => {
     // The note box on a touch screen names no keys; the words a note is written on stay above the note box while it is

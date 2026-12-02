@@ -1944,6 +1944,8 @@
   .linksAsk .fly small { display: inline-block; width: 3.6em; color: var(--muted); }
   #itemMenu { position: fixed; z-index: 40; display: flex; flex-direction: column; min-width: 220px; max-width: min(320px, calc(100vw - 16px)); padding: 4px; border: 1px solid var(--rule); border-radius: var(--r-card); background: var(--paper); box-shadow: 0 6px 24px rgba(0, 0, 0, .18); }
   #itemMenu[hidden] { display: none; }
+  #itemMenu.scrollMenu { overflow-y: auto; overscroll-behavior-y: contain; }
+  #itemMenu.scrollMenu > button { flex: none; }
   /* Where a menu came from (30 November 2026, asked; menuSource in app.js): the "+" glows while its menu is up, or, out of
      sight, the menu carries a glowing "+" at its corner. The accent marks where one is, as it does elsewhere. */
   .menuSrc { position: relative; z-index: 41; color: var(--accent); box-shadow: 0 0 0 2px var(--accent), 0 0 14px 2px color-mix(in srgb, var(--accent) 60%, transparent); border-radius: 50%; }
@@ -2099,7 +2101,7 @@
   #seek .seekGear { width: 30px; height: 30px; padding: 6px; }
   #seek .seekGear.attn { position: relative; }
   #seek .seekGear.attn::after { content: ''; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--bad); }   /* something needs attention: the line under the settings says what */
-  /* The refresh (refreshHub): turns while the hub is asked; what it found is the line under the box (#seekSaid). */
+  /* Refresh server files, with feedback beside the footer. */
   #seek .seekRefresh.busy svg { animation: seekSpin 0.9s linear infinite; }
   @keyframes seekSpin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { #seek .seekRefresh.busy svg { animation: none; } #seek .seekRefresh.busy { opacity: 0.5; } }
@@ -2339,8 +2341,8 @@
   #favBtn { flex: none; padding: 4px 8px; color: var(--muted); font: 600 12px var(--head); }
   #favBtn[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
   #favBtn:disabled { opacity: .45; }
-  #mini .pl-fade { color: var(--muted); }
-  #mini .pl-fade[aria-pressed="true"] { color: var(--accent2); }
+  .pl-row .pl-fade { color: var(--muted); }
+  .pl-row .pl-fade[aria-pressed="true"] { color: var(--accent2); }
   /* the crossfade's length, in a flyout over its switch (showFadeFly) */
   #fadeFly { position: fixed; z-index: 40; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--rule); border-radius: var(--r-card); background: var(--paper); color: var(--ink); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); font: 12px var(--head); }
   #fadeFly[hidden] { display: none; }
@@ -2796,8 +2798,8 @@
   /* ---- phone: one column; files and notes become slide-over drawers. A phone turned on its side is still a phone
      (a touch screen under 500px tall), though it is wider than the 760px that otherwise says so. ---- */
   @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
-    #app { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: auto minmax(0, 1fr); }
-    #mobileBar { display: flex; grid-row: 1; align-items: center; gap: 8px; padding: 6px 8px; background: var(--shade); border-bottom: 1px solid var(--rule); font: 14px var(--head); }
+    #app { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: minmax(0, 1fr) auto; }
+    #mobileBar { display: flex; grid-row: 2; align-items: center; gap: 8px; padding: 6px 8px; background: var(--shade); border-bottom: 1px solid var(--rule); font: 14px var(--head); }
     /* One bar over the page on a phone (25 October 2026; REVIEW.md 64): back, files, the title (pressed: the contents;
        a PDF's page under it), find, notes, and ⋯ for the rest (the tabs, up, latest, a PDF's controls, keep on this
        device…). The tab bar is not shown: a document has one tab at most, and the tabs are in ⋯. Every button 44 px. */
@@ -2811,7 +2813,7 @@
     #mobileBar #mFind { padding: 0 8px; font: 600 var(--fs-xs) var(--head); letter-spacing: .04em; }   /* "find", the word: the magnifier is the search of the hub */
     #mobileBar #mWhere[hidden] { display: none; }
     #mobileBar #mTools { display: none !important; }   /* a PDF's controls are in ⋯ */
-    /* The bar at the foot on a document (2 December 2026, asked; seatLow in app.js, body.barLow): moved into the note box,
+    /* The navigation bar at the foot (seatLow in app.js): moved into the note box,
        a line of its own after the quick row (⚡'s) and over the idle line, lower, with no band of its own; the top of the
        screen is the document's. */
     body.barLow #composer #mobileBar { order: 0; flex: 0 0 100%; min-width: 0; gap: 4px; padding: 0 0 4px; border: 0; background: none; }
@@ -2823,7 +2825,7 @@
        asked: "move it to bottom right overlay"): --note-room is the note box's height with its gap (app.js). */
     body.barLow #tocBtn { top: auto; bottom: calc(var(--note-room, 0px) + 4px); border-radius: 50%; background: color-mix(in srgb, var(--paper) 78%, transparent); }
     body.barLow #coverBtn { top: auto; bottom: calc(var(--note-room, 0px) + 4px); }
-    body.barLow #dial { top: auto; bottom: calc(var(--note-room, 0px) + 44px); }
+    body.barLow #dial { top: auto; bottom: calc(var(--note-room, 0px) + 44px); max-height: max(0px, calc(100% - var(--note-room, 0px) - 52px)); }
     /* TAATAP on a phone: under the bar, smaller; its flyout a sheet at the foot, swiped down to close (swipeDown). */
     #taatap { top: 4px; right: 8px; font-size: 28px; }
     #affirmFly { left: 0; right: 0; bottom: 0; top: auto; width: auto; max-height: 75vh; padding: 12px max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); border-radius: var(--r-panel) var(--r-panel) 0 0; border-bottom: 0; }
@@ -2838,7 +2840,7 @@
     #mTools svg { display: block; width: 18px; height: 18px; }
     #mTools[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
     .viewer.pdfv:not(.tools) > .viewbar, .viewer.pdfv .pdfwhere { display: none; }
-    #work { grid-row: 2; padding-left: 0 !important; }
+    #work { grid-row: 1; padding-left: 0 !important; }
     #tocBtn { display: block; right: 6px; }
     /* Full screen on a phone (22 November 2026; readingKey in app.js): with a document or a book in front its toggle is
        over the page's top left, first of the small things there while the bars are away and alone while they are out;
@@ -2852,7 +2854,7 @@
        settings, -, +"): back (#bareBack), the way around of the mode in use (the search's magnifier in Search mode, the
        list's ☰ otherwise), the themes (#bareTheme opens the Look here), the settings (the gear, which brings the bars
        back), and a PDF's − and +. Full screen is left by back or the gear; the toggle and ⚡ are there with the bars out. */
-    body.fullable.bare #bareBar > :is(#bareFull, #bareQuick, #bareFind) { display: none; }
+    body.fullable.bare #bareBar > :is(#bareQuick, #bareFind) { display: none; }
     body.fullable.bare.seek #bareNav, body.fullable.bare:not(.seek) #bareSeek { display: none; }
     #bareQuick[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
     body:is(.fullable, .bare) #work .md { padding-top: 32px; }   /* the toggle is 6 to 36 px down */
@@ -3037,8 +3039,8 @@
     #side { width: min(38vw, 320px); padding-left: max(14px, env(safe-area-inset-left)); box-shadow: none; border-right: 1px solid var(--rule); }
     #right { width: min(42vw, 380px) !important; padding-right: env(safe-area-inset-right); box-shadow: none; }
     body.m-side #backdrop, body.m-right #backdrop { display: none !important; }
-    body.m-side #work, body.m-side #mobileBar { margin-left: min(38vw, 320px); }
-    body.m-right #work, body.m-right #mobileBar { margin-right: min(42vw, 380px); }   /* the note box is inside #work, and moves with it */
+    body.m-side #work, body.m-side #app > #mobileBar { margin-left: min(38vw, 320px); }
+    body.m-right #work, body.m-right #app > #mobileBar { margin-right: min(42vw, 380px); }   /* the note box is inside #work, and moves with it */
   }
   /* The notes on a phone held upright (REVIEW.md 72; TODO.md, the phone fixes, e): a sheet from the foot, half the
      screen high, the page in sight above it with the passage a note is on brought into that part (scroll-padding, so
