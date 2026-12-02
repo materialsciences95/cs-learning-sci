@@ -6,8 +6,8 @@ Asked: new uploads from the installed reader on the hub computer did not seem to
 - [x] The Blob is tried before sending on every browser (outside WebKit an unreadable one failed in `fetch` and looked like the hub being away); an entry sent is taken out by itself, not by its place
 - [x] "discard “name”" beside the message in the connection panel (`heldFiles`)
 - [x] WebKit: a picked or dropped file is stored as a Blob of its bytes, not as the `File` (`bytesToKeep` in `addFiles` and `holdUpload`), as kept copies already were: the likely cause of the lost bytes, not proven
-- [x] Checked: `npm run test:outbox` (new; in `quicktest`, `package.json` with its `:win` twin, CI), `npm run quicktest`, `test:shell`, `test:kept`
-- [ ] Not seen in Safari or the installed app on the Mac, on the iPhone or on Windows; an unreadable Blob cannot be made in Chromium, so the held path is checked in Node only
+- [x] Checked: `npm run test:outbox` (new; in `quicktest`, `package.json` with its `:win` twin, CI), `npm run quicktest`, `test:shell`, `test:kept`; `test:offline` part `unreadable` (new; fails as Safari on the code before) and parts `added`, `heldup`, `merged`, `edited`
+- [ ] Not seen in real Safari or the installed app on the Mac (the check's stand-in is not WebKit's own lost Blob), on the iPhone or on Windows; the whole browser suite not run
 - [ ] The user's stuck file: discard it from the installed app on the hub computer (Safari's tabs and the installed app keep separate storage) and add it again; the files behind it go by themselves once this is loaded
 
 ## The quick tests: one fast command for small and mid-size changes (1 December 2026, asked)
