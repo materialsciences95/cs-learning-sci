@@ -1,6 +1,8 @@
 // Margins on a page of things (2 December 2026, asked: "pages like the music page, inbox and home need margins on the
 // left and right - they will feel more digestable and less visually overwhelming which will help navigate the huge
-// libraries", and "appropriately measure them for a mobile, they may not be the same for the phone PWA"; REVIEW.md 253).
+// libraries", and "appropriately measure them for a mobile, they may not be the same for the phone PWA"; REVIEW.md 253;
+// then #129's greater margins, and "See where the other conflicting margin changes could be improved even more, balance and
+// viewability": one edge at each side, two cards across a phone, REVIEW.md 255).
 // A quick check, no server and no browser: what the page's stylesheet is made of. Measured drawn (a computer, a tablet,
 // three phones, a phone on its side with a notch's safe areas) when it was made: TODO.md, "Margins on a page of things".
 import { readFileSync } from 'node:fs';
@@ -61,6 +63,14 @@ check(side.some((r) => r.media === '@media (min-width: 414px) and (max-width: 76
 check(!rules(/^\s*\.scroller \{[^}]*\}/gm).some((r) => r.media === phone && /padding/.test(r.text)), "a phone's own .scroller rule sets the variable, not the padding");
 const land = rules(/^\s*\.scroller \{[^}]*\}/gm).find((r) => r.media.startsWith('@media (pointer: coarse) and (max-height: 500px) and (orientation: landscape)'));
 check(/padding: 0 max\(var\(--page-side, 16px\), env\(safe-area-inset-right\)\) 0 max\(var\(--page-side, 16px\), env\(safe-area-inset-left\)\)/.test(land?.text || ''), 'a phone on its side: the padding itself, clear of the camera\'s cut-out (the safe areas), on a page of things too');
+
+// Two edges, the column's (REVIEW.md 255): no group of a page of things is capped or set in on its own, so its
+// headings, lines, tiles and cards start where its title does and end where its rule does.
+const groups = /\.(kindTiles|folderTiles|panels|homeApps|cardSize|tiles|sets)\b/;
+const capped = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => groups.test(m[1]) && /--group-inset|margin-inline-start|max-width: \d+(?:\.\d+)?rem/.test(m[2]));
+check(!capped.length && !/--group-inset/.test(css), `no group of a page of things is capped or set in on its own: one left edge, one right edge${capped.length ? ` (${capped.map((m) => m[1].trim().split('\n').pop().trim()).join('; ')})` : ''}`);
+// A phone's galleries aim at the card's own size, so two cards go across at the usual size, not one.
+check(rules(/^\s*\.thumbs \{ --gallery-card: var\(--card, 150px\); \}/gm).some((r) => r.media === phone), "a phone's galleries aim at the card's own size (two across at the usual 150 px), a computer's at a quarter more");
 
 // What the narrower column showed up: the Studio's tile on the front page cut its name for its words.
 check(/\.kindTile\.studioTile b \{ flex: none; \}/.test(css) && /\.kindTile\.studioTile small \{[^}]*min-width: 0;[^}]*text-overflow: ellipsis/.test(css), "the Studio's tile keeps its name whole; its words give way first");
