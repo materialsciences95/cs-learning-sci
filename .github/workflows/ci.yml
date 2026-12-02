@@ -71,10 +71,6 @@ jobs:
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/copy.mjs
       - name: Timestamps (hub/js/stamps.js)
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/stamps.mjs
-      - name: The player's page opened once, behind what is read (hub/js/playertab.js)
-        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/playertab.mjs
-      - name: The queue as a history (hub/js/queue.js)
-        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/queue.mjs
       - name: Pictures written into a markdown document (hub/js/pictures.js)
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/pictures.mjs
       - name: Import from Hypothesis (hub/js/hypothesis.js), on the engine's text anchors

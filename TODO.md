@@ -1,49 +1,5 @@
 # Hub — to do
 
-## Tracks cut short on a phone; the read-ahead of the track starting (2 December 2026, asked)
-
-Asked, after PR 121: "Wheres the queue or play history on mobile? And songs still only play one at a time, some tracks cutting short and skipping to the next randomly".
-
-- [x] A track that ends well before its length (more than `CUT_SHORT`, 2 s, from it) goes on from where it stopped, on the same element, nothing awaited (so it holds out of sight on an iPhone), instead of the next track beginning: `ended` in `app.js`, `cutShort` in `hub/js/queue.js`. Twice at most for a track, and not again within a second of the same place (where a file whose length was guessed long really ends). Said in the console (`[hub] "…" ended at … s of … s`). Why: WebKit can end a file early when its loading stalls or its length is guessed wrong; this is a likely cause, not one seen on the device.
-- [x] `notePlayed` (PR 121) stored the queue through `saveQueue`, which read ahead "the next track" while the old one was still playing: that was the track starting itself, a second whole copy of it in memory on an iPhone (`keptBlob` reads a kept file whole there). It now stores without reading ahead (`storeQueue`); `playTrack` reads what follows once the track has begun, as before.
-- [x] `npm run test:queue` (50 checks: six for `cutShort`), in `npm run quicktest`.
-- [ ] The queue on a phone is where it was: the player's sheet (the name of what is playing at the foot of the file list, or the music button on the note box), under the controls; the file list's foot also lists it ("Up next"). A phone running the copy of the page it kept shows the old queue until "a newer version is ready" is taken, and the hub's computer must have `main` pulled. Not changed here: asked the user what they see.
-- [ ] "Songs only play one at a time": not clear yet (stops after one track out of sight, or a press asking "Play this instead?"); asked. Not seen on the iPhone; the browser suites not run here (no mbedTLS 3 in this container).
-
-## The queue as a history: played above, what is playing in the middle, the queue below (2 December 2026, asked)
-
-Asked: "Queued tracks that are listened should go above in history, so its a list with the currently playing in the middle, and user can go back and start from an earlier place in the history and the queue will replay, but dont keep tracks in the queue the way they do now".
-
-- [x] One list, each track once, read around what is playing (`hub/js/queue.js`, nothing of the reader in it; `upNext`, `queued`, `notePlayed`, `stepTo` in `app.js`). A track that begins goes in right after the one that was playing, which slides up into the history; one pressed further down the queue is lifted to there, so nothing queued is skipped; a track picked from the library that was heard before leaves the history and plays next.
-- [x] The history is drawn faint above what is playing (`.track.past`), with × to take a line out; a press on it goes back there (`{ back: true }`), and everything after it plays again in order. Previous walks up the history the same way. Up, down and the ⋯ menu are on the queued lines only; "to the top" is next to play, never above what is playing.
-- [x] With nothing queued after what is playing, the player goes on through the library from the track after it (as with nothing queued at all), each track joining the list as it begins.
-- [x] Repeat (then asked: "if repeat (not one song repeat, general repeat), the queue loops to the top at the end"): with repeat "all" and a queue the user made (`made`: something queued, a folder played, "add the rest", a shuffle; off again when cleared), the end of the queue goes round to the top of the list, the history first. With repeat off, or a list of tracks only played from the library, the library goes on (and stops at its end with repeat off).
-- [x] "Add the rest of <folder>" (then asked: "Always show … that will insert above or below the current queue"): always under the queue while a track of a folder plays, off when nothing follows it there; pressed with something queued, it asks "Before the queue" (straight after what is playing, the folder's tracks queued already lifted with them) or "After the queue" (at the end, those queued already left where they are); with nothing queued it adds them at once. The shuffle button's flyout has the same two (`askRest`, `queueRest(where)` in `app.js`).
-- [x] Shuffle mixes only what is queued (the history and what is playing stay); off puts it back. Playing a folder keeps the history above it. The history is kept to 50 (`HISTORY_MAX`). The sidebar's list scrolls what is playing to its middle. "clear" empties the whole list, history too (undo as before).
-- [x] Adding the track that is open and ready (paused) puts it at its place, first, what was queued after it.
-- [x] `npm run test:queue` (44 checks), in `npm run quicktest` and CI. `test/playback.mjs` and `test/browser.mjs` ("shuffle and clear") brought to the new rules: the queue's lines are found by their picture (`.qart`), what is playing has no move buttons, "to the top" is after what is playing, the open track goes first, "add the rest" always there and asking before or after.
-- [ ] The browser suites were not run here (the server did not build in this container: it needs mbedTLS 3); CI runs them on the pull request. Not seen on the iPhone.
-
-## The player's page opens once, behind what is read (2 December 2026, asked)
-
-Asked: "Playing a song should always automatically open the song playback/queue page in a new tab", then "any new songs picked after that, switching to next song, etc shouldnt auto open it, when it opens it can just open in the background, not switch to the page".
-
-- [x] The first time music plays in a visit (the player's `play` event: a track's line, the player's play button, a folder's play, a track made ready at the start and then played), the player's page (the track's own page: the player and the queue) is added as the last tab of the pane being read, not gone to (`playerTabOnce` in `app.js`; the rule in `hub/js/playertab.js`, nothing of the reader in it). On a phone too (its one pane). An empty pane shows it.
-- [x] Once a visit (`playerTabbed`), and never when a tab anywhere already shows a player. Another song, next, previous, the end of a track, play after pause: nothing opens.
-- [x] Replaces the old rule (12 November 2026): played from silence on a computer, the player opened in the right pane, in front.
-- [x] `npm run test:playertab` (13 checks), in `npm run quicktest` and CI; `/js/playertab.js` in the service worker's shell.
-- [ ] Not tried in a browser: only the rule is checked, in Node. The browser suite and `test:playback` were not run (CI runs them on the pull request). Not seen on the iPhone.
-
-## The quick tests: one fast command for small and mid-size changes (1 December 2026, asked)
-
-Asked: a separate, much faster and more concise set of tests to run for most small to mid-size features, beside the compartmentalized scripts (`test:<name>`), not replacing them.
-
-- [x] `npm run quicktest` (`quicktest:win` the same), `hub/test/quick.mjs`: the sixteen checks that need no server and no browser (`anchors`, `links`, `thumbs`, `memo`, `sheets`, `copy`, `stamps`, `pictures`, `hypothesis`, `aiff`, `autokeep`, `affirm`, `collections`, `carry`, `scan`, `scale`), run side by side, plus `node --check` on every script the page loads (`app.js`, `local.js`, `sw.js`, `vault.js`, `trust.js`, `js/*.js`), which none of the others would catch. One line each, a failing one's output in full, exit 1 on any failure; names after it run only those that start so. About 0.4 s here, against minutes for the browser suite.
-- [x] Left out on purpose, said at the top of the file: the server (`npm test`), the browser suite, `test:offline`, `test:playback`, `test:versions`, `test:suite`, `test:capture` (~30 s, stand-ins) and `test/service-worker.mjs` (fails without this change: it wants `/vendor/marginalia/manifest.json`, see "Import from Hypothesis" below). CI is unchanged: it still runs each script on its own.
-- [x] Checked: all 38 pass on Linux with the installed engine 0.10.2; a syntax error put in a scratch `js/` file fails it and names the file; a name filter runs only those.
-- [ ] A new check that needs neither server nor browser goes in `UNITS` in `test/quick.mjs` as well as in `package.json` and CI.
-- [ ] Not tried on Windows or macOS (plain Node, no shell: expected to be the same). A quick slice of the browser suite (the server built, a few checks by name) is a possible next step; not done, as the server could not be built here (no mbedTLS).
-
 ## Import from Hypothesis (28 November 2026, asked; `REVIEW.md` 154)
 
 Asked: read and annotate a course site (AlgoMonster's lessons) with Hypothesis (hypothes.is) in the browser, then bring the highlights and notes into the hub. Chosen with the user over framing the live site (the page's policy, and the 21 October decision against embedding sites) and over growing the browser extension: Hypothesis's own export file, picked by hand, put on the copies of the pages saved here by page capture (`klyle-11/ig-rb-ext`), which writes `<!-- Saved from: <address> -->` at the top of each page it saves. Nothing is fetched from Hypothesis, and nothing new can write into the hub.
