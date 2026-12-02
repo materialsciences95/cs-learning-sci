@@ -106,7 +106,7 @@ These hold across features. Most are in `CLAUDE.md` on `claude/new-system` with 
 - **There are four kinds of button:** secondary (outline), primary (`.main`, filled), quiet (`.quiet`), and `.danger` for things that can't be undone. Never invent another.
 - **The accent means a link, or where you are.** It never marks a button's outline or a warning. Warnings are amber (`--wait`) or `--bad`, with a sign beside them.
 - **Grouping by proximity, with one left edge per card.** Actions sit under the title, not at the foot of the page.
-- **Pages of things have margins** (asked 2 December 2026: "they will feel more digestable and less visually overwhelming"). On a computer the front page, the inbox, the Music page and every Kind's, folder's, collection's and tag's page (cards or table) are a centred column of 60em with 6% of the pane at each side (16 to 96 px); a phone keeps a gutter measured for it, 16 px, 20 from 414 px wide, and the safe areas on its side (REVIEW 253, `library-margins/`).
+- **Pages of things have margins** (asked 2 December 2026: "they will feel more digestable and less visually overwhelming"). On a computer the front page, the inbox, the Music page and every Kind's, folder's, collection's and tag's page (cards or table) are a centred column of 56em with 8% of the pane at each side (20 to 128 px: a step greater, asked the same day, "Margins a little greater on both desktop and mobile"); a phone keeps a gutter measured for it, 16 px for a document, 20 on these pages and 24 from 414 px wide, and the safe areas on its side (REVIEW 253, `library-margins/`).
 
 **Phone**
 - Sheets come from the foot and close with a swipe down. A long press opens the menu. Touch targets are at least 44 px.
@@ -130,7 +130,7 @@ These cut across features. Check here before you call something new.
 - **CI can't start jobs on GitHub,** since 24 November (billing or Actions minutes). Every recent PR was merged on local checks only.
 - **Known failing checks on `claude/new-system`:** the server-off parts `keys` (REVIEW 218), `seek` ("search panels"), and `kept` ("a note copied with the server off"), plus the service-worker quick check and the Writings frame on a computer.
 - **Left over from the Gestalt review:**
-  - One content column shared by home and the reader (Klyle's call: it costs the cards room). Pages of things are now a centred 60em column with margins (REVIEW 253), the reader's text 40em: still two widths.
+  - One content column shared by home and the reader (Klyle's call: it costs the cards room). Pages of things are now a centred 56em column with margins (REVIEW 253), the reader's text 40em: still two widths.
   - The folder line that wraps in the file list (the row needs rebuilding).
   - Dark themes, PDF and book pages, and focus mode were never reviewed.
 - **The quick row is full.** Where a clip button and its shortcut should go is undecided.
@@ -171,7 +171,7 @@ Threads are given as `cmsg_…` ids (use `read_thread`). Screenshot folders are 
 | Area | Current shape, in one line | Docs and screenshots | Thread(s) |
 |---|---|---|---|
 | Short home and Kinds | Front page's top, Inbox, Kinds, Lately, Where you were | `short-home-and-kinds/`, `home-panels/`, REVIEW 153 | `…LzoVX1XCiqSzdBQ6PqDPsB`, `…KEwGp5ckotce8XqLSUCwj8` |
-| Margins on pages of things | Home, the inbox, the Music page and every Kind's, folder's, collection's and tag's page: on a computer a centred 60em column, 6% of the pane at each side (16 to 96 px); a phone 16 px, 20 from 414 px wide, the safe areas on its side (`--page-side`, `test:margins`). Not seen on the iPhone | `library-margins/` (before and after at 1440, 1920, 390, 430 px), REVIEW 253 | `cmsg_013qGcqAiT7dcWtLutGxLWEFQJLwRUnjrwMRdGMXzJQEkm` |
+| Margins on pages of things | Home, the inbox, the Music page and every Kind's, folder's, collection's and tag's page: on a computer a centred 56em column, 8% of the pane at each side (20 to 128 px); a phone 20 px, 24 from 414 px wide (a document 16), the safe areas on its side (`--page-side`, `test:margins`). Not seen on the iPhone | `library-margins/` (before and after at 1440, 1920, 390, 430 px), REVIEW 253 | `cmsg_013qGcqAiT7dcWtLutGxLWEFQJLwRUnjrwMRdGMXzJQEkm` |
 | Books gallery on the home page | Last on the short home: every book, and each tag and collection holding books, as cards in one grid, the last opened on this device first (REVIEW 233) | `home-books/` | `…EVVgNVBXAFD5FvfY2urBBJ` |
 | Search modal | Fits the screen; player pinned at its foot; panels open in place; a refresh (⟳, before the gear) takes the hub's view again in place, says what was new, and says so in amber with the hub away (REVIEW 242) | `search-modal/`, `search-panels/`, `search-inbox/`, `search-tags-first/`, `search-refresh/`, REVIEW 149, 151, 219, 235 (tags under the inbox), 241 | `…2vu7zvLyQ2c5VxiHU4ag23`, `…F3PWxAjuKHR5rFLvGTfHkc`, `…3btgQ6UpZWtE1vnbjRYTUp`, `…HPt7HPgET7nz66e7bLYAxQ`, `…2kbsEafP`, `…J1grcunyagWQ2iJry1` |
 | Look (⌘8) and themes | Sticky header; Your colour, ripples, high contrast, soft edges | `look-menu/`, `your-colour-theme/`, `yt-shelf-panel-themes/`, `soft-edges/`, `outline-panel/` | `…TY54csMkM9jYKHGvHqFu46`, `…C8ZsKzkC1KCh1SmT9GFCAj`, `…UJ1zgrhMPqPofdj4GFP47G` |

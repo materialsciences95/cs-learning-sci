@@ -43,7 +43,7 @@ const computer = '@media (min-width: 761px)';
 const side = rules(/^\s*\.scroller:has\(> \.md :is\([^)]*\)\) \{[^}]*\}/gm);
 const desk = side.find((r) => r.media === computer);
 const clamp = /--page-side: clamp\((\d+)px, (\d+)%, (\d+)px\)/.exec(desk?.text || '');
-check(!!clamp && +clamp[1] === 16 && +clamp[2] >= 4 && +clamp[2] <= 8 && +clamp[3] >= 64 && +clamp[3] <= 128, `a computer's gutter grows with the pane: clamp(${clamp ? `${clamp[1]}px, ${clamp[2]}%, ${clamp[3]}px` : 'none'}), 16 px at the least (a narrow pane, as a phone)`);
+check(!!clamp && +clamp[1] === 20 && +clamp[2] >= 4 && +clamp[2] <= 10 && +clamp[3] >= 64 && +clamp[3] <= 160, `a computer's gutter grows with the pane: clamp(${clamp ? `${clamp[1]}px, ${clamp[2]}%, ${clamp[3]}px` : 'none'}), 20 px at the least (a narrow pane, as a phone's page of things)`);
 check(side.every((r) => !/padding/.test(r.text)), 'a page of things sets only the variable, never the padding: a phone on its side keeps its safe areas (its own rule sets the padding)');
 const col = rules(/^\s*\.md:has\(:is\([^)]*\)\) \{[^}]*\}/gm).find((r) => r.media === computer);
 const em = +(/max-width: (\d+)em/.exec(col?.text || '')?.[1] || 0);
@@ -53,10 +53,12 @@ check(rules(/^\s*\.md:has\(:is\([^)]*\)\) > :is\(p, ul, ol, blockquote, pre\) \{
 const front = rules(/^\s*\.scroller:has\(> \.md \.library\) > :is\(\.latestRow, \.frontPics\) \{[^}]*\}/gm).find((r) => r.media === computer);
 check(new RegExp(`max-width: ${em}em`).test(front?.text || ''), `the front page's boxes and pictures over its title take the same column (${em}em)`);
 
-// A phone's own gutter, measured for it: 16 px, 20 on a page of things from 414 px wide.
+// A phone's own gutter, measured for it: 16 px for a document; a page of things 20, and 24 from 414 px wide (asked the
+// same day: "Margins a little greater on both desktop and mobile").
 const phone = '@media (max-width: 760px), (pointer: coarse) and (max-height: 500px)';
-check(rules(/^\s*\.scroller \{ --page-side: 16px; \}/gm).some((r) => r.media === phone), "a phone's gutter is 16 px, in the phone's media query");
-check(side.some((r) => r.media === '@media (min-width: 414px) and (max-width: 760px)' && /--page-side: 20px/.test(r.text)), 'a page of things on a large phone (414 px and wider) has 20 px');
+check(rules(/^\s*\.scroller \{ --page-side: 16px; \}/gm).some((r) => r.media === phone), "a phone's gutter is 16 px for a document, in the phone's media query");
+check(side.some((r) => r.media === phone && /--page-side: 20px/.test(r.text)), 'a page of things on a phone has 20 px');
+check(side.some((r) => r.media === '@media (min-width: 414px) and (max-width: 760px)' && /--page-side: 24px/.test(r.text)), 'a page of things on a large phone (414 px and wider) has 24 px');
 check(!rules(/^\s*\.scroller \{[^}]*\}/gm).some((r) => r.media === phone && /padding/.test(r.text)), "a phone's own .scroller rule sets the variable, not the padding");
 const land = rules(/^\s*\.scroller \{[^}]*\}/gm).find((r) => r.media.startsWith('@media (pointer: coarse) and (max-height: 500px) and (orientation: landscape)'));
 check(/padding: 0 max\(16px, env\(safe-area-inset-right\)\) 0 max\(16px, env\(safe-area-inset-left\)\)/.test(land?.text || ''), 'a phone on its side: the padding itself, clear of the camera\'s cut-out (the safe areas), on a page of things too');

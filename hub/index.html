@@ -1695,18 +1695,19 @@
   .library { clear: both; }
   /* A page of things: one that is mostly cards, panels or tables (the front page's library, the inbox, the Music page and
      every Kind's, a folder's, a collection's or a tag's page: .collWrap is a table of things). On a computer it is a column
-     of its own, centred, half as wide again as the reading measure (60em, so it follows the text size), with margins that
-     grow with the pane: 6% of it at each side, 16 px at the least (a narrow pane, as a phone) and 96 at the most
-     (2 December 2026, asked: "pages like the music page, inbox and home need margins on the left and right - they will
-     feel more digestable and less visually overwhelming which will help navigate the huge libraries"; REVIEW.md 253).
-     Until then it was 72em with 16 px at its sides (REVIEW.md 79), which filled a laptop's pane to its edges. Its
-     paragraphs keep the reading width. Only the gutter's variable is set here, so the rules of a phone on its side, which
-     set the padding itself, still win there; a phone's own gutter is in its media query below. */
+     of its own, centred, 56em at the most (so it follows the text size: 1008 px at the usual 18), with margins that grow
+     with the pane: 8% of it at each side, 20 px at the least (a narrow pane, as a phone) and 128 at the most (2 December
+     2026, asked: "pages like the music page, inbox and home need margins on the left and right - they will feel more
+     digestable and less visually overwhelming which will help navigate the huge libraries"; then, the same day, "Margins
+     a little greater on both desktop and mobile", from 60em and 6%, 16 to 96 px; REVIEW.md 253). Until then it was 72em
+     with 16 px at its sides (REVIEW.md 79), which filled a laptop's pane to its edges. Its paragraphs keep the reading
+     width. Only the gutter's variable is set here, so the rules of a phone on its side, which set the padding itself,
+     still win there; a phone's own gutter is in its media query below. */
   @media (min-width: 761px) {
-    .scroller:has(> .md :is(.library, .browse, .thumbs, .accList, .tagList, .collWrap)) { --page-side: clamp(16px, 6%, 96px); }
-    .md:has(:is(.library, .browse, .thumbs, .accList, .tagList, .collWrap)) { max-width: 60em; }
+    .scroller:has(> .md :is(.library, .browse, .thumbs, .accList, .tagList, .collWrap)) { --page-side: clamp(20px, 8%, 128px); }
+    .md:has(:is(.library, .browse, .thumbs, .accList, .tagList, .collWrap)) { max-width: 56em; }
     .md:has(:is(.library, .browse, .thumbs, .accList, .tagList, .collWrap)) > :is(p, ul, ol, blockquote, pre) { max-width: 40em; }
-    .scroller:has(> .md .library) > :is(.latestRow, .frontPics) { max-width: 60em; }
+    .scroller:has(> .md .library) > :is(.latestRow, .frontPics) { max-width: 56em; }
   }
   .library h5 { margin: 16px 0 6px; font: 400 var(--fs-xs) var(--head); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
   .library .thumbs.sets { margin: 0 0 4px; }
@@ -2961,10 +2962,11 @@
     #toc a { padding: 8px 0 8px 8px; }
     /* A phone's gutter is its own, measured for it, not the computer's margins (2 December 2026, asked: "appropriately
        measure them for a mobile, they may not be the same for the phone PWA"; REVIEW.md 253): the width is what a phone
-       is short of, so 16 px, as iOS lays out its own apps on a standard iPhone, and on a page of things 20 px from 414 px
-       wide (the Plus and Pro Max sizes, where iOS uses 20: the rule after this block). On its side the safe areas decide
-       (further down). */
+       is short of. A document keeps 16 px, as iOS lays out its own apps on a standard iPhone; a page of things has a
+       little more (asked the same day: "Margins a little greater on both desktop and mobile"), 20 px, and 24 from 414 px
+       wide (the Plus and Pro Max sizes: the rule after this block). On its side the safe areas decide (further down). */
     .scroller { --page-side: 16px; }
+    .scroller:has(> .md :is(.library, .browse, .thumbs, .accList, .tagList, .collWrap)) { --page-side: 20px; }
     /* a table with more than three columns: each row becomes a card, one line per cell under its heading */
     .md table.wide, .md table.wide tbody { display: block; overflow: visible; }
     .md table.wide thead { display: none; }
@@ -3001,9 +3003,9 @@
     #composer { left: 0; bottom: 0; width: 100%; transform: translateY(calc(-1 * var(--kb, 0px))); border-width: 1px 0 0; border-radius: 0; box-shadow: none; padding: 6px 10px 8px; }   /* to the screen's foot: no room is kept for the home bar (see the viewport's viewport-fit) */
     #input { height: 46px; padding: 8px 16px; border-radius: 0 0 40px 40px; }   /* the lower corners follow the phone's own, which are far rounder than a window's */
   }
-  /* a page of things on a large phone (414 px and wider: the Plus and Pro Max sizes): 20 px at its sides, as iOS's own */
+  /* a page of things on a large phone (414 px and wider: the Plus and Pro Max sizes): 24 px at its sides */
   @media (min-width: 414px) and (max-width: 760px) {
-    .scroller:has(> .md :is(.library, .browse, .thumbs, .accList, .tagList, .collWrap)) { --page-side: 20px; }
+    .scroller:has(> .md :is(.library, .browse, .thumbs, .accList, .tagList, .collWrap)) { --page-side: 24px; }
   }
 
   /* ---- a phone on its side: little height, much width. The bars take as little of the height as they can; the file
