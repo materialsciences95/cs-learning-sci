@@ -70,6 +70,7 @@ npm run test:pictures                     # pictures written into a markdown doc
 #   the browser suite's "pictures written into a document": on a phone's screen only the pictures near what is shown are drawn, each with its room kept, and those left behind are let go
 npm run test:aiff                         # AIFF rewrapped as WAV (hub/js/aiff.js): files of every width, channel count and byte order made in the test, each WAV read back and every sample compared; what is refused (compressed AIFF-C)
 npm run test:heic                         # HEIC made a JPEG (one picture) or a looping GIF (several) by libheif and gifenc (hub/js/heic.js), on the two files in test/heic/
+npm run test:wrsheet                      # Writings as a sheet at the foot of a phone's screen (hub/js/wrsheet.js): its heights, a drag's end, what opening Writings, a document or its errands does
 npm run quicktest                         # every check needing no server or browser, side by side, in about two seconds (test/quick.mjs)
 npm run test:copy                         # copying a note (hub/js/copy.js): which notes a copy takes (the note and every reply under it, however deep), the Markdown it makes (the highlight in italics in quotes, each line of the note in bold where Markdown lets it be, replies marked ↳, links and pictures pointed at the hub), in Node
 npm run test:carry                        # where a note goes in another version of its document (hub/js/carry.js), on the engine's anchors

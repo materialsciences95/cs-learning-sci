@@ -3004,6 +3004,30 @@
     .note .meta button.moreBtn { min-width: 40px; }
   }
 
+  /* Writings as a sheet at the foot of a phone's screen (2 December 2026, asked; wrSheetTo in app.js, js/wrsheet.js): at
+     its bar, at half or over the whole screen, --wrH its height. Docked (its bar or half: body.wrDock) the reader and what
+     opens over it stand above it, so another tab is read and the search, the drawers and the dialogs used with the piece
+     still in sight; at full it covers the page, under the dialogs and the search. Never on a computer. */
+  #wrSheet { display: none; }
+  @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+    body.wrOn #wrSheet { display: flex; flex-direction: column; position: fixed; z-index: 9; left: 0; right: 0; bottom: 0; height: var(--wrH, 50dvh); border-top: 1px solid var(--rule); border-radius: var(--r-panel) var(--r-panel) 0 0; background: var(--paper); box-shadow: 0 -8px 30px rgba(0, 0, 0, .22); overflow: hidden; transition: height .18s; }
+    body.wrOn.wrFull #wrSheet { border-radius: 0; border-top: 0; box-shadow: none; }
+    body.wrDrag #wrSheet { transition: none; }
+    body.wrDrag #wrSheet iframe { pointer-events: none; }   /* a finger dragged over the piece still moves the sheet */
+    #wrSheet .wrBar { flex: none; position: relative; display: flex; align-items: center; gap: 4px; height: 48px; padding: 0 6px 0 16px; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+    #wrSheet .wrBar::before { content: ''; position: absolute; left: calc(50% - 22px); top: 6px; width: 44px; height: 5px; border-radius: var(--r-xs); background: var(--rule); }
+    #wrSheet .wrName { flex: 1; min-width: 0; padding-top: 6px; font: 600 15px var(--head); color: var(--ink); }
+    #wrSheet .wrBar button { flex: none; width: 40px; height: 40px; margin-top: 6px; padding: 0; border: 0; background: none; color: var(--ink); font-size: 20px; line-height: 1; }
+    #wrSheet .wrBody { flex: 1; min-height: 0; padding-bottom: env(safe-area-inset-bottom); }
+    #wrSheet .wrBody iframe { display: block; width: 100%; height: 100%; border: 0; }
+    body.wrPeek #wrSheet .wrBody { visibility: hidden; }
+    #wrSheet .wrProbe { position: absolute; visibility: hidden; pointer-events: none; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+    body.wrDock #app { height: calc(100dvh - var(--wrH)); }
+    body.wrDock :is(#gate, #playSheet, #side, #right, #backdrop, #seek) { bottom: var(--wrH) !important; }
+    body.wrDock #seek.half { top: min(42dvh, calc(100dvh - var(--wrH) - 300px)) !important; }
+    body.wrDock #problems { bottom: calc(var(--wrH) + 12px); }
+  }
+
   /* ---- Soft edges (settings: "soft edges"). The same colours, in any theme, with rounded corners and controls that
      are a faint fill rather than an outline. Where two parts of the reader meet, the seam is drawn the way two pieces
      of leather meet in a briefcase or a binder: a groove (the dividing line, deepened), the leather rising a little
