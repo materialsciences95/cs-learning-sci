@@ -28408,6 +28408,7 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
   // The page shown came from the copy kept here; the worker has since fetched a changed one.
   navigator.serviceWorker.addEventListener('message', (e) => { if (e.data?.type === 'page-updated') $('fresh').hidden = false; });
+  navigator.serviceWorker.controller?.postMessage({ type: 'reader-ready' });
 }
 $('fresh').onclick = () => location.reload();
 

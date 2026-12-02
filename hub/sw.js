@@ -116,6 +116,15 @@ self.addEventListener('fetch', (e) => {
   })());
 });
 
+// A refresh can finish while the reader is still loading its modules. Replay the
+// notice to that client once it can listen. Only keep ids from the last broadcast.
+let updatesWaiting = new Set();
+self.addEventListener('message', (e) => {
+  if (e.data?.type === 'reader-ready' && updatesWaiting.delete(e.source?.id)) {
+    e.source.postMessage({ type: 'page-updated' });
+  }
+});
+
 // Fetch a file from the server and keep it. If it differs from the copy that
 // was just served, tell the open pages.
 let refreshTail = Promise.resolve();
@@ -153,8 +162,11 @@ async function refreshOne(cache, key, held) {
     if (held && was && now && was !== now) {
       const before = new Uint8Array(await held.arrayBuffer()), after = new Uint8Array(await r.clone().arrayBuffer());
       if (held.headers.get('content-security-policy') !== r.headers.get('content-security-policy') ||
-          before.length !== after.length || before.some((b, i) => b !== after[i]))
-        for (const c of await self.clients.matchAll()) c.postMessage({ type: 'page-updated', path: key });
+          before.length !== after.length || before.some((b, i) => b !== after[i])) {
+        const readers = await self.clients.matchAll();
+        updatesWaiting = new Set(readers.map((c) => c.id));
+        for (const c of readers) c.postMessage({ type: 'page-updated', path: key });
+      }
     }
     return r;
   } finally { clearTimeout(timer); }
