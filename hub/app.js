@@ -10071,7 +10071,7 @@ const restLabel = () => (restOf().length ? `add the rest of ${restName()} · ${r
 function askRest(b) {
   if (!upNext().length) return queueRest('next');
   const n = restOf().length;
-  showTrackFly(b, [[`Before the queue: next, ${n === 1 ? 'it' : 'all ' + n}`, () => queueRest('next')], [`After the queue: last`, () => queueRest('last')]]);
+  showTrackFly(b, () => [[`Before the queue: next, ${n === 1 ? 'it' : 'all ' + n}`, () => queueRest('next')], [`After the queue: last`, () => queueRest('last')]]);
 }
 // Move a line of the queue: one place up or down (-1, 1), or to its top (next to play) or its bottom; never above what
 // is playing, which goes on playing.
@@ -10686,7 +10686,7 @@ function askPlay(path, how) {
   stay.onclick = closeAsk;
   go.onclick = () => { closeAsk(); playPath(path, how); };
   row.append(stay);
-  if (!same && !queued(path)) {
+  if (!same && !(isVideo(path) ? vqueue.includes(path) : queued(path))) {
     const later = el('button', '', 'Add to queue');
     later.onclick = () => { closeAsk(); toggleQueue(path); };
     row.append(later);
@@ -10792,7 +10792,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) sayHe
 addEventListener('pageshow', wake);
 addEventListener('focus', wake);
 addEventListener('pagehide', () => sayHeard(true));
-// A sound or video file reached its end. One that ends well before its length (WebKit, when loading stalls or the
+// A track reached its end. One that ends well before its length (WebKit, when loading stalls or the
 // length was guessed wrong) goes on from where it stopped, on the same element, with nothing awaited (js/queue.js,
 // cutShort; 2 December 2026, asked: "some tracks cutting short and skipping to the next randomly").
 let shortAt = { path: '', tried: [] };
@@ -11183,7 +11183,7 @@ function queueRows(where) {
       }
       const more = iconBtn('more', 'Play next, to the top, to the bottom', 'q mv more');
       more.setAttribute('aria-haspopup', 'menu');
-      more.onclick = (e) => { e.stopPropagation(); showTrackFly(more, [['Play next', () => playNext(p), isNext(p)], ['To the top of the queue', () => moveQueue(p, 'top'), first], ['To the bottom of the queue', () => moveQueue(p, 'bottom'), last]]); };
+      more.onclick = (e) => { e.stopPropagation(); showTrackFly(more, () => [['Play next', () => playNext(p), isNext(p)], ['To the top of the queue', () => moveQueue(p, 'top'), first], ['To the bottom of the queue', () => moveQueue(p, 'bottom'), last]]); };
       moves.append(more);
       row.append(moves);
     }
