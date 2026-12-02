@@ -23,7 +23,7 @@ const hub = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // 2026); heic: HEIC made a JPEG or a looping GIF (2 December 2026). A name with no test/<name>.mjs on this branch is
 // passed over, so one list serves every line of the repository.
 const UNITS = ['anchors', 'links', 'thumbs', 'memo', 'sheets', 'copy', 'stamps', 'pictures', 'hypothesis', 'aiff',
-  'autokeep', 'affirm', 'collections', 'carry', 'scan', 'scale', 'find', 'organize', 'heic'].filter((n) => existsSync(join(hub, 'test', `${n}.mjs`)));
+  'autokeep', 'affirm', 'collections', 'carry', 'scan', 'scale', 'find', 'organize', 'heic', 'outbox'].filter((n) => existsSync(join(hub, 'test', `${n}.mjs`)));
 
 // The page's own scripts: a syntax error in one is a blank reader, and nothing above would see it.
 const PAGE = ['app.js', 'local.js', 'sw.js', 'vault.js', 'trust.js', ...readdirSync(join(hub, 'js')).filter((f) => f.endsWith('.js')).map((f) => `js/${f}`)];

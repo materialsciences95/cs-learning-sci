@@ -1,3 +1,24 @@
+## A file that cannot be read no longer holds back every upload after it (2 December 2026, asked; `REVIEW.md` 250)
+
+Asked: new uploads from the installed reader on the hub computer did not seem to reach other devices, and "“All I want for Christmas is you jazz guitar cover.md”, added on this device, cannot be read from its storage (NotFoundError …)" had been said for a week.
+
+- [x] Cause: `flush` stopped the whole outbox at a file whose Blob would not read (`break`), so everything added after it waited on that device for good. Now such a file is held and the rest is sent, but for what needs it (`hub/js/outbox.js`: `nextToSend`, `waitsFor`, `heldSays`; `flush` in `app.js`)
+- [x] The Blob is tried before sending on every browser (outside WebKit an unreadable one failed in `fetch` and looked like the hub being away); an entry sent is taken out by itself, not by its place
+- [x] The warning, pressed, opens a dialog (asked): a line for each file with Re-upload…, Re-create… (text files), Leave it (waits quietly, the warning cleared, `op.quiet`) and Discard; the warning goes when nothing is left to say (`openHeld`, `heldActions`, `toSay`, `swapWarning`)
+- [x] WebKit: a picked or dropped file is stored as a Blob of its bytes, not as the `File` (`bytesToKeep` in `addFiles` and `holdUpload`), as kept copies already were: the likely cause of the lost bytes, not proven
+- [x] Checked: `npm run test:outbox` (new; in `quicktest`, `package.json` with its `:win` twin, CI), `npm run quicktest`, `test:shell`, `test:kept`; `test:offline` part `unreadable` (new; fails as Safari on the code before) and parts `added`, `heldup`, `merged`, `edited`
+- [ ] Not seen in real Safari or the installed app on the Mac (the check's stand-in is not WebKit's own lost Blob), on the iPhone or on Windows; the whole browser suite not run
+- [ ] The user's stuck file: discard it from the installed app on the hub computer (Safari's tabs and the installed app keep separate storage) and add it again; the files behind it go by themselves once this is loaded
+
+## The quick tests: one fast command for small and mid-size changes (1 December 2026, asked)
+
+Asked: a separate, much faster and more concise set of tests to run for most small to mid-size features, beside the compartmentalized scripts (`test:<name>`), not replacing them.
+
+- [x] `npm run quicktest` (`quicktest:win` the same), `hub/test/quick.mjs`: the fifteen checks that need no server and no browser (`anchors`, `links`, `thumbs`, `memo`, `sheets`, `copy`, `stamps`, `pictures`, `aiff`, `autokeep`, `affirm`, `collections`, `carry`, `scan`, `scale`), run side by side, plus `node --check` on every script the page loads (`app.js`, `local.js`, `sw.js`, `vault.js`, `trust.js`, `js/*.js`), which none of the others would catch. One line each, a failing one's output in full, exit 1 on any failure; names after it run only those that start so. About 0.4 s here, against minutes for the browser suite.
+- [x] Left out on purpose, said at the top of the file: the server (`npm test`), the browser suite, `test:offline`, `test:playback`, `test:versions`, `test:suite`, `test:capture` (~30 s, stand-ins) and `test/service-worker.mjs` (fails without this change: it wants `/vendor/marginalia/manifest.json`). CI is unchanged: it still runs each script on its own.
+- [x] Checked: all 38 pass on Linux with the installed engine 0.10.2; a syntax error put in a scratch `js/` file fails it and names the file; a name filter runs only those.
+- [ ] A new check that needs neither server nor browser goes in `UNITS` in `test/quick.mjs` as well as in `package.json` and CI.
+- [ ] Not tried on Windows or macOS (plain Node, no shell: expected to be the same). A quick slice of the browser suite (the server built, a few checks by name) is a possible next step; not done, as the server could not be built here (no mbedTLS).
 ## HEIC photos made a JPEG, or a looping GIF when they move, as they are added (2 December 2026, asked; `REVIEW.md` 249)
 
 KA: "make all HEICs import as GIF"; on the question, "GIF for moving, JPEG for still".

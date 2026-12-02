@@ -629,6 +629,13 @@
      read as one thing lying over another (REVIEW.md 131). The player's line (#mini) and the notices stay. */
   #side > #settings:not([hidden]) { flex: 1 1 auto; min-height: 0; max-height: none; margin-bottom: 0; }
   #side:has(> #settings:not([hidden])) > :is(#findWrap, #found, #pickBar, #tree, #tocGrip, #tocLabel, #toc) { display: none; }
+  /* The files added here that cannot be read (openHeld in app.js; REVIEW.md 250). */
+  .heldList { display: flex; flex-direction: column; gap: var(--sp-5); margin: var(--sp-5) 0; }
+  .heldRow { border: 1px solid var(--rule); border-radius: var(--r-box); padding: var(--sp-4) var(--sp-5); }
+  .heldRow .sub { font-size: var(--fs-s); word-break: break-word; }
+  .heldRow .acts { display: flex; flex-wrap: wrap; gap: var(--sp-3); margin-top: var(--sp-4); }
+  .heldRow textarea { width: 100%; box-sizing: border-box; margin-top: var(--sp-4); font: inherit; }
+  .heldRow .say { margin-top: var(--sp-3); }
   #netBrief { display: block; margin: 0 10px 8px 0; padding: 0; border: 0; text-align: left; color: var(--bad); font-size: 13px; }
   #netBrief[hidden], #settings:not([hidden]) ~ #netBrief { display: none; }
   /* Make a tag, add files, upload a folder: at the end of the first line of the file list (see renderTree). */
