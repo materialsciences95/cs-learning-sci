@@ -1,7 +1,7 @@
 // The search's terms (hub/js/find.js) in Node: cut at commas, each found as a string or as keywords, every term or any.
 // The same cases are asked of the server by the contract (server-cpp/test/contract.sh, "search: …").
 //   node test/find.mjs
-import { parse, found, termIn, wordAt, where, lineShows, markupAway, fold, TERMS_MOST, QUERY_MOST } from '../js/find.js';
+import { parse, found, which, termIn, wordAt, where, lineShows, markupAway, fold, TERMS_MOST, QUERY_MOST } from '../js/find.js';
 let n = 0, bad = 0;
 const check = (ok, what) => { n++; if (!ok) { bad++; console.log('FAIL  ' + what); } };
 const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -46,6 +46,11 @@ check(parse('a'.repeat(QUERY_MOST) + 'bcd')[0].text.length === QUERY_MOST, `what
   check(markupAway('<SCRIPT>var x = "leader"</Script><p>raft</p>').trim() === 'raft' && markupAway('a <b unclosed').trim() === 'a', '  a script in capitals; a tag never closed');
   const big = '<p>' + 'word '.repeat(400000) + '</p>', before = process.memoryUsage().heapUsed, a3 = markupAway(big), grew = process.memoryUsage().heapUsed - before;
   check(a3.length === big.length && grew < big.length * 6, `  a 2 MB page made without an array of its characters (${Math.round(grew / 1e6)} MB more, for ${Math.round(big.length / 1e6)} MB)`);
+}
+{
+  const t3 = parse('raft, leader election, paxos');
+  check(eq(which(t3, 'Raft and Paxos'), [0, 2]) && eq(which(t3, 'the election of a leader'), [1]) && eq(which(t3, 'nothing'), []) && eq(which([], 'raft'), []), 'which terms a text holds, by their places (for putting what holds the most terms first)');
+  check(which(t3, 'raft paxos').length > which(t3, 'raft raft raft').length && found(t3, 'raft raft raft', true) === found(t3, 'raft', true), '  two terms at once count above one term found many times');
 }
 console.log(`${n - bad} of ${n} checks passed`);
 process.exit(bad ? 1 : 0);

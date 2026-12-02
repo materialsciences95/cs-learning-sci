@@ -4954,6 +4954,26 @@ static http::Response answer(http::Request &req) {
       }
       return http::error(404, "no such file");
     }
+    // HEIC pictures made into a JPEG or a looping GIF on the device as they are added (hub/js/heic.js; 2 December
+    // 2026, asked; REVIEW.md 249): libheif (libheif-js, LGPL-3.0: its WebAssembly build, the binary inside the module)
+    // and gifenc (MIT), and the hub's own worker that runs them. These three files by name and nothing else of the
+    // packages, from node_modules or from a copy beside the page (vendor/heic/). The worker runs under the policy its
+    // own file is sent with: it imports from here, compiles the WebAssembly, and fetches nothing.
+    if (starts_with(p, "/vendor/heic/")) {
+      static const std::pair<const char *, const char *> HEIC[] = {
+          {"worker.mjs", "js/heic-worker.mjs"},
+          {"libheif.mjs", "node_modules/libheif-js/libheif-wasm/libheif-bundle.mjs"},
+          {"gifenc.mjs", "node_modules/gifenc/dist/gifenc.esm.js"}};
+      const string name = p.substr(13);
+      for (const auto &f : HEIC) {
+        if (name != f.first) continue;
+        const string beside = WWW + "/vendor/heic/" + name;
+        http::Response r = asset_response(is_file(beside) && name != "worker.mjs" ? beside : WWW + "/" + f.second, "text/javascript");
+        if (name == "worker.mjs") r.extra += "Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'none'\r\n";
+        return r;
+      }
+      return http::error(404, "no such file");
+    }
   }
 
   // A page on another website must not be able to use what is here. Browsers

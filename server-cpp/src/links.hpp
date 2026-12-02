@@ -68,7 +68,8 @@ inline const char *kind_of(const std::string &url) {
   auto among = [&](std::initializer_list<const char *> list) { for (const char *x : list) if (ext == x) return true; return false; };
   // The kinds of file a browser shows or plays by itself. Anything else is a page: only an address that is
   // the media itself (a direct address) becomes a card, and a page is never drawn as a picture or played.
-  if (among({".jpg", ".jpeg", ".jfif", ".pjpeg", ".png", ".apng", ".gif", ".webp", ".avif", ".bmp", ".svg", ".ico"})) return "image";
+  // HEIC (an iPhone's photos; 1 December 2026, asked) is a picture: Safari draws it, other browsers say so in the card.
+  if (among({".jpg", ".jpeg", ".jfif", ".pjpeg", ".png", ".apng", ".gif", ".webp", ".avif", ".bmp", ".svg", ".ico", ".heic", ".heif"})) return "image";
   if (among({".mp4", ".m4v", ".webm", ".mov", ".ogv", ".mkv"})) return "video";
   if (among({".mp3", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".wav", ".flac", ".weba"})) return "audio";
   // Some hosts say the kind in the question instead: "…/media/abc?format=jpg", "…/photo?fm=webp", "…/videoplayback?…&mime=audio%2Fwebm".
@@ -77,7 +78,7 @@ inline const char *kind_of(const std::string &url) {
       if (rest[at - 1] != '?' && rest[at - 1] != '&') continue;   // the whole name, not the end of another
       const size_t from = at + std::string(key).size();
       const std::string value = rest.substr(from, rest.find_first_of("&#", from) - from);
-      for (const char *f : {"jpg", "jpeg", "png", "webp", "gif", "avif"}) if (value == f) return "image";
+      for (const char *f : {"jpg", "jpeg", "png", "webp", "gif", "avif", "heic", "heif"}) if (value == f) return "image";
       for (const char *f : {"mp4", "webm"}) if (value == f) return "video";
     }
   }
@@ -100,7 +101,7 @@ inline const char *kind_of(const std::string &url) {
   };
   if (holds({".mp4", ".m4v", ".webm", ".mov", ".ogv", ".mkv"})) return "video";
   if (holds({".mp3", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".wav", ".flac", ".weba"})) return "audio";
-  if (holds({".jpg", ".jpeg", ".jfif", ".png", ".apng", ".gif", ".webp", ".avif", ".bmp"})) return "image";
+  if (holds({".jpg", ".jpeg", ".jfif", ".png", ".apng", ".gif", ".webp", ".avif", ".bmp", ".heic", ".heif"})) return "image";
   return "page";
 }
 inline bool is_https(const std::string &url) { return url.compare(0, 8, "https://") == 0 && url.size() > 8 && url.size() <= 4000; }
@@ -419,6 +420,7 @@ tr[hidden]{display:none}
 .thumb.playing a,.thumb.playing .play{display:none}
 .thumb b{position:absolute;left:0;right:0;bottom:0;padding:3px 5px;background:color-mix(in srgb,var(--paper) 88%,transparent);font-size:11px;font-weight:400;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .thumb i{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:600 12px/1 inherit;color:var(--muted);font-style:normal}
+.thumb i.gone{padding:0 8px 24px;text-align:center;line-height:1.3}.stage i.gone{display:block;padding:40px 16px;color:var(--muted);font-style:normal}
 .thumb u{position:absolute;top:4px;left:4px;padding:1px 5px;background:color-mix(in srgb,var(--paper) 88%,transparent);color:var(--ink);font-size:10px;text-decoration:none}
 table{width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed}
 td,th{border:1px solid var(--rule);padding:5px 8px;text-align:left;vertical-align:top;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -519,6 +521,23 @@ for (const m of grid ? grid.querySelectorAll('img, video') : []) {
   m.addEventListener('loadedmetadata', () => shape(m));
   if (m.complete) shape(m);
   if (m.tagName === 'VIDEO') seen.observe(m);
+}
+// A picture this browser cannot draw, or cannot have (1 December 2026, asked: a saved item whose "mediaUrl" is a
+// .heic): its card says so in its place rather than showing a broken picture. A HEIC is drawn by Safari (an iPhone's
+// own format) and by no other browser; its card and its viewer still open, with the addresses to its page.
+const unshown = (m) => {
+  if (m.dataset.gone) return;
+  m.dataset.gone = '1';
+  const heic = /\.hei[cf]([?#:]|$)/i.test(m.getAttribute('src') || '');
+  const i = document.createElement('i');
+  i.className = 'gone';
+  i.textContent = heic ? 'HEIC picture: Safari shows it' : 'picture not reachable';
+  i.title = heic ? 'This browser does not draw HEIC pictures (Safari does): the addresses under the card open it' : 'The site did not send this picture';
+  m.replaceWith(i);
+};
+for (const m of document.querySelectorAll('.thumb img, .stage img')) {
+  m.addEventListener('error', () => unshown(m), { once: true });
+  if (m.complete && !m.naturalWidth && m.getAttribute('src')) unshown(m);
 }
 // Playing a video in its card. What to play is what the card's viewer would
 // play, so the viewer's own players are asked: the address, whether it loops,

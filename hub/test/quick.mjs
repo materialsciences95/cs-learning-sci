@@ -11,7 +11,7 @@
 // `test:versions`), the suite's certificates (`test:suite`) and page capture beside the hub (`test:capture`, ~30 s).
 // CI runs all of them on a pull request.
 import { spawn } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -19,8 +19,11 @@ const hub = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 // The checks of hub/js's modules and of the page's stylesheet, each its own `npm run test:<name>` too. A new one that
 // needs neither server nor browser belongs here as well as in package.json and CI.
-const UNITS = ['anchors', 'links', 'thumbs', 'memo', 'sheets', 'copy', 'stamps', 'pictures', 'aiff',
-  'autokeep', 'affirm', 'collections', 'carry', 'scan', 'scale', 'outbox'];
+// find, organize: the search's terms and Organize's table (several terms ranked by how many a file holds, 1 December
+// 2026); heic: HEIC made a JPEG or a looping GIF (2 December 2026). A name with no test/<name>.mjs on this branch is
+// passed over, so one list serves every line of the repository.
+const UNITS = ['anchors', 'links', 'thumbs', 'memo', 'sheets', 'copy', 'stamps', 'pictures', 'hypothesis', 'aiff',
+  'autokeep', 'affirm', 'collections', 'carry', 'scan', 'scale', 'find', 'organize', 'heic', 'outbox'].filter((n) => existsSync(join(hub, 'test', `${n}.mjs`)));
 
 // The page's own scripts: a syntax error in one is a blank reader, and nothing above would see it.
 const PAGE = ['app.js', 'local.js', 'sw.js', 'vault.js', 'trust.js', ...readdirSync(join(hub, 'js')).filter((f) => f.endsWith('.js')).map((f) => `js/${f}`)];
