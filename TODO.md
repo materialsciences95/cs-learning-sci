@@ -1,15 +1,5 @@
 # Hub — to do
 
-## The quick tests: one fast command for small and mid-size changes (1 December 2026, asked)
-
-Asked: a separate, much faster and more concise set of tests to run for most small to mid-size features, beside the compartmentalized scripts (`test:<name>`), not replacing them.
-
-- [x] `npm run quicktest` (`quicktest:win` the same), `hub/test/quick.mjs`: the sixteen checks that need no server and no browser (`anchors`, `links`, `thumbs`, `memo`, `sheets`, `copy`, `stamps`, `pictures`, `hypothesis`, `aiff`, `autokeep`, `affirm`, `collections`, `carry`, `scan`, `scale`), run side by side, plus `node --check` on every script the page loads (`app.js`, `local.js`, `sw.js`, `vault.js`, `trust.js`, `js/*.js`), which none of the others would catch. One line each, a failing one's output in full, exit 1 on any failure; names after it run only those that start so. About 0.4 s here, against minutes for the browser suite.
-- [x] Left out on purpose, said at the top of the file: the server (`npm test`), the browser suite, `test:offline`, `test:playback`, `test:versions`, `test:suite`, `test:capture` (~30 s, stand-ins) and `test/service-worker.mjs` (fails without this change: it wants `/vendor/marginalia/manifest.json`, see "Import from Hypothesis" below). CI is unchanged: it still runs each script on its own.
-- [x] Checked: all 38 pass on Linux with the installed engine 0.10.2; a syntax error put in a scratch `js/` file fails it and names the file; a name filter runs only those.
-- [ ] A new check that needs neither server nor browser goes in `UNITS` in `test/quick.mjs` as well as in `package.json` and CI.
-- [ ] Not tried on Windows or macOS (plain Node, no shell: expected to be the same). A quick slice of the browser suite (the server built, a few checks by name) is a possible next step; not done, as the server could not be built here (no mbedTLS).
-
 ## Import from Hypothesis (28 November 2026, asked; `REVIEW.md` 154)
 
 Asked: read and annotate a course site (AlgoMonster's lessons) with Hypothesis (hypothes.is) in the browser, then bring the highlights and notes into the hub. Chosen with the user over framing the live site (the page's policy, and the 21 October decision against embedding sites) and over growing the browser extension: Hypothesis's own export file, picked by hand, put on the copies of the pages saved here by page capture (`klyle-11/ig-rb-ext`), which writes `<!-- Saved from: <address> -->` at the top of each page it saves. Nothing is fetched from Hypothesis, and nothing new can write into the hub.
