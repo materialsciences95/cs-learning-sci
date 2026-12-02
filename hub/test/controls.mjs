@@ -38,7 +38,8 @@ check(/<div id="mTabs" hidden role="group" aria-label="Open tabs"><div class="mT
 const tabs = fn('paintMTabs');
 check(/tabs\.map\(\(t\) =>/.test(tabs) && /'mTab' \+ \(t === p\.active \? ' cur' : ''\)/.test(tabs) && /b\.type = 'button'/.test(tabs), 'a button for every open tab, the one in front marked');
 check(/many = tabs\.length > 1/.test(tabs) && /n\.textContent = tabs\.length/.test(tabs), 'the count is how many are open, shown with two or more');
-check(/rail\.scrollLeft =/.test(tabs), 'the tab in front is brought into sight');
+check(/rail\.scrollLeft = to/.test(tabs) && /Math\.abs\(rail\.scrollLeft - to\) > 1/.test(tabs), 'the tab in front is brought into sight, scrolled only when it moves');
+check(/root\.addEventListener\('scroll', \(e\) => \{ if \(e\.target\?\.closest\?\.\('#mTabs'\)\) return;/.test(app), 'the strip sliding does not close the link flyout');
 check(/paintMTabs\(\);\n\}/.test(fn('paintPhoneBar') + '\n}'), 'drawn with the phone\'s bar (renderTabs and chrome draw that)');
 check(/goToTab\(pane, b\.dataset\.tab\)/.test(app) && /\$\('mTabN'\)\.onclick = \(\) =>[\s\S]{0,200}showPageMenu/.test(app), 'a tab pressed comes in front; the count lists them all');
 check(/BAR_HOME = \['mBack', 'mFiles', 'mHead', 'mTabs',/.test(app), 'the strip goes back beside the title when the quick row gives the buttons back');

@@ -8925,7 +8925,7 @@ function bindInternalLinks(root, context = {}) {
     const link = internalLinkAt(e.target, context); if (!link) return;
     e.preventDefault(); e.stopImmediatePropagation(); closeLinkFly(); link.go('tab');
   }, true);
-  root.addEventListener('scroll', () => { cancel(); closeLinkFly(); }, { capture: true, passive: true });
+  root.addEventListener('scroll', (e) => { if (e.target?.closest?.('#mTabs')) return; cancel(); closeLinkFly(); }, { capture: true, passive: true });   // the phone's tab strip sliding (paintMTabs) is not the page moving under the flyout
   root.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && linkFly && !linkFly.hidden) {
       const a = linkAnchor; closeLinkFly(); a?.focus(); e.preventDefault(); e.stopImmediatePropagation();
@@ -18980,7 +18980,10 @@ function paintMTabs() {
   // The tab in front into sight, once the bar is laid out (it may have just moved into the note box); not again while
   // the strip is the same and slid by hand.
   const cur = rail.querySelector('.mTab.cur');
-  if (cur && fresh) requestAnimationFrame(() => requestAnimationFrame(() => { rail.scrollLeft = Math.max(0, cur.offsetLeft - (rail.clientWidth - cur.offsetWidth) / 2); }));
+  if (cur && fresh) requestAnimationFrame(() => requestAnimationFrame(() => {
+    const to = Math.round(Math.min(rail.scrollWidth - rail.clientWidth, Math.max(0, cur.offsetLeft - (rail.clientWidth - cur.offsetWidth) / 2)));
+    if (Math.abs(rail.scrollLeft - to) > 1) rail.scrollLeft = to;   // only when it moves: a scroll is an event others listen for
+  }));
 }
 addEventListener('resize', () => { const r = $('mTabs').querySelector('.mTabsRail'); r.dataset.key = ''; if (phone.matches) paintMTabs(); });
 {
