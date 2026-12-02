@@ -23,7 +23,7 @@ const hub = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const UNITS = ['anchors', 'links', 'thumbs', 'memo', 'sheets', 'copy', 'stamps', 'pictures', 'hypothesis', 'aiff',
   'autokeep', 'affirm', 'collections', 'carry', 'scan', 'scale', 'find', 'formats', 'kept', 'keys', 'kinds', 'lines',
   'meta', 'moveover', 'names', 'organize', 'pagemd', 'rename', 'rules', 'service-worker', 'shell', 'sync', 'tags',
-  'tagsuggest', 'uploads', 'writings', 'phonebar', 'heic', 'outbox', 'wrsheet', 'wake']
+  'tagsuggest', 'uploads', 'writings', 'phonebar', 'margins', 'heic', 'outbox', 'wrsheet', 'playertab', 'queue', 'wake']
   .filter((name) => existsSync(join(hub, 'test', `${name}.mjs`)));
 
 // The page's own scripts: a syntax error in one is a blank reader, and nothing above would see it.

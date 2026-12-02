@@ -5482,7 +5482,7 @@ async function refreshOff(name, userAgent) {
   }
 }
 // Back in front (2 December 2026, asked: updates on the hub's own computer that the other devices did not show; wakeUp
-// in app.js, js/wake.js; REVIEW.md 253). The live line is cut, as a phone's web app asleep in the background misses
+// in app.js, js/wake.js; REVIEW.md 254). The live line is cut, as a phone's web app asleep in the background misses
 // what it said; a file written on the hub meanwhile is shown once the page comes back in front after more than a
 // glance away, the page not loaded again and nothing pressed. A glance away takes nothing.
 async function wakeOff(name, userAgent) {

@@ -1,4 +1,4 @@
-## Other devices catch up when the reader comes back in front (2 December 2026, asked; `REVIEW.md` 253)
+## Other devices catch up when the reader comes back in front (2 December 2026, asked; `REVIEW.md` 254)
 
 Asked: "some updates are on the PWA on the computer the hub runs from but not the other devices". A phone's web app woken from the background missed what the live line said while it slept, and never asked whether a newer reader was ready.
 
@@ -8,6 +8,22 @@ Asked: "some updates are on the PWA on the computer the hub runs from but not th
 - [x] `test:offline` part `wake` (phone, iPhone user agent).
 - [ ] Seen on the iPhone: a file added on the hub computer shows on the phone after switching back to the app, and a new reader offers "a newer version is ready" without closing the app.
 - [ ] A browser check that `'check'` finds a changed page file and shows `#fresh`.
+
+## Margins on a page of things: the Music page, the inbox, home (2 December 2026, asked; `REVIEW.md` 253)
+
+Asked: "Realizing pages like the music page, inbox and home need margins on the left and right - they will feel more digestable and less visually overwhelming which will help navigate the huge libraries", then "And appropriately measure them for a mobile, they may not be the same for the phone PWA".
+
+- [x] Measured first, in Chromium on a scratch hub with a big library (180 tracks, 40 pictures, 279 files in the inbox), at 1440, 1920 and 2560 px wide, a tablet (820) and phones of 375, 390 and 430 px. On a computer every page of things was up to 72em with a 16 px gutter (`REVIEW.md` 79): on a 1440 laptop (a pane of 890 px between the list and the notes) the cards and tables filled 858 of the 890 px, where a document there has 85 px at each side; at 1920, 1296 px with 37 px at each side. On every phone, 16 px.
+- [x] A computer (`@media (min-width: 761px)` in `hub/index.html`): a page of things (`.md:has(:is(.library, .browse, .thumbs, .accList, .tagList, .collWrap))`) is a column of 60em, half as wide again as the reading measure and following the text size (1080 px at the usual 18), centred, with a gutter of `clamp(16px, 6%, 96px)` at each side: 6% of the pane, 16 px at the least (a narrow pane, as a phone), 96 at the most. Measured: 1440, 783 px with 53 at each side; 1920, 1080 px centred with 145; 2560, 1080 px centred. Its paragraphs keep 40em; the front page's boxes and pictures over its title (`.latestRow`, `.frontPics`) take the same 60em.
+- [x] `.collWrap` (the box `collectionTable` puts every table of things in) joined the list: a Kind's, a tag's or a collection's page shown as a table was at the reading width (720 px, 32 px gutter), unlike the same page as cards and unlike the Music page's table. Every page of things is now one width, whatever it is shown as. `collectionTable` is the one place `.collWrap` is made, and only pages of things draw it, so a document never matches.
+- [x] The gutter is one variable, `--page-side`, read only by `.scroller`'s padding (`padding: 0 var(--page-side, 32px)`, a document's 32 px as before); a page of things sets the variable, never the padding itself. A phone on its side sets its padding itself (`max(16px, env(safe-area-inset-*))`), which now wins on a page of things too. Measured with a notched iPhone's safe areas emulated (47 px at each side, Chromium's `Emulation.setSafeAreaInsetsOverride`): the Music page, the inbox and the front page had 16 px, under the camera's cut-out (the computer's rule set the padding and outweighed it), and now have 47, as a document had.
+- [x] A phone, measured for it rather than given the computer's margins: 16 px on a standard iPhone (375 to 402 px wide), as before and as iOS lays out its own apps there; 20 px on a page of things from 414 px wide (the Plus and Pro Max sizes, where iOS uses 20): `@media (min-width: 414px) and (max-width: 760px)`. The width is what a phone is short of, so nothing more. A document on a phone is unchanged (16 px).
+- [x] What the narrower column showed up: the Studio's tile among the Kinds on the front page cut its own name ("Stu…") in a 173 px tile; its words ("songs, ideas") give way first now (`.kindTile.studioTile`).
+- [x] `npm run test:margins` (`hub/test/margins.mjs`, no server, no browser; in `quicktest` and CI): one list of what a page of things holds in every rule, `.collWrap` made only by `collectionTable`, the gutter only through `--page-side`, the computer's clamp and column, the phone's 16 and 20, the safe areas on its side, the Studio's tile, the inbox counting its cards across from the column (`inboxCols`). It fails 9 of its checks on the stylesheet before this.
+- [x] Checked: `npm run quicktest`, 81 of 81; the browser suite's checks of the pages this reaches, once: "starts", "file list", "front page", "front pictures", "collections", "front page panels", "tag views", all pass; pictures before and after (`docs/ux-context/library-margins/`; full size in the project's `library-margins/`).
+- [x] The CI step for `test:margins` was first named with ": " in it, which made `.github/workflows/ci.yml` invalid YAML: GitHub made a failed run named after the file for each push and none for the pull request. Renamed; the file read back with PyYAML. A step's name with a colon and a space in it needs quotes.
+- [ ] Not seen on the iPhone or in WebKit: Chromium at the phones' sizes only, and the safe areas emulated. Say so until it has been.
+- [ ] Left as it was, to be decided: a document on a large phone keeps 16 px (iOS would give it 20); the Move over page and a sheet's notes keep the reading width (they are read more than browsed).
 
 ## Writings as a sheet from the foot of a phone's screen (2 December 2026, asked; `REVIEW.md` 252)
 
@@ -51,6 +67,40 @@ Asked: new uploads from the installed reader on the hub computer did not seem to
 - [x] Checked: `npm run test:outbox` (new; in `quicktest`, `package.json` with its `:win` twin, CI), `npm run quicktest`, `test:shell`, `test:kept`; `test:offline` part `unreadable` (new; fails as Safari on the code before) and parts `added`, `heldup`, `merged`, `edited`
 - [ ] Not seen in real Safari or the installed app on the Mac (the check's stand-in is not WebKit's own lost Blob), on the iPhone or on Windows; the whole browser suite not run
 - [ ] The user's stuck file: discard it from the installed app on the hub computer (Safari's tabs and the installed app keep separate storage) and add it again; the files behind it go by themselves once this is loaded
+
+## Tracks cut short on a phone; the read-ahead of the track starting (2 December 2026, asked)
+
+Asked, after PR 121: "Wheres the queue or play history on mobile? And songs still only play one at a time, some tracks cutting short and skipping to the next randomly".
+
+- [x] A track that ends well before its length (more than `CUT_SHORT`, 2 s, from it) goes on from where it stopped, on the same element, nothing awaited (so it holds out of sight on an iPhone), instead of the next track beginning: `ended` in `app.js`, `cutShort` in `hub/js/queue.js`. Twice at most for a track, and not again within a second of the same place (where a file whose length was guessed long really ends). Said in the console (`[hub] "…" ended at … s of … s`). Why: WebKit can end a file early when its loading stalls or its length is guessed wrong; this is a likely cause, not one seen on the device.
+- [x] `notePlayed` (PR 121) stored the queue through `saveQueue`, which read ahead "the next track" while the old one was still playing: that was the track starting itself, a second whole copy of it in memory on an iPhone (`keptBlob` reads a kept file whole there). It now stores without reading ahead (`storeQueue`); `playTrack` reads what follows once the track has begun, as before.
+- [x] `npm run test:queue` (50 checks: six for `cutShort`), in `npm run quicktest`.
+- [ ] The queue on a phone is where it was: the player's sheet (the name of what is playing at the foot of the file list, or the music button on the note box), under the controls; the file list's foot also lists it ("Up next"). A phone running the copy of the page it kept shows the old queue until "a newer version is ready" is taken, and the hub's computer must have `main` pulled. Not changed here: asked the user what they see.
+- [ ] "Songs only play one at a time": not clear yet (stops after one track out of sight, or a press asking "Play this instead?"); asked. Not seen on the iPhone; the browser suites not run here (no mbedTLS 3 in this container).
+
+## The queue as a history: played above, what is playing in the middle, the queue below (2 December 2026, asked)
+
+Asked: "Queued tracks that are listened should go above in history, so its a list with the currently playing in the middle, and user can go back and start from an earlier place in the history and the queue will replay, but dont keep tracks in the queue the way they do now".
+
+- [x] One list, each track once, read around what is playing (`hub/js/queue.js`, nothing of the reader in it; `upNext`, `queued`, `notePlayed`, `stepTo` in `app.js`). A track that begins goes in right after the one that was playing, which slides up into the history; one pressed further down the queue is lifted to there, so nothing queued is skipped; a track picked from the library that was heard before leaves the history and plays next.
+- [x] The history is drawn faint above what is playing (`.track.past`), with × to take a line out; a press on it goes back there (`{ back: true }`), and everything after it plays again in order. Previous walks up the history the same way. Up, down and the ⋯ menu are on the queued lines only; "to the top" is next to play, never above what is playing.
+- [x] With nothing queued after what is playing, the player goes on through the library from the track after it (as with nothing queued at all), each track joining the list as it begins.
+- [x] Repeat (then asked: "if repeat (not one song repeat, general repeat), the queue loops to the top at the end"): with repeat "all" and a queue the user made (`made`: something queued, a folder played, "add the rest", a shuffle; off again when cleared), the end of the queue goes round to the top of the list, the history first. With repeat off, or a list of tracks only played from the library, the library goes on (and stops at its end with repeat off).
+- [x] "Add the rest of <folder>" (then asked: "Always show … that will insert above or below the current queue"): always under the queue while a track of a folder plays, off when nothing follows it there; pressed with something queued, it asks "Before the queue" (straight after what is playing, the folder's tracks queued already lifted with them) or "After the queue" (at the end, those queued already left where they are); with nothing queued it adds them at once. The shuffle button's flyout has the same two (`askRest`, `queueRest(where)` in `app.js`).
+- [x] Shuffle mixes only what is queued (the history and what is playing stay); off puts it back. Playing a folder keeps the history above it. The history is kept to 50 (`HISTORY_MAX`). The sidebar's list scrolls what is playing to its middle. "clear" empties the whole list, history too (undo as before).
+- [x] Adding the track that is open and ready (paused) puts it at its place, first, what was queued after it.
+- [x] `npm run test:queue` (44 checks), in `npm run quicktest` and CI. `test/playback.mjs` and `test/browser.mjs` ("shuffle and clear") brought to the new rules: the queue's lines are found by their picture (`.qart`), what is playing has no move buttons, "to the top" is after what is playing, the open track goes first, "add the rest" always there and asking before or after.
+- [ ] The browser suites were not run here (the server did not build in this container: it needs mbedTLS 3); CI runs them on the pull request. Not seen on the iPhone.
+
+## The player's page opens once, behind what is read (2 December 2026, asked)
+
+Asked: "Playing a song should always automatically open the song playback/queue page in a new tab", then "any new songs picked after that, switching to next song, etc shouldnt auto open it, when it opens it can just open in the background, not switch to the page".
+
+- [x] The first time music plays in a visit (the player's `play` event: a track's line, the player's play button, a folder's play, a track made ready at the start and then played), the player's page (the track's own page: the player and the queue) is added as the last tab of the pane being read, not gone to (`playerTabOnce` in `app.js`; the rule in `hub/js/playertab.js`, nothing of the reader in it). On a phone too (its one pane). An empty pane shows it.
+- [x] Once a visit (`playerTabbed`), and never when a tab anywhere already shows a player. Another song, next, previous, the end of a track, play after pause: nothing opens.
+- [x] Replaces the old rule (12 November 2026): played from silence on a computer, the player opened in the right pane, in front.
+- [x] `npm run test:playertab` (13 checks), in `npm run quicktest` and CI; `/js/playertab.js` in the service worker's shell.
+- [ ] Not tried in a browser: only the rule is checked, in Node. The browser suite and `test:playback` were not run (CI runs them on the pull request). Not seen on the iPhone.
 
 ## The quick tests: one fast command for small and mid-size changes (1 December 2026, asked)
 

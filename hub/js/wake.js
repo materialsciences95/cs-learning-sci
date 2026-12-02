@@ -1,5 +1,5 @@
 // What the reader does when it comes back in front, with nothing of the reader in it (2 December 2026, asked: "some
-// updates are on the PWA on the computer the hub runs from but not the other devices"; REVIEW.md 253). Tested in Node
+// updates are on the PWA on the computer the hub runs from but not the other devices"; REVIEW.md 254). Tested in Node
 // (test/wake.mjs).
 //
 // The hub's own computer keeps its page open and in front, and its live line (/api/events) says every change. A phone's

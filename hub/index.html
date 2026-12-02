@@ -913,7 +913,7 @@
   .pane.loading .tab.active::before { content: ''; display: inline-block; box-sizing: border-box; width: 10px; height: 10px; margin-right: 6px; border: 2px solid var(--rule); border-top-color: var(--accent); border-radius: 50%; opacity: 0; animation: spin .8s linear infinite, spinIn .2s .3s forwards; }
   @media (prefers-reduced-motion: reduce) { .pane.loading::after, #panes:empty::before, #tree:empty::before, .pane.loading .tab.active::before { animation: spinIn .2s .3s forwards; border-top-color: var(--rule); border-style: dotted; } }
   /* a document scrolls up and down only; wide tables and code scroll inside themselves */
-  .scroller { flex: 1; overflow-y: auto; overflow-x: hidden; overscroll-behavior-x: none; padding: 0 32px; }
+  .scroller { flex: 1; overflow-y: auto; overflow-x: hidden; overscroll-behavior-x: none; padding: 0 var(--page-side, 32px); }   /* the gutter at each side: --page-side, set by a page of things and by a phone (below) */
   .body iframe { flex: 1; width: 100%; border: 0; background: #fff; }
   /* a page of a book: faint arrows at its sides, to the page before and after */
   .bookwrap { flex: 1; min-height: 0; display: flex; position: relative; }
@@ -1019,6 +1019,7 @@
   .track { display: flex; gap: 10px; align-items: baseline; padding: 6px 6px; border-top: 1px solid var(--rule); cursor: pointer; }
   .track.cur { color: var(--accent); font-weight: 700; background: var(--shade); }
   .track.gone { color: var(--muted); cursor: default; }
+  .track.past { color: var(--muted); }   /* played: the history, above what is playing (js/queue.js) */
   /* A folder in a list of sound files: a line that opens out, its contents indented under it. */
   .mtree { border-top: 1px solid var(--rule); }
   .mtree > summary { display: flex; gap: 8px; align-items: baseline; padding: 6px 6px; cursor: pointer; font-weight: 600; list-style: none; }
@@ -1692,13 +1693,20 @@
   .thumb img, .thumb video, .thumb canvas { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
   /* the library on the front page: the folders at the top of the workspace as cards, under their kinds */
   .library { clear: both; }
-  /* On a computer, a page that is mostly cards or lists (the front page's library, a folder's, a collection's or a tag's
-     page) takes more of the pane's width, with a narrower gutter at its sides; its paragraphs keep the reading width. */
+  /* A page of things: one that is mostly cards, panels or tables (the front page's library, the inbox, the Music page and
+     every Kind's, a folder's, a collection's or a tag's page: .collWrap is a table of things). On a computer it is a column
+     of its own, centred, half as wide again as the reading measure (60em, so it follows the text size), with margins that
+     grow with the pane: 6% of it at each side, 16 px at the least (a narrow pane, as a phone) and 96 at the most
+     (2 December 2026, asked: "pages like the music page, inbox and home need margins on the left and right - they will
+     feel more digestable and less visually overwhelming which will help navigate the huge libraries"; REVIEW.md 253).
+     Until then it was 72em with 16 px at its sides (REVIEW.md 79), which filled a laptop's pane to its edges. Its
+     paragraphs keep the reading width. Only the gutter's variable is set here, so the rules of a phone on its side, which
+     set the padding itself, still win there; a phone's own gutter is in its media query below. */
   @media (min-width: 761px) {
-    .scroller:has(> .md :is(.library, .browse, .thumbs, .accList, .tagList)) { padding-left: 16px; padding-right: 16px; }
-    .md:has(:is(.library, .browse, .thumbs, .accList, .tagList)) { max-width: 72em; }
-    .md:has(:is(.library, .browse, .thumbs, .accList, .tagList)) > :is(p, ul, ol, blockquote, pre) { max-width: 40em; }
-    .scroller:has(> .md .library) > :is(.latestRow, .frontPics) { max-width: 72em; }
+    .scroller:has(> .md :is(.library, .browse, .thumbs, .accList, .tagList, .collWrap)) { --page-side: clamp(16px, 6%, 96px); }
+    .md:has(:is(.library, .browse, .thumbs, .accList, .tagList, .collWrap)) { max-width: 60em; }
+    .md:has(:is(.library, .browse, .thumbs, .accList, .tagList, .collWrap)) > :is(p, ul, ol, blockquote, pre) { max-width: 40em; }
+    .scroller:has(> .md .library) > :is(.latestRow, .frontPics) { max-width: 60em; }
   }
   .library h5 { margin: 16px 0 6px; font: 400 var(--fs-xs) var(--head); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
   .library .thumbs.sets { margin: 0 0 4px; }
@@ -1709,6 +1717,8 @@
   .kindTile svg { flex: none; width: 22px; height: 22px; color: var(--accent); }
   .kindTile b { flex: 1; min-width: 0; font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .kindTile small { flex: none; font: 400 var(--fs-xs, 12px) var(--head); color: var(--muted); }
+  .kindTile.studioTile b { flex: none; }   /* the Studio's name stays whole; its words ("songs, ideas") give way first in a narrow tile */
+  .kindTile.studioTile small { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .library h5 small { letter-spacing: 0; text-transform: none; }
   table.collList th { vertical-align: bottom; }
   .library.home details.homeInbox > summary::after { content: none; }   /* it goes to its page: nothing opens out */
@@ -2949,7 +2959,12 @@
     #tree summary .quick { padding: 4px 8px; font-size: 13px; }
     #tree .nextPin { padding: 10px 8px; font-size: 14px; }
     #toc a { padding: 8px 0 8px 8px; }
-    .scroller { padding: 0 16px; }
+    /* A phone's gutter is its own, measured for it, not the computer's margins (2 December 2026, asked: "appropriately
+       measure them for a mobile, they may not be the same for the phone PWA"; REVIEW.md 253): the width is what a phone
+       is short of, so 16 px, as iOS lays out its own apps on a standard iPhone, and on a page of things 20 px from 414 px
+       wide (the Plus and Pro Max sizes, where iOS uses 20: the rule after this block). On its side the safe areas decide
+       (further down). */
+    .scroller { --page-side: 16px; }
     /* a table with more than three columns: each row becomes a card, one line per cell under its heading */
     .md table.wide, .md table.wide tbody { display: block; overflow: visible; }
     .md table.wide thead { display: none; }
@@ -2985,6 +3000,10 @@
     /* the note box lies along the foot of the screen, edge to edge, over the page */
     #composer { left: 0; bottom: 0; width: 100%; transform: translateY(calc(-1 * var(--kb, 0px))); border-width: 1px 0 0; border-radius: 0; box-shadow: none; padding: 6px 10px 8px; }   /* to the screen's foot: no room is kept for the home bar (see the viewport's viewport-fit) */
     #input { height: 46px; padding: 8px 16px; border-radius: 0 0 40px 40px; }   /* the lower corners follow the phone's own, which are far rounder than a window's */
+  }
+  /* a page of things on a large phone (414 px and wider: the Plus and Pro Max sizes): 20 px at its sides, as iOS's own */
+  @media (min-width: 414px) and (max-width: 760px) {
+    .scroller:has(> .md :is(.library, .browse, .thumbs, .accList, .tagList, .collWrap)) { --page-side: 20px; }
   }
 
   /* ---- a phone on its side: little height, much width. The bars take as little of the height as they can; the file
