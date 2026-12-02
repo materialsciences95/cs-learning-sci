@@ -107,6 +107,10 @@ jobs:
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/rules.mjs
       - name: Organize (hub/js/organize.js), the migration dialog's draft and the plan Apply writes
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/organize.mjs
+      - name: Organizer CLI without automatic module detection
+        env:
+          NODE_OPTIONS: --no-experimental-detect-module
+        run: node --test hub/test/organize-cli.mjs
       - name: Names by pattern (hub/js/rename.js), parts of a file's name and new names made of them
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/rename.mjs
       - name: The search's terms (hub/js/find.js), each a keyword or a string, every term or any
