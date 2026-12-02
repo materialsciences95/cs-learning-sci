@@ -1,5 +1,15 @@
 # Hub — to do
 
+## The player's page opens once, behind what is read (2 December 2026, asked)
+
+Asked: "Playing a song should always automatically open the song playback/queue page in a new tab", then "any new songs picked after that, switching to next song, etc shouldnt auto open it, when it opens it can just open in the background, not switch to the page".
+
+- [x] The first time music plays in a visit (the player's `play` event: a track's line, the player's play button, a folder's play, a track made ready at the start and then played), the player's page (the track's own page: the player and the queue) is added as the last tab of the pane being read, not gone to (`playerTabOnce` in `app.js`; the rule in `hub/js/playertab.js`, nothing of the reader in it). On a phone too (its one pane). An empty pane shows it.
+- [x] Once a visit (`playerTabbed`), and never when a tab anywhere already shows a player. Another song, next, previous, the end of a track, play after pause: nothing opens.
+- [x] Replaces the old rule (12 November 2026): played from silence on a computer, the player opened in the right pane, in front.
+- [x] `npm run test:playertab` (13 checks), in `npm run quicktest` and CI; `/js/playertab.js` in the service worker's shell.
+- [ ] Not tried in a browser: only the rule is checked, in Node. The browser suite and `test:playback` were not run (CI runs them on the pull request). Not seen on the iPhone.
+
 ## The quick tests: one fast command for small and mid-size changes (1 December 2026, asked)
 
 Asked: a separate, much faster and more concise set of tests to run for most small to mid-size features, beside the compartmentalized scripts (`test:<name>`), not replacing them.

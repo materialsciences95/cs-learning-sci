@@ -8,6 +8,7 @@ import { isAiff, aiffToWav } from './js/aiff.js';
 import { validAuto, mergeAuto, setAuto, autoOn, dueOf, coveredBy } from './js/autokeep.js';
 import { validList as validAffirmations, merge as mergeAffirmations, covers as affirmationsCover, added as affirmationAdded, without as affirmationWithout, drawFly as drawAffirmations, play as playAffirmations } from './js/affirm.js';
 import { planCarry } from './js/carry.js';
+import { playerTabPlan, withPlayerTab } from './js/playertab.js';
 import { LIMITS as HYP_LIMITS, readExport as readHypothesisExport, pageKey, savedFrom, byPage as hypothesisPages, planPage as planHypothesisPage, tally as hypothesisTally } from './js/hypothesis.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
 import { copySet, copyMarkdown, writeRich } from './js/copy.js';
@@ -7374,13 +7375,26 @@ async function wavOf(path, blob = null, quiet = false) {
   }
 }
 
+// The first time music plays in a visit, the player's page (the player and the queue) is added as a tab in the pane
+// being read, behind it: not gone to (2 December 2026, asked; js/playertab.js has the rule). Once a visit, and not if a
+// tab shows a player already. Another song, next, previous, the end of a track or play after pause open nothing.
+let playerTabbed = false;
+function playerTabOnce() {
+  const path = music.path, plan = playerTabPlan({ panes: state.panes, active: state.active, path, done: playerTabbed, isAudio });
+  playerTabbed = true;
+  if (!plan || !docOf(path)) return;
+  if (plan.front) return void openDoc(path, { pane: plan.pane, keep: true });   // an empty pane: nothing to keep in front
+  const p = state.panes[plan.pane];
+  Object.assign(p, withPlayerTab(p, path));   // in place: the pane's object is held elsewhere
+  save();
+  renderTabs(plan.pane);
+}
 let playTurn = 0;
 async function playTrack(path, start = true) {
   if (!playable(path)) { net.said = 'That track is not on this device, and the server is not reachable.'; renderNet(); return; }
   // A track playing gives way to this one: with crossfade on, it fades out in an element of its own as this fades in.
   const turn = ++playTurn;   // a track asked for after this one, while this one is still being read, wins
   const fadeFrom = start && fadeOn() && music.path && !player.paused && !player.ended && !player.error && player.currentTime > 0.2;
-  const fromSilence = start && (!music.path || player.paused || player.ended);   // nothing was playing (12 November 2026, asked)
   endFade();   // a fade still under way ends here: its old track stops
   fadeAsked = null;
   if (start) { wanted = true; cut = false; }
@@ -7422,9 +7436,8 @@ async function playTrack(path, start = true) {
   sayHeard(true);
   readyNext();
   if (isAudio(activeDoc() || '')) { renderContext(); renderNotes(false); }   // the player's notes are its track's
-  // Played from silence on a computer: the player opens in the right pane, beside what is being read, unless a pane
-  // shows it already. Not on a phone (one pane: it would cover what is read) or when the player is what is open.
-  if (fromSilence && !phone.matches && !state.panes.some((x) => isAudio(x?.active || ''))) openDoc(path, { pane: 0, side: true });
+  // The player's page is opened by the first song of a visit, behind what is read (playerTabOnce, from "play"). It
+  // was opened in the right pane, in front, at every start from silence on a computer, until 2 December 2026 (asked).
 }
 // Next, or previous. "Previous" first goes back to the start of the track; a
 // second press within three seconds goes to the track before.
@@ -7564,7 +7577,7 @@ const togglePlay = () => {
   tickPlayers();
 };
 const onPlayerEnded = () => ended(player);
-const onPlayerPlay = () => { cut = false; const was = lastMedia; lastMedia = 'music'; if (bg && !bg.el.paused) bg.el.pause(); if (was !== 'music') renderPlayers(); else tickPlayers(); sayPlace(); };
+const onPlayerPlay = () => { cut = false; const was = lastMedia; lastMedia = 'music'; if (bg && !bg.el.paused) bg.el.pause(); if (was !== 'music') renderPlayers(); else tickPlayers(); sayPlace(); playerTabOnce(); };
 // Paused (by its button, a video, the system) in a crossfade: the one ending stops too. Paused while sound was wanted:
 // the system did it (`cut`), and `wake` starts it again.
 const onPlayerPause = () => { endFade(); if (wanted && !player.ended) cut = true; sayHeard(true); sayPlace(); };
