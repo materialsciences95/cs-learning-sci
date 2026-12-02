@@ -79,6 +79,8 @@ jobs:
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/pictures.mjs
       - name: AIFF rewrapped as WAV (hub/js/aiff.js), every sample compared
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/aiff.mjs
+      - name: HEIC made into a JPEG or a looping GIF (hub/js/heic.js), with libheif and gifenc
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/heic.mjs
       - name: Auto-download for tags and collections (hub/js/autokeep.js), what a device fetches by itself
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/autokeep.mjs
       - name: Kinds (hub/js/kinds.js), what each thing is and how a Kind's page groups them

@@ -7,6 +7,7 @@ import { alikeSets, replacePlan, heldPath, secondsPlan, foldSame } from './js/al
 import { songSets, songKey, keepOf, formatOf, formatsSaid } from './js/formats.js';
 import { keptBy, keptSays, holdsKept, withoutKept, PROGRAMS as KEPT_PROGRAMS } from './js/keptby.js';
 import { isAiff, aiffToWav } from './js/aiff.js';
+import { fromHeic, isHeic as heicFile } from './js/heic.js';
 import { validAuto, mergeAuto, setAuto, autoOn, dueOf, coveredBy, dueItems } from './js/autokeep.js';
 import { validGroups, mergeGroups, bringTogether, seenOf, changesOf, keyOf as tagKeyOf, validLog, recordKey, aliasOf, cleanName, isUnder, under as tagsUnder, levels as tagLevels, parentOf as tagParent, fold as tagFold, matches as tagMatches, tree as tagTree, renameUnder } from './js/tags.js';
 import { KINDS as ITEM_KINDS, kindById, kindPath, isKindPath, kindIdOf, kindOf as itemKind, byTag, byFolder, FOLDERS_OVER, CARDS_AT_ONCE } from './js/kinds.js';
@@ -5068,9 +5069,24 @@ setInterval(() => { if (stuck && net.online && !gateOpen()) flush(); }, 30000);
 // Each is kept on this device until sent, so files larger than this device
 // should be asked to hold (200 MB) go by "Upload a folder" (the folder button), which sends straight
 // from the disk. Whatever is left out is listed with the reason, not dropped.
+// HEIC photos made into what every browser shows before they are kept (js/heic.js; 2 December 2026, asked: "GIF for
+// moving, JPEG for still"; REVIEW.md 249): one picture a JPEG at full size, several (a burst, a sequence) a looping GIF,
+// under the file's own name with the new ending. One that cannot be (the decoder neither from the hub nor kept on this
+// device, a file it cannot read) is added as it is, and `asIs` says why: it shows in Safari alone.
+async function heicAsShown(files, asIs) {
+  const out = [];
+  for (const f of files) {
+    if (!heicFile(f)) { out.push(f); continue; }
+    try { out.push((await fromHeic(f)).file); }
+    catch (e) { out.push(f); asIs.push(`“${f.name}” was added as a HEIC, which only Safari shows (${e.message}).`); }
+  }
+  return out;
+}
 async function addFiles(fileList, tags = [], dir = 'inbox', { wait = true, onKept = null } = {}) {   // `tags`: the dialog's "Tags"; `dir`: the folder they go to (a voice memo's is "Voice memos"); `wait: false`: back as soon as they are kept on this device, the sending left to go on (a clip: addClip)
   const left = [], added = [];   // what was not taken, and why: said, not dropped quietly; and where each taken one went
   const limit = Math.min(uploadLimit, 200 * 1024 * 1024);   // what the server takes, and at most what this device is asked to hold
+  const asIs = [];   // HEICs that could not be made into what every browser shows: added as they are, and said
+  fileList = await heicAsShown([...fileList], asIs);
   for (const file of fileList) {
     const name = file.name.replace(/[\\/]/g, ' ').replace(/^\.+/, '').trim();
     if (!name) continue;
@@ -5096,7 +5112,7 @@ async function addFiles(fileList, tags = [], dir = 'inbox', { wait = true, onKep
     allDocs.push({ path, group: dir, title: name, side: false, front: false, pendingAt: at });
     applyLocks();
   }
-  if (left.length) { net.said = 'Not added: ' + left.join('; ') + '.'; setTimeout(() => { net.said = ''; renderNet(); }, 10000); }
+  if (left.length || asIs.length) { net.said = [left.length ? 'Not added: ' + left.join('; ') + '.' : '', asIs.join(' ')].filter(Boolean).join(' '); setTimeout(() => { net.said = ''; renderNet(); }, 10000); }
   // Under the tags asked for as they were added (the dialog's "Tags"), before they are sent: a file waiting to be sent
   // is under its tag already, and one given another name on its way (renamePending) keeps it.
   if (tags.length && added.length) {
@@ -5337,7 +5353,7 @@ async function keepOcr() {
 // A file over what the server takes is listed and said, and not added. `tags`: written in "Tags" to begin with.
 // Kinds of photo and video a phone makes that the hub keeps when sent but does not list (`listed` in hub.cpp lists only
 // what the reader can show everywhere: `is_media`): said in the dialog rather than left to vanish after adding.
-const unlisted = (name) => /\.(heic|heif|avif|tiff?|bmp|dng|3gp|avi|mkv|hevc)$/i.test(name || '');
+const unlisted = (name) => /\.(avif|tiff?|bmp|dng|3gp|avi|mkv|hevc)$/i.test(name || '');   // not HEIC: made a JPEG or a GIF as it is added (heicAsShown)
 function addOrScan(files, tags = []) {
   let list = files.filter((f) => f.name.replace(/[\\/]/g, ' ').replace(/^\.+/, '').trim());
   // Nothing usable chosen is said too (29 November 2026: a chooser that came back with nothing showed nothing).
@@ -5348,15 +5364,16 @@ function addOrScan(files, tags = []) {
   const ok = () => list.filter((f) => f.size <= limit);
   const paint = () => {
     const fits = ok(), big = list.length - fits.length, one = list.length === 1
-    const hidden = list.filter((f) => unlisted(f.name)).length;
+    const hidden = list.filter((f) => unlisted(f.name)).length, heics = list.filter((f) => f.size <= limit && heicFile(f)).length;
     said.textContent = `${one ? 'One file' : `${list.length} files`}, ${size(list.reduce((n, f) => n + f.size, 0))}. ${one ? 'It goes' : 'They go'} in the inbox${net.online ? '' : ': kept on this device now, and sent when the hub is in reach'}.`
       + (big ? ` ${big === 1 ? 'One is' : `${big} are`} over ${mb(limit)} and will not be added: put ${big === 1 ? 'it' : 'them'} in a folder and use “Upload a folder”, which sends large files straight from the disk.` : '')
-      + (hidden ? ` ${hidden === 1 ? 'One is' : `${hidden} are`} of a kind the hub keeps but does not list (${[...new Set(list.filter((f) => unlisted(f.name)).map((f) => f.name.split('.').pop().toUpperCase()))].join(', ')}), so ${hidden === 1 ? 'it' : 'they'} will not show after adding. On an iPhone, photos chosen from the photo library come as JPEG; from Files a photo stays HEIC, and can be made a PDF instead when everything chosen is a photo.` : '');
+      + (hidden ? ` ${hidden === 1 ? 'One is' : `${hidden} are`} of a kind the hub keeps but does not list (${[...new Set(list.filter((f) => unlisted(f.name)).map((f) => f.name.split('.').pop().toUpperCase()))].join(', ')}), so ${hidden === 1 ? 'it' : 'they'} will not show after adding. On an iPhone, photos chosen from the photo library come as JPEG; from Files a photo stays HEIC, and can be made a PDF instead when everything chosen is a photo.` : '')
+      + (heics ? ` ${heics === 1 ? 'The HEIC photo is' : `The ${heics} HEIC photos are`} made a JPEG as ${heics === 1 ? 'it is' : 'they are'} added, or a looping GIF where one holds several pictures (a burst), so every browser shows ${heics === 1 ? 'it' : 'them'}.` : '');
     rows.replaceChildren(...list.map((f) => {
       const row = el('div', 'upFile' + (f.size > limit ? ' big' : '')), out = el('button', 'link', 'leave out');
       out.type = 'button';
       out.onclick = () => { list = list.filter((x) => x !== f); if (list.length) paint(); else closeGate(); };
-      row.append(el('span', 'nm', f.name), el('small', '', size(f.size) + (f.size > limit ? ', too large' : '') + (unlisted(f.name) ? ', kept but not listed' : '')), ...(one ? [] : [out]));
+      row.append(el('span', 'nm', f.name), el('small', '', size(f.size) + (f.size > limit ? ', too large' : '') + (unlisted(f.name) ? ', kept but not listed' : '') + (heicFile(f) ? ', made a JPEG or GIF' : '')), ...(one ? [] : [out]));
       return row;
     }));
     add.textContent = fits.length === 1 ? (one ? 'Add it' : 'Add the one that fits') : `Add ${fits.length} files`;
@@ -26408,6 +26425,10 @@ function putInNote(paths, box = input) {
 const PHOTO_EDGE = 2048, PHOTO_QUALITY = 0.85;
 async function notePhoto(file, { crop = false } = {}) {
   if (!/^image\//.test(file.type) && !isHeic(file)) return { file };
+  // A HEIC is made a JPEG, or a looping GIF when it holds several pictures, by the hub's own decoder first (js/heic.js;
+  // 2 December 2026, asked; REVIEW.md 249): in every browser, and a burst keeps its movement. Only where that cannot
+  // be had (the decoder neither from the hub nor kept here) is the browser's own tried (Safari's), as before.
+  if (isHeic(file)) { try { const made = await fromHeic(file); if (made.kind === 'gif') return { file: made.file }; file = made.file; } catch { /* the browser's own, below */ } }
   if (/^image\/(gif|svg)/i.test(file.type)) return { file };
   let pic = null, w = 0, h = 0, url = null;
   try {

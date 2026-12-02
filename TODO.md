@@ -1,3 +1,14 @@
+## HEIC photos made a JPEG, or a looping GIF when they move, as they are added (2 December 2026, asked; `REVIEW.md` 249)
+
+KA: "make all HEICs import as GIF"; on the question, "GIF for moving, JPEG for still".
+
+- [x] `hub/js/heic.js`, `hub/js/heic-worker.mjs`: libheif (WebAssembly) in a worker, gifenc for the GIF; one picture → JPEG at full size, several → looping GIF (640 px, at most 60 frames, 0.1 s each).
+- [x] `addFiles` (`heicAsShown`) and `notePhoto` use it; the add dialog says so; HEIC out of `unlisted`.
+- [x] Served at `/vendor/heic/` (`hub.cpp`; the worker's own policy allows WebAssembly), kept by the service worker when first fetched.
+- [x] `npm run test:heic`, browser check "HEIC photos added", contract "vendor heic", `npm run quicktest` brought to this line with `find`, `organize`, `heic`.
+- [ ] "Upload a folder" still sends HEICs as they are.
+- [ ] Not seen on the iPhone or in Safari, nor with a real burst or a 12-megapixel photo (time and memory on a phone), nor with the server stopped.
+
 ## Organize: the hub's menu on every line and bulk delete; several search terms ranked; HEIC pictures in a gallery (1 December 2026, asked; `REVIEW.md` 248)
 
 Asked: "Allow deleting from everything in the Organize tab, in bulk etc via right click - give all organize items the regular file context menu that exists in the regular hub"; "when more than one search term is used separated by comma, prioritize at the top files that match the most terms at once"; and an item of a saved-links JSON with `mediaUrl` (a `.heic`), `postUrl`, `linkUrl`, `isVideo`, `width`, `height`, `source`, `username`, `title` "should show in json cards as a gallery / web archive type".

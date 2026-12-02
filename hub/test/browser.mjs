@@ -4958,6 +4958,27 @@ const checks = [
     check(t, true, '  it opens Organize at that file');
     await p.click('#organize .orgClose');
   }],
+  ['HEIC photos added', async (t) => {
+    // 2 December 2026, asked: "make all HEICs import as GIF", then "GIF for moving, JPEG for still". A HEIC added through
+    // the dialog is made, on this device, a JPEG when it holds one picture and a looping GIF when it holds several,
+    // under its own name with the new ending; the HEIC itself is not sent. Chromium has no HEIC decoder of its own, so
+    // this is the hub's (js/heic.js, /vendor/heic/).
+    const p = await page(t);
+    await open(p, 'FRONTPAGE.md');
+    const heic = (n) => readFileSync(new URL(`./heic/${n}.heic`, import.meta.url));
+    await p.setInputFiles('#fileInput', [{ name: 'IMG_0001.HEIC', mimeType: 'image/heic', buffer: heic('still') }, { name: 'IMG_0002.HEIC', mimeType: 'image/heic', buffer: heic('burst') }]);
+    await until(p, () => !document.getElementById('gate').hidden && document.querySelectorAll('#gate .upFile').length === 2);
+    const says = await p.evaluate(() => [document.querySelector('#gate p').textContent, [...document.querySelectorAll('#gate .upFile small')].map((s) => s.textContent).join(' | ')]);
+    check(t, /HEIC photos are made a JPEG as they are added, or a looping GIF/.test(says[0]) && !/kept but not listed/.test(says.join()) && /made a JPEG or GIF/.test(says[1]), `the dialog says what becomes of them (${says.join(' / ')})`);
+    await p.click('#gate button.main');
+    let listed = [];
+    for (const end = Date.now() + 60000; Date.now() < end && listed.length < 2; await new Promise((r) => setTimeout(r, 300))) listed = (await api('/api/files?path=inbox')).map((f) => f.path).filter((x) => /IMG_000[12]/.test(x));
+    check(t, listed && listed.includes('inbox/IMG_0001.jpg') && listed.includes('inbox/IMG_0002.gif') && !listed.some((x) => /\.heic$/i.test(x)), `one picture is a JPEG, several a GIF, and no HEIC is sent (${listed})`);
+    const [jpg, gif] = await Promise.all(['inbox/IMG_0001.jpg', 'inbox/IMG_0002.gif'].map((x) => fetch(base + '/raw/' + x).then((r) => r.arrayBuffer()).then((b) => Buffer.from(b))));
+    check(t, jpg[0] === 0xff && jpg[1] === 0xd8 && gif.subarray(0, 6).toString() === 'GIF89a' && gif.includes(Buffer.from('NETSCAPE2.0')) && [...gif.toString('latin1').matchAll(/\x21\xF9\x04/g)].length === 4, `the JPEG is a JPEG, the GIF loops through its four frames (${jpg.length} B, ${gif.length} B)`);
+    const shown = await p.evaluate(async () => { const i = new Image(); i.src = '/raw/inbox/IMG_0001.jpg'; await i.decode(); return [i.naturalWidth, i.naturalHeight]; });
+    check(t, shown[0] === 64 && shown[1] === 48, `and Chromium draws it at its own size (${shown})`);
+  }],
   ['organize right click', async (t) => {
     // 1 December 2026, asked: "Allow deleting from everything in the Organize tab, in bulk etc via right click - give all
     // organize items the regular file context menu that exists in the regular hub". A right click on a line of
