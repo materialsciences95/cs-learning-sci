@@ -83,6 +83,15 @@ export function found(terms, text, any = false) {
   }
   return score;
 }
+// Which of the terms are found in `text`, by their places in `terms` (1 December 2026, asked: "when more than one search
+// term is used separated by comma, prioritize at the top files that match the most terms at once"): what was found is
+// put first by how many terms it holds at once (a file by its name and every line found in it together), then by
+// `found`'s score.
+export function which(terms, text) {
+  const hay = fold(text), out = [];
+  terms.forEach((t, i) => { if (termIn(t, hay)) out.push(i); });
+  return out;
+}
 // What to show of a thing found, and to look for in it once opened: the first term found in `text` as a string, else
 // the first of a term's words found there; else the first term. → { at, len } in the text (at -1 when none), `word`.
 export function where(terms, text) {

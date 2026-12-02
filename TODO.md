@@ -1,3 +1,27 @@
+## HEIC photos made a JPEG, or a looping GIF when they move, as they are added (2 December 2026, asked; `REVIEW.md` 249)
+
+KA: "make all HEICs import as GIF"; on the question, "GIF for moving, JPEG for still".
+
+- [x] `hub/js/heic.js`, `hub/js/heic-worker.mjs`: libheif (WebAssembly) in a worker, gifenc for the GIF; one picture → JPEG at full size, several → looping GIF (640 px, at most 60 frames, 0.1 s each).
+- [x] `addFiles` (`heicAsShown`) and `notePhoto` use it; the add dialog says so; HEIC out of `unlisted`.
+- [x] Served at `/vendor/heic/` (`hub.cpp`; the worker's own policy allows WebAssembly), kept by the service worker when first fetched.
+- [x] `npm run test:heic`, browser check "HEIC photos added", contract "vendor heic", `npm run quicktest` brought to this line with `find`, `organize`, `heic`.
+- [ ] "Upload a folder" still sends HEICs as they are.
+- [ ] Not seen on the iPhone or in Safari, nor with a real burst or a 12-megapixel photo (time and memory on a phone), nor with the server stopped.
+
+## Organize: the hub's menu on every line and bulk delete; several search terms ranked; HEIC pictures in a gallery (1 December 2026, asked; `REVIEW.md` 248)
+
+Asked: "Allow deleting from everything in the Organize tab, in bulk etc via right click - give all organize items the regular file context menu that exists in the regular hub"; "when more than one search term is used separated by comma, prioritize at the top files that match the most terms at once"; and an item of a saved-links JSON with `mediaUrl` (a `.heic`), `postUrl`, `linkUrl`, `isVideo`, `width`, `height`, `source`, `username`, `title` "should show in json cards as a gallery / web archive type".
+
+- [x] A right click on any line of Organize (Files, Duplicates, Folders → tags, Tags, Collections) opens the reader's own menu for it (`orgContextMenu`, `orgWrapActs`, `orgOneActs` in `app.js`): done at once, not a draft; "Open…" lines close Organize first; "Edit in Organize…" left out; the table drawn again after
+- [x] Several picked in Files: a right click on one of them is the menu for all (`orgManyActs`): "Delete N files…", keep, remove copies, put away, and the draft's Tag…, Untag…, Details…, Collection…; the bar over the table has "Delete…" and "More…" too (a phone's way, its long press still picking)
+- [x] Bulk delete (`askDeleteMany`, `afterDeleted`): one question naming them, `DELETE /api/file` each, "Put them all back"; the single "Delete…" shares `afterDeleted`
+- [x] Several terms between ", ": what holds the most at once first, in the reader's search (`which` in `js/find.js`, `termsHeld` in `drawFound`: a file's name and the lines found in it together) and in Organize's table (`byTermsHeld`)
+- [x] `.heic`/`.heif` are pictures in a file of links (`kind_of` in `server-cpp/src/links.hpp`), so such an item is a card; the gallery's script says "HEIC picture: Safari shows it" where the browser cannot draw it (`unshown`)
+- [x] Checked: browser check "organize right click" (new), `test:find` and `test:organize` (new cases), `make test` (`b/heic.json`), small profile, `make memory`, `npm run test:changed`
+- [ ] Not seen on the iPhone or in Safari (where HEIC draws), nor on Windows; the search's new order not checked in a browser
+- [ ] Maybe: use `width` and `height` from a saved item to give its card its shape before the picture loads (now it takes it when the picture arrives); and turn a HEIC into a JPEG for other browsers (no decoder here: left)
+
 ## The gallery of a file of links: the list at the side off, video pages as cards (1 December 2026, asked; `REVIEW.md` 247)
 
 Asked: "for direct image gallery view with its cards etc, The list panel on the side should be off by default, and video urls cards should show in the rendered cards, not just images".
