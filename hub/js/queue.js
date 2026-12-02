@@ -106,17 +106,3 @@ export function unshuffled(list, now, order) {
   const past = historyOf(list, now), keepNow = now && list.includes(now) && (past.length || back.length);
   return [...past, ...(keepNow ? [now] : []), ...back];
 }
-
-// A track that says it has ended well before its length (2 December 2026, asked: "some tracks cutting short and
-// skipping to the next randomly"). WebKit can end a file early when its loading stalls (the server out of reach for
-// a moment, the phone's Wi-Fi asleep) or its length was guessed wrong; then the next track began. Now the player goes
-// on from where it stopped, twice at most for a track, and not again at the same place (that is where it really
-// ends: a length guessed long). `t`, `duration`: where it stopped and its length, in seconds; `tried`: [places gone
-// on from already, for this track]. CUT_SHORT: how far from its end counts as early.
-export const CUT_SHORT = 2;
-export function cutShort(t, duration, tried = []) {
-  if (!Number.isFinite(t) || !Number.isFinite(duration) || duration <= 0) return false;
-  if (duration - t <= CUT_SHORT) return false;
-  if (tried.length >= 2 || tried.some((x) => Math.abs(x - t) < 1)) return false;
-  return true;
-}
