@@ -8376,6 +8376,28 @@ seekSaid.setAttribute('role', 'status');
 seekSaid.hidden = true;
 let refreshing = false, refreshSaidTimer = 0;
 seekHead.append(seekRefresh, seekSettings, seekX);
+// One button to get around, in the form it was last in (2 December 2026, asked: "merge that button with the search
+// magnifying glass icon … enable switching between the 2 nav modes on both/either nav mode's panel, but one button to
+// open the nav/whichever form its in, and persist the latest form its been in, change the icon based on that"): the
+// phone's ☰ or magnifier (mFiles, drawn by applySeek from view.nav, which is kept), and on each panel a button to the
+// other form: the search's ☰ to the file list, the list's magnifier to the search (setNav, as ⌘1 and ⌘2 and the
+// settings' "search to get around" switch them).
+const seekToList = el('button', 'ic seekGear seekToList');
+seekToList.id = 'seekToList';
+seekToList.type = 'button';
+seekToList.title = 'Get around by the file list instead (this is kept)';
+seekToList.setAttribute('aria-label', seekToList.title);
+seekToList.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>';
+seekToList.onclick = () => setNav('list');
+seekSettings.before(seekToList);
+const sideToSeek = el('button', 'ic');
+sideToSeek.id = 'sideToSeek';
+sideToSeek.type = 'button';
+sideToSeek.title = 'Get around by the search instead (this is kept)';
+sideToSeek.setAttribute('aria-label', sideToSeek.title);
+sideToSeek.innerHTML = SEEK_ICON;
+sideToSeek.onclick = () => setNav('search');
+$('settingsBtn').before(sideToSeek);
 seekHead.after(seekSaid);
 const seekBtn = (label, title, onclick) => { const b = el('button', '', label); b.type = 'button'; b.title = title; b.onclick = onclick; return b; };
 const seekBrowse = seekBtn('browse', 'The front page: the folders, opened one level at a time', () => { const f = docs.find((d) => d.front); if (f) openDoc(f.path); });
@@ -12322,7 +12344,7 @@ function openFind() {
 function placeFind() {
   // Measured by the layout, not the window: a phone's keyboard coming up for the box scrolls the window as it is placed.
   const bar = $('mobileBar'), work = $('work');
-  const top = !phone.matches ? null : document.body.classList.contains('bare') ? work.offsetTop + bareBar.offsetTop + bareBar.offsetHeight : bar.offsetTop + bar.offsetHeight;
+  const top = !phone.matches ? null : document.body.classList.contains('bare') || document.body.classList.contains('barLow') ? work.offsetTop + bareBar.offsetTop + bareBar.offsetHeight : bar.offsetTop + bar.offsetHeight;   // the bar at the foot (seatLow): under the toggle and ⚡
   const r = document.documentElement.style;   // inherited by every find bar, made now or later
   if (top == null) r.removeProperty('--mg-find-top'); else r.setProperty('--mg-find-top', Math.round(top + 6) + 'px');
 }
@@ -25004,6 +25026,7 @@ for (const id of Object.keys(QUICK_ICON)) {
   b.type = 'button';
   b.dataset.key = id;
   b.innerHTML = QUICK_ICON[id];
+  if (id === 'find') b.textContent = 'find';   // the word, as the top bar's: the magnifier is the search of the hub
   const k = SHORTCUTS.find((x) => x.id === id);
   const said = k ? keyLabel(k.keys[0], /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '')) : '';
   b.title = QUICK_SAYS[id] + (said && !touch.matches ? ` (${said})` : '');   // a touch screen has no keys to name (REVIEW.md 66); MAC is set further down
@@ -25047,7 +25070,24 @@ function placeBar() {
   paintQuickRow();
 }
 const barInRow = () => $('mFiles').parentElement === quickRow;
+// The bar at the foot on a phone's document (2 December 2026, asked: "reduce the height of that bar and move it to the
+// bottom, above the text input but under the thunderbolt quick action menu, and the top of the screen is free for the
+// document"): with a document in front (body.fullable), the bars out and the note box there, #mobileBar itself, the same
+// element and buttons, is moved into the note box, after the quick row and before the idle line (body.barLow; lower,
+// index.html). Anywhere else (a page the reader draws, an app, Writings with no note box, a picture over the page, a
+// computer) it is back at the top of #app, where it was. Its buttons are type="button", so Enter in the box saves the
+// note rather than pressing back.
+function seatLow() {
+  const c = $('composer'), bar = $('mobileBar'), b = document.body.classList;
+  const low = phone.matches && b.contains('fullable') && !b.contains('bare') && !b.contains('lightbox') && getComputedStyle(c).display !== 'none';
+  b.toggle('barLow', low);
+  if (low && bar.previousElementSibling !== quickRow) quickRow.after(bar);
+  else if (!low && bar.parentElement !== $('app')) $('app').prepend(bar);
+  else return;
+  requestAnimationFrame(placeFind);
+}
 function seatBar() {
+  seatLow();
   const c = $('composer');
   const inRow = document.body.classList.contains('qbar') && c.classList.contains('idle') && getComputedStyle(c).display !== 'none';
   const files = $('mFiles'), find = $('mFind'), notes = $('mNotes'), more = $('mMore');
@@ -25058,7 +25098,7 @@ function seatBar() {
     quickRow.classList.remove('folded');
   } else {
     $('mobileBar').append(...BAR_HOME.map((id) => $(id)));
-    find.innerHTML = SEEK_ICON;
+    find.textContent = 'find';   // find in this page is the word wherever it is; the magnifier is the search of the hub (2 December 2026, asked: "find and search, need to make sure they're differentiated")
   }
 }
 barHook = placeBar;

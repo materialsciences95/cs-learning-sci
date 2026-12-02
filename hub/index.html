@@ -2715,6 +2715,7 @@
   body.dquick #composer.idle #quickRow { display: flex; flex: 0 0 100%; gap: 8px; padding: 12px 0 6px; flex-wrap: wrap; }
   body.dquick #quickRow button { flex: none; position: relative; width: 32px; height: 32px; padding: 6px; border: 1px solid var(--rule); border-radius: var(--r-panel); background: var(--paper); color: var(--ink); }
   body.dquick #quickRow button svg { display: block; width: 100%; height: 100%; }
+  body.dquick #quickRow button[data-key="find"] { width: auto; padding: 0 8px; font: 600 var(--fs-xs) var(--head); letter-spacing: .04em; }   /* the word: the magnifier is the search */
   body.dquick #quickRow button[hidden] { display: none; }
   body.dquick #quickRow button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
   body.dquick #quickRow button:disabled { opacity: .35; }
@@ -2725,6 +2726,14 @@
     #composer.idle .inner { flex-wrap: wrap; }
     #composer.idle #quickRow { display: flex; flex: 0 0 100%; gap: 6px; padding: 0 0 6px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; max-height: 44px; transition: max-height .2s, padding .2s, opacity .2s; }
     #composer.idle #quickRow::-webkit-scrollbar { display: none; }
+    /* Centred (2 December 2026, asked: "center those quick options. buttons"): an empty item with auto margins at each end,
+       which take the room left over and none when the row is wider than the screen, so it still scrolls from its first
+       button (justify-content: center would cut the first ones off out of reach). */
+    #composer.idle #quickRow::before, #composer.idle #quickRow::after { content: ''; flex: none; }
+    #composer.idle #quickRow::before { margin-left: auto; margin-right: -6px; }   /* the row's gap given back, so the two add no room */
+    #composer.idle #quickRow::after { margin-right: auto; margin-left: -6px; }
+    body.qbar #composer.idle #quickRow::before { margin-right: -4px; }
+    body.qbar #composer.idle #quickRow::after { margin-left: -4px; }
     #composer.idle #quickRow.shut { display: none; }   /* on a document, until asked for (bareQuick) */
     #composer.idle #quickRow.folded { max-height: 0; padding: 0; opacity: 0; pointer-events: none; }
     body:is(.m-side, .m-right, .lightbox, .picking) #quickRow { display: none !important; }
@@ -2743,7 +2752,8 @@
     body.qbar #quickRow button { width: 34px; height: 34px; padding: 6px; }
     #quickRow #mFiles, #quickRow #mMore { padding: 0; font-size: 18px; line-height: 1; }
     #quickRow #mFiles svg { width: 18px; height: 18px; vertical-align: -3px; }
-    #quickRow #mFind { width: auto; padding: 0 8px; font: 600 var(--fs-xs) var(--head); letter-spacing: .04em; }
+    #quickRow :is(#mFind, [data-key="find"]) { width: auto; padding: 0 8px; font: 600 var(--fs-xs) var(--head); letter-spacing: .04em; }
+    body:not(.qbar) #quickRow [data-key="find"] { display: none !important; }   /* the top bar's "find" is the same, right by it: one of them (2 December 2026, asked) */
     #quickRow #mNotes { font-size: 0; --notes-ic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 5h16v11H9l-5 4z'/%3E%3C/svg%3E"); }
     #quickRow #mNotes::before { content: ''; display: block; width: 100%; height: 100%; background: currentColor; -webkit-mask: var(--notes-ic) center / contain no-repeat; mask: var(--notes-ic) center / contain no-repeat; }
     #quickRow #mNotes[data-n]:not([data-n=""])::after { content: attr(data-n); position: absolute; top: -4px; right: -4px; min-width: 16px; padding: 0 4px; border-radius: var(--r-box); background: var(--shade); color: var(--ink); font: var(--fs-xs)/16px var(--head); text-align: center; }
@@ -2782,10 +2792,22 @@
     #mobileBar #mHead { flex: 1; min-width: 0; display: block; overflow: hidden; white-space: nowrap; text-align: center; border: 0; background: none; padding: 0 4px; font: 600 14px var(--head); color: var(--ink); }
     #mobileBar #mTitle { display: inline-block; vertical-align: middle; max-width: calc(100% - 16px); overflow: hidden; text-overflow: ellipsis; }
     #mobileBar #mWhere { display: block; font: 400 12px var(--head); color: var(--muted); }
-    #mobileBar #mFind { padding: 0; }
-    #mobileBar #mFind svg { width: 20px; height: 20px; vertical-align: middle; }
+    #mobileBar #mFind { padding: 0 8px; font: 600 var(--fs-xs) var(--head); letter-spacing: .04em; }   /* "find", the word: the magnifier is the search of the hub */
     #mobileBar #mWhere[hidden] { display: none; }
     #mobileBar #mTools { display: none !important; }   /* a PDF's controls are in ⋯ */
+    /* The bar at the foot on a document (2 December 2026, asked; seatLow in app.js, body.barLow): moved into the note box,
+       a line of its own after the quick row (⚡'s) and over the idle line, lower, with no band of its own; the top of the
+       screen is the document's. */
+    body.barLow #composer #mobileBar { order: 0; flex: 0 0 100%; min-width: 0; gap: 4px; padding: 0 0 4px; border: 0; background: none; }
+    body.barLow #composer:not(.idle) #mobileBar { padding-top: 4px; }
+    body.barLow #mobileBar button { min-width: 36px; min-height: 32px; }
+    body.barLow #mobileBar #mHead { font-size: 13px; }
+    body.barLow #mobileBar #mWhere:not([hidden]) { display: inline; margin-left: 6px; }
+    /* The contents button and its list at the foot's right too, over the page just above the note box (2 December 2026,
+       asked: "move it to bottom right overlay"): --note-room is the note box's height with its gap (app.js). */
+    body.barLow #tocBtn { top: auto; bottom: calc(var(--note-room, 0px) + 4px); border-radius: 50%; background: color-mix(in srgb, var(--paper) 78%, transparent); }
+    body.barLow #coverBtn { top: auto; bottom: calc(var(--note-room, 0px) + 4px); }
+    body.barLow #dial { top: auto; bottom: calc(var(--note-room, 0px) + 44px); }
     /* TAATAP on a phone: under the bar, smaller; its flyout a sheet at the foot, swiped down to close (swipeDown). */
     #taatap { top: 4px; right: 8px; font-size: 28px; }
     #affirmFly { left: 0; right: 0; bottom: 0; top: auto; width: auto; max-height: 75vh; padding: 12px max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); border-radius: var(--r-panel) var(--r-panel) 0 0; border-bottom: 0; }
@@ -3265,7 +3287,7 @@
 <body>
 <div id="skips"><button type="button" id="skipText">Skip to the text</button><button type="button" id="skipNote">Skip to the note box</button></div>
 <div id="app">
-  <header id="mobileBar"><button id="mBack" aria-label="Back" title="Back (hold for the latest opened)">‹</button><button id="mFiles" aria-label="Files and outline">☰</button><button id="mHead" type="button" title="Contents of this document"><span class="dot"></span><span id="mTitle"></span><small id="mWhere" hidden></small></button><button id="mTools" hidden aria-pressed="false" aria-label="This PDF's controls: size, theme, reader, keep" title="This PDF's controls: size, theme, reader, keep"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button><button id="mFind" hidden aria-label="Find words in this PDF" title="Find words in this PDF, every page">find</button><button id="mNotes">Notes</button><button id="mMore" aria-label="More: this page, its tabs, keep it on this device" title="More: this page, its tabs, keep it on this device">⋯</button></header>
+  <header id="mobileBar"><button id="mBack" type="button" aria-label="Back" title="Back (hold for the latest opened)">‹</button><button id="mFiles" type="button" aria-label="Files and outline">☰</button><button id="mHead" type="button" title="Contents of this document"><span class="dot"></span><span id="mTitle"></span><small id="mWhere" hidden></small></button><button id="mTools" type="button" hidden aria-pressed="false" aria-label="This PDF's controls: size, theme, reader, keep" title="This PDF's controls: size, theme, reader, keep"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></button><button id="mFind" type="button" hidden aria-label="Find words in this PDF" title="Find words in this PDF, every page">find</button><button id="mNotes" type="button">Notes</button><button id="mMore" type="button" aria-label="More: this page, its tabs, keep it on this device" title="More: this page, its tabs, keep it on this device">⋯</button></header>
   <button id="sideEdge" aria-label="Show sidebar" title="Sidebar (hover to peek, click to keep open)">›</button>
   <div id="sideGrip" title="Drag to make the list wider; double-click for its own width"></div>
   <nav id="side" aria-label="Files and outline">
