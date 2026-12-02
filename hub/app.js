@@ -14,6 +14,7 @@ import { KINDS as ITEM_KINDS, kindById, kindPath, isKindPath, kindIdOf, kindOf a
 import { validList as validAffirmations, merge as mergeAffirmations, covers as affirmationsCover, added as affirmationAdded, without as affirmationWithout, drawFly as drawAffirmations, play as playAffirmations } from './js/affirm.js';
 import { planCarry } from './js/carry.js';
 import { nextToSend, heldSays as heldSaysOf, heldActions, swapWarning, toSay } from './js/outbox.js';
+import { onWake, missedWhileDown } from './js/wake.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
 import { copySet, copyMarkdown, writeRich, quoteMdBlock } from './js/copy.js';
 import { liftPictures, placeOf, pictureBytes, sizeOf as pictureSize } from './js/pictures.js';
@@ -8480,7 +8481,7 @@ function closeSeek() {
   seekNoticesIn(false);
   seekEl.classList.remove('full');
   paintSeekFull();
-  if (!refreshing) sayRefresh('');
+  if (!refreshing) sayRefreshNow('');
   if (!$('settings').hidden) setSettingsOpen(false);   // asked for each time: the search opens on what is found
   if (findBox.value) clearFind();   // and opens empty next time, on where you were, lately and the groups (past searches are on the front page)
   document.body.classList.remove('seeking', 'm-add');
@@ -28201,8 +28202,11 @@ function listen() {
     return;
   }
   events = new EventSource('/api/events');
-  events.onerror = probe;
-  events.onopen = () => setOnline(true);
+  let broke = false;
+  events.onerror = () => { broke = true; probe(); };
+  // Opened again after a break: what changed meanwhile was said to nobody (the hub does not say it twice), so it is
+  // taken again (js/wake.js). Back from out of reach, setOnline's cameBack takes it already.
+  events.onopen = () => { const was = net.online; setOnline(true); if (missedWhileDown(broke) && was) refreshHub({ quiet: true }); broke = false; };
   events.onmessage = onFileChange;
   events.addEventListener('storage', invalidateStorage);
   events.addEventListener('index', () => { loadSame(true); indexSeen(); });   // the hub's pass found more (step 8)
@@ -28262,20 +28266,24 @@ async function applyChanges() {
 // (kept where it was scrolled to). A document that did not change, an app, the console and the player are left as they
 // are, so nothing being read, typed or played is lost. With the hub out of reach nothing is taken away: the lists stay
 // the copies on this device, and it says so (`.wait`). The live line (listen) is opened again if it had closed.
-function sayRefresh(text, wait = false) {
+function sayRefreshNow(text, wait = false) {
   clearTimeout(refreshSaidTimer);
   seekSaid.textContent = text;
   seekSaid.classList.toggle('wait', wait);
   seekSaid.hidden = !text;
-  if (text && !wait) refreshSaidTimer = setTimeout(() => sayRefresh(''), 8000);
+  if (text && !wait) refreshSaidTimer = setTimeout(() => sayRefreshNow(''), 8000);
 }
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
-async function refreshHub() {
+// `quiet`: the same, unasked (the page come back in front, the live line opened again: wake, below), saying nothing.
+async function refreshHub({ quiet = false } = {}) {
   if (refreshing) return;
   refreshing = true;
-  seekRefresh.classList.add('busy');
-  seekRefresh.disabled = true;
-  seekRefresh.setAttribute('aria-busy', 'true');
+  const sayRefresh = quiet ? () => {} : sayRefreshNow;
+  if (!quiet) {
+    seekRefresh.classList.add('busy');
+    seekRefresh.disabled = true;
+    seekRefresh.setAttribute('aria-busy', 'true');
+  }
   sayRefresh('Looking at the hub…');
   try {
     const before = new Map(allDocs.filter((d) => !d.made && !d.pendingAt).map((d) => [d.path, d.changed || 0]));
@@ -28316,10 +28324,11 @@ async function refreshHub() {
       }
     }
     if (finding && !findTag && finding.length >= 3) runFind(); else drawFound();
-    if (!seekEl.hidden) drawNow();
+    if (!seekEl.hidden && !quiet) drawNow();
     const parts = [added && plural(added, 'new file'), changed && `${changed} changed`, gone && `${gone} removed`].filter(Boolean);
     sayRefresh(parts.length ? `Up to date: ${parts.join(', ')}.` : 'Up to date: nothing new on the hub.');
   } catch (e) {
+    if (quiet) return;
     sayRefresh(e?.offline ? '⚠ The hub is not reachable. Showing what is kept on this device.' : '⚠ Could not refresh: ' + (e?.message || e), true);
   } finally {
     refreshing = false;
@@ -28337,6 +28346,29 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('message', (e) => { if (e.data?.type === 'page-updated') $('fresh').hidden = false; });
 }
 $('fresh').onclick = () => location.reload();
+
+// Back in front (js/wake.js; 2 December 2026, asked; REVIEW.md 253). A phone's web app is woken from the background
+// without being loaded again: its live line was cut while it slept, so what changed on the hub meanwhile was never said
+// to it, and its page's files are checked for a newer version only when they are loaded. So, with the hub in reach:
+// the live line opened again if it is shut, the hub's view taken again (refreshHub, saying nothing) after more than a
+// glance away, and the service worker asked to look at the page's files ('check' in sw.js), which offers "a newer
+// version is ready" (#fresh) when one is. Out of reach, the probe looks for the hub and cameBack does the rest.
+let wakeHiddenAt = 0, pageCheckedAt = 0;
+function wakeUp() {
+  const awayMs = wakeHiddenAt ? Date.now() - wakeHiddenAt : 0;
+  wakeHiddenAt = 0;
+  const live = hub.url ? 'poll' : events ? events.readyState : null;
+  const w = onWake({ online: net.online, awayMs, live, checkedAgo: Date.now() - pageCheckedAt });
+  if (w.reopen) listen();
+  if (w.catchUp && !gateOpen()) refreshHub({ quiet: true });
+  if (w.checkPage && navigator.serviceWorker?.controller) {
+    pageCheckedAt = Date.now();
+    navigator.serviceWorker.controller.postMessage({ type: 'check' });
+    navigator.serviceWorker.getRegistration().then((r) => r?.update()).catch(() => {});   // and sw.js itself
+  }
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) wakeHiddenAt = Date.now(); else wakeUp(); });
+addEventListener('pageshow', (e) => { if (e.persisted) { wakeHiddenAt ||= 1; wakeUp(); } });   // restored from the back-forward cache: away for an unknown time
 $('moved').onclick = () => { location.href = '/'; };
 
 // ---- keyboard shortcuts (22 November 2026, asked) ----------------------------------------------------------------

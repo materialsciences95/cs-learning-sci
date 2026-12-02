@@ -5481,6 +5481,59 @@ async function refreshOff(name, userAgent) {
     rmSync(made, { force: true });
   }
 }
+// Back in front (2 December 2026, asked: updates on the hub's own computer that the other devices did not show; wakeUp
+// in app.js, js/wake.js; REVIEW.md 253). The live line is cut, as a phone's web app asleep in the background misses
+// what it said; a file written on the hub meanwhile is shown once the page comes back in front after more than a
+// glance away, the page not loaded again and nothing pressed. A glance away takes nothing.
+async function wakeOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  const made = join(ws, 'inbox', 'while-asleep.md');
+  rmSync(made, { force: true });
+  await startHub();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  await ctx.route('**/api/events', (r) => r.abort());   // nothing said live: as a phone asleep
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const listed = async () => { await p.fill('#find', ''); await p.fill('#find', 'while asleep'); await p.waitForTimeout(800); return p.evaluate(() => !!document.querySelector('#found [data-path="inbox/while-asleep.md"]')); };
+  // The page put in the background and brought back `ms` later (the clock moved on by as much, not waited for).
+  const away = (ms) => p.evaluate((ms) => {
+    const real = Date.now.bind(Date), shift = (window.__shift || 0);
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.__shift = shift + ms;
+    if (!window.__clock) { window.__clock = true; const r = real; Date.now = () => r() + window.__shift; }
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, ms);
+  try {
+    await p.goto(base + '/');
+    await p.waitForFunction(() => document.querySelector('#tree .file, #tree summary'), null, { timeout: 20000 });
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    await p.evaluate(async () => { const { store } = await import('/local.js'); store.set('view', { ...(store.get('view') || {}), nav: 'search' }); });
+    await p.reload();
+    await p.waitForFunction(() => document.getElementById('seek') && !document.getElementById('seek').hidden && document.getElementById('find'), null, { timeout: 20000 });
+    await p.evaluate(() => { window.__stillHere = true; });
+    mkdirSync(join(ws, 'inbox'), { recursive: true });
+    writeFileSync(made, '# While asleep\n\nWritten on the hub while this page was in the background.\n');
+    await p.waitForTimeout(1500);
+    const before = await listed();
+    await away(2000);
+    await p.waitForTimeout(2000);
+    const glance = await listed();
+    check(!before && !glance, `a glance away takes nothing again (before: ${before}, after a glance: ${glance})`);
+    await away(5 * 60e3);
+    let shown = false;
+    for (let i = 0; i < 10 && !shown; i++) shown = await listed();
+    const still = await p.evaluate(() => window.__stillHere === true);
+    check(shown && still, `back in front after a while, a file another device put on the hub is listed, the page not loaded again (listed: ${shown}, same page: ${still})`);
+  } finally {
+    await ctx.close();
+    await stopHub();
+    rmSync(made, { force: true });
+  }
+}
 const only = (process.env.HUB_TEST_ONLY || '').split(',').filter(Boolean), runs = (what) => { const yes = !only.length || only.includes(what); if (yes) mark(what); return yes; };
 try {
   if (runs('internallinks')) { await internalLinksOff(false); await internalLinksOff(true); }
@@ -5513,6 +5566,8 @@ try {
   if (runs('seek')) await seekOff('[search panels, as an iPhone] ', IPHONE);
   if (runs('refresh')) await refreshOff('[refresh in the search] ', null);
   if (runs('refresh')) await refreshOff('[refresh in the search, as an iPhone] ', IPHONE);
+  if (runs('wake')) await wakeOff('[back in front] ', null);
+  if (runs('wake')) await wakeOff('[back in front, as an iPhone] ', IPHONE);
   if (runs('kinds')) await kindsOff('[kinds] ', null);
   if (runs('kinds')) await kindsOff('[kinds, as an iPhone] ', IPHONE);
   if (runs('inboxgroups')) await inboxGroupsOff('[inbox groups] ', null);

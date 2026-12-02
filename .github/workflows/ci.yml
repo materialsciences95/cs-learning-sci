@@ -77,6 +77,8 @@ jobs:
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/stamps.mjs
       - name: The outbox's order with an unreadable file (hub/js/outbox.js)
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/outbox.mjs
+      - name: What the reader does when it comes back in front (hub/js/wake.js)
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/wake.mjs
       - name: Pictures written into a markdown document (hub/js/pictures.js)
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/pictures.mjs
       - name: AIFF rewrapped as WAV (hub/js/aiff.js), every sample compared
