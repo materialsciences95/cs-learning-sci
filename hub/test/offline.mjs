@@ -754,10 +754,11 @@ async function addedOffline(name, userAgent) {
 // back), listed and openable from here, marked ↑, and kept through a reload; once the hub is back, nothing pressed, the
 // files are on it, the folder has its front page and its tag (the copy the hub had elsewhere under the tag where it
 // is), the new version is beside the old one and the two are said to be versions, and nothing is left waiting.
-// A file added here that can no longer be read (2 December 2026, asked; REVIEW.md 250): on the hub computer's installed
-// reader one such file ("NotFoundError") held back every upload after it for a week. Its record is made unreadable here
-// (a value in place of its Blob, which cannot be read as one, as a Blob whose bytes are gone cannot), and the file added
-// after it must still reach the hub; the unreadable one waits, said, with "discard" beside it, which lets it go.
+// Files added here that can no longer be read (2 December 2026, asked; REVIEW.md 250): on the hub computer's installed
+// reader one such file ("NotFoundError") held back every upload after it for a week. Their records are made unreadable
+// here (a value in place of the Blob, which cannot be read as one, as a Blob whose bytes are gone cannot), and the file
+// added after them must still reach the hub. Then the warning, pressed, opens a dialog with a line for each: one is
+// re-uploaded, one re-created from a box, one left (the warning goes, it waits quietly), one discarded.
 async function unreadableOff(name, userAgent) {
   label = name;
   rmSync(join(work, 'state'), { recursive: true, force: true });
@@ -779,33 +780,61 @@ async function unreadableOff(name, userAgent) {
     await until(() => document.getElementById('gate').hidden, null, 10000).catch(() => {});
   };
   const waiting = () => p.evaluate(async () => { const { store } = await import('/local.js'); return (store.get('pending:' + store.get('hub:config')?.root) || []).map((f) => f.path).sort(); });
-  await add('lost song.md', '# This one is lost\n');
-  for (let i = 0; i < 40 && (await waiting()).length < 1; i++) await p.waitForTimeout(250);
-  // Its bytes gone: the record stays, its blob is no longer one.
-  const broke = await p.evaluate(async () => {
+  const lost = ['lost a.md', 'lost b.md', 'lost c.md', 'lost d.md'];
+  for (const n of lost) await add(n, `# ${n}, as it was\n`);
+  for (let i = 0; i < 40 && (await waiting()).length < 4; i++) await p.waitForTimeout(250);
+  // Their bytes gone: the records stay, their blobs are no longer ones.
+  const broke = await p.evaluate(async (names) => {
     const { store, idb } = await import('/local.js');
-    const key = store.get('hub:config')?.root + '|inbox/lost song.md', rec = await idb.get('files', key);
-    if (!rec) return false;
-    return !!(await idb.put('files', { ...rec, blob: { gone: true } }));
-  });
-  check(broke, 'the first file added with the hub off is made unreadable on this device');
-  await add('later.md', '# Added after it\n');
-  for (let i = 0; i < 40 && (await waiting()).length < 2; i++) await p.waitForTimeout(250);
-  check((await waiting()).length === 2, `both wait while the hub is off (${(await waiting()).join(', ')})`);
+    let n = 0;
+    for (const name of names) {
+      const key = store.get('hub:config')?.root + '|inbox/' + name, rec = await idb.get('files', key);
+      if (rec && (await idb.put('files', { ...rec, blob: { gone: true } }))) n++;
+    }
+    return n;
+  }, lost);
+  check(broke === 4, `four files added with the hub off are made unreadable on this device (${broke})`);
+  await add('later.md', '# Added after them\n');
+  for (let i = 0; i < 40 && (await waiting()).length < 5; i++) await p.waitForTimeout(250);
+  check((await waiting()).length === 5, `all five wait while the hub is off (${(await waiting()).join(', ')})`);
   await startHub();
   const onHub = (n) => { try { return readFileSync(join(ws, 'inbox', n), 'utf8'); } catch { return null; } };
   for (let i = 0; i < 160 && !onHub('later.md'); i++) await p.waitForTimeout(250);
-  check(onHub('later.md') === '# Added after it\n', 'once the hub is back, the file added after the unreadable one is on it');
-  check(onHub('lost song.md') === null, 'the unreadable one is not sent');
-  const said = await until(() => /“lost song\.md”, added on this device, cannot be read.*Everything else is sent/.test(document.getElementById('net')?.textContent || ''), null, 15000).then(() => true, () => false);
-  check(said, 'the connection panel says it cannot be read and that everything else is sent');
-  check(JSON.stringify(await waiting()) === JSON.stringify(['inbox/lost song.md']), `only the unreadable one is left waiting (${(await waiting()).join(', ')})`);
-  const pressed = await p.evaluate(() => { const b = [...document.querySelectorAll('#net button')].find((x) => /discard “lost song\.md”/.test(x.textContent)); b?.click(); return !!b; });
-  check(pressed, 'beside it, "discard “lost song.md”"');
-  for (let i = 0; i < 40 && (await waiting()).length; i++) await p.waitForTimeout(250);
-  check(!(await waiting()).length, 'discarded: nothing is left waiting');
-  const quiet = await until(() => !/cannot be read/.test(document.getElementById('net')?.textContent || ''), null, 10000).then(() => true, () => false);
-  check(quiet, 'and the message is gone');
+  check(onHub('later.md') === '# Added after them\n', 'once the hub is back, the file added after the unreadable ones is on it');
+  check(lost.every((n) => onHub(n) === null), 'the unreadable ones are not sent');
+  const brief = () => p.evaluate(() => { const b = document.getElementById('netBrief'); return b.hidden ? '' : b.textContent; });
+  const said = await until(() => /4 files added on this device cannot be read.*Everything else is sent/.test(document.getElementById('netBrief')?.textContent || ''), null, 15000).then(() => true, () => false);
+  check(said, `the warning names the four and says everything else is sent (${await brief()})`);
+  // Pressed, the dialog: a line for each.
+  await p.evaluate(() => document.getElementById('netBrief').click());
+  const rows = await until(() => document.querySelectorAll('#gate .heldRow').length === 4, null, 5000).then(() => true, () => false);
+  check(rows, 'pressing the warning opens a dialog with a line for each of the four');
+  const row = (n) => `#gate .heldRow:has(b:text-is("${n}"))`;
+  const press = (n, label) => p.locator(`${row(n)} button`, { hasText: label }).first().click();
+  // Re-upload: the file picked again goes in its place and is sent.
+  const [chooser] = await Promise.all([p.waitForEvent('filechooser'), press('lost a.md', 'Re-upload')]);
+  await chooser.setFiles([{ name: 'lost a.md', mimeType: 'text/markdown', buffer: Buffer.from('# lost a, found again\n') }]);
+  for (let i = 0; i < 80 && !onHub('lost a.md'); i++) await p.waitForTimeout(250);
+  check(onHub('lost a.md') === '# lost a, found again\n', 're-uploaded: the file picked again is on the hub under the same name');
+  // Re-create: its text written again.
+  await press('lost b.md', 'Re-create');
+  await p.locator(`${row('lost b.md')} textarea`).fill('# lost b, written again\n');
+  await press('lost b.md', 'Save and send');
+  for (let i = 0; i < 80 && !onHub('lost b.md'); i++) await p.waitForTimeout(250);
+  check(onHub('lost b.md') === '# lost b, written again\n', 're-created: the text written in the box is on the hub under the same name');
+  // Leave it: still waiting, no longer said.
+  await press('lost c.md', 'Leave it');
+  await p.waitForTimeout(300);
+  check(/“lost d\.md”, added on this device, cannot be read/.test(await brief()), `left: the warning now names only the one not dealt with (${await brief()})`);
+  // Discard: asked on the button, then done.
+  await press('lost d.md', 'Discard');
+  await press('lost d.md', 'Discard: press again');
+  const cleared = await until(() => { const b = document.getElementById('netBrief'); return b.hidden || !/cannot be read/.test(b.textContent); }, null, 10000).then(() => true, () => false);
+  check(cleared, 'discarded and left: the warning is cleared');
+  for (let i = 0; i < 40 && (await waiting()).length > 1; i++) await p.waitForTimeout(250);
+  check(JSON.stringify(await waiting()) === '["inbox/lost c.md"]', `only the one left is still waiting (${(await waiting()).join(', ')})`);
+  const quietly = await p.evaluate(() => [...document.querySelectorAll('#gate .heldRow b')].map((b) => b.textContent).join(',') + ' | ' + (document.getElementById('net')?.textContent || ''));
+  check(/^lost c\.md \|/.test(quietly) && /1 file added on this device cannot be read and is left waiting/.test(quietly), `the dialog keeps the one left, and the connection panel names it quietly (${quietly.slice(0, 200)})`);
   await ctx.close();
   await stopHub();
 }

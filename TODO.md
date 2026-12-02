@@ -4,7 +4,7 @@ Asked: new uploads from the installed reader on the hub computer did not seem to
 
 - [x] Cause: `flush` stopped the whole outbox at a file whose Blob would not read (`break`), so everything added after it waited on that device for good. Now such a file is held and the rest is sent, but for what needs it (`hub/js/outbox.js`: `nextToSend`, `waitsFor`, `heldSays`; `flush` in `app.js`)
 - [x] The Blob is tried before sending on every browser (outside WebKit an unreadable one failed in `fetch` and looked like the hub being away); an entry sent is taken out by itself, not by its place
-- [x] "discard “name”" beside the message in the connection panel (`heldFiles`)
+- [x] The warning, pressed, opens a dialog (asked): a line for each file with Re-upload…, Re-create… (text files), Leave it (waits quietly, the warning cleared, `op.quiet`) and Discard; the warning goes when nothing is left to say (`openHeld`, `heldActions`, `toSay`, `swapWarning`)
 - [x] WebKit: a picked or dropped file is stored as a Blob of its bytes, not as the `File` (`bytesToKeep` in `addFiles` and `holdUpload`), as kept copies already were: the likely cause of the lost bytes, not proven
 - [x] Checked: `npm run test:outbox` (new; in `quicktest`, `package.json` with its `:win` twin, CI), `npm run quicktest`, `test:shell`, `test:kept`; `test:offline` part `unreadable` (new; fails as Safari on the code before) and parts `added`, `heldup`, `merged`, `edited`
 - [ ] Not seen in real Safari or the installed app on the Mac (the check's stand-in is not WebKit's own lost Blob), on the iPhone or on Windows; the whole browser suite not run

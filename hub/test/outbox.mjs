@@ -1,6 +1,6 @@
 // The outbox's order when a file added on this device cannot be read (hub/js/outbox.js): one such file never holds back
 // what was added after it, and what needs it waits with it. Run: node test/outbox.mjs (also in npm run quicktest).
-import { heldOf, waitsFor, nextToSend, heldSays } from '../js/outbox.js';
+import { heldOf, waitsFor, nextToSend, heldSays, isTextFile, heldActions, swapWarning, toSay } from '../js/outbox.js';
 
 let ok = 0, bad = 0;
 const check = (name, cond) => { if (cond) ok++; else { bad++; console.log('FAIL', name); } };
@@ -56,6 +56,17 @@ check('said of none', heldSays([]) === '');
 const one = heldSays(['song.md'], 'NotFoundError: gone');
 check('said of one', one.includes('“song.md”') && one.includes('NotFoundError') && one.includes('Everything else is sent'));
 check('said of two', heldSays(['a.md', 'b.md']).startsWith('2 files'));
+
+// The dialog's choices for each held file.
+check('a markdown file is text', isTextFile('inbox/All I want for Christmas is you jazz guitar cover.md'));
+check('a picture is not', !isTextFile('inbox/photo.png') && !isTextFile('inbox/song.mp3') && !isTextFile('paper.pdf'));
+check('text: re-upload, re-create, leave, cancel', JSON.stringify(heldActions('a/b.md')) === '["reupload","recreate","leave","cancel"]');
+check('not text: re-upload, leave, cancel', JSON.stringify(heldActions('a/b.pdf')) === '["reupload","leave","cancel"]');
+check('a file left is not said', JSON.stringify(toSay([{ path: 'a', quiet: true }, { path: 'b' }]).map((h) => h.path)) === '["b"]');
+check('all left: nothing said', toSay([{ path: 'a', quiet: true }]).length === 0);
+check('the same ending fits', swapWarning('inbox/x.md', 'y.MD') === '');
+check('another ending is asked about', /a \.pdf, not a \.md/.test(swapWarning('inbox/x.md', 'y.pdf')));
+check('no ending is said so', /no ending/.test(swapWarning('inbox/x.md', 'README')));
 
 console.log(bad ? `${bad} of ${ok + bad} outbox checks failed` : `${ok} of ${ok} outbox checks passed`);
 process.exit(bad ? 1 : 0);

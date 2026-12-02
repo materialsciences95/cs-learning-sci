@@ -13,7 +13,7 @@ import { validGroups, mergeGroups, bringTogether, seenOf, changesOf, keyOf as ta
 import { KINDS as ITEM_KINDS, kindById, kindPath, isKindPath, kindIdOf, kindOf as itemKind, byTag, byFolder, FOLDERS_OVER, CARDS_AT_ONCE } from './js/kinds.js';
 import { validList as validAffirmations, merge as mergeAffirmations, covers as affirmationsCover, added as affirmationAdded, without as affirmationWithout, drawFly as drawAffirmations, play as playAffirmations } from './js/affirm.js';
 import { planCarry } from './js/carry.js';
-import { nextToSend, heldSays } from './js/outbox.js';
+import { nextToSend, heldSays as heldSaysOf, heldActions, swapWarning, toSay } from './js/outbox.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
 import { copySet, copyMarkdown, writeRich, quoteMdBlock } from './js/copy.js';
 import { liftPictures, placeOf, pictureBytes, sizeOf as pictureSize } from './js/pictures.js';
@@ -1218,7 +1218,7 @@ function setSettingsOpen(open) {
   paintTocBtn();   // on a phone the contents button is the settings' while they are up
 }
 $('settingsBtn').onclick = () => setSettingsOpen($('settings').hidden);
-$('netBrief').onclick = () => setSettingsOpen(true);
+$('netBrief').onclick = () => (heldSaid && $('netBrief').textContent === heldSaid ? openHeld() : setSettingsOpen(true));   // a file that cannot be read: its dialog
 $('sideEdge').onclick = () => { setSideOpen(true); save(); focusTree(); };
 $('sideEdge').addEventListener('mouseenter', () => { if (!document.body.classList.contains('side-peek')) focusTree(); document.body.classList.add('side-peek'); });
 // The ⋯ over a line of the list and the menu it opens lie outside the sidebar (in the body): going onto them is not
@@ -3576,15 +3576,16 @@ function renderNet() {
   // Auto-download at work (autoGo), or stopped for want of room (the reason is said under it, roomSaid).
   if (keeping?.label === AUTO_LABEL) box.append(el('div', 'sub', `Auto-downloading what is new under your tags and collections: ${keeping.done} of ${keeping.total}…`));
   else if (autoRoom) box.append(el('div', 'say', 'Auto-download stopped: this browser has no room left. Remove copies under “On this device”, and it goes on.'));
-  if (stuck) {
-    const say = el('div', 'say', stuck + ' ');
-    // A file added here that cannot be read: discarded from here, rather than hunting for its ↑ mark in the list.
-    for (const path of heldFiles.filter((p) => isPending(p))) {
-      const b = el('button', 'danger', `discard “${path.split('/').pop()}”`);
-      b.onclick = async () => { b.disabled = true; await discardPending(path); heldFiles = heldFiles.filter((p) => p !== path); stuck = ''; await flush(); renderNet(); };
-      say.append(b, ' ');
-    }
-    box.append(say);
+  if (stuck) box.append(el('div', 'say', stuck));
+  // Files added here that cannot be read: the dialog for each (openHeld). Said in red until each is dealt with or left;
+  // left, they are named quietly here, still waiting.
+  if (heldFiles.length) {
+    const left = heldFiles.length - toSay(heldFiles).length;
+    const line = heldSaid ? el('div', 'say', heldSaid + ' ') : el('div', 'sub', `${left} file${left > 1 ? 's' : ''} added on this device cannot be read and ${left > 1 ? 'are' : 'is'} left waiting. `);
+    const fix = el('button', '', heldSaid ? 'choose what to do…' : 'see them…');
+    fix.onclick = openHeld;
+    line.append(fix);
+    box.append(line);
   }
   if (refused.length) {
     const list = el('div', 'say', `${refused.length} change${refused.length > 1 ? 's were' : ' was'} refused by the server and not saved: ` + refused.map((x) => `${x.what} (${x.why})`).join('; ') + '. ');
@@ -3682,7 +3683,7 @@ function renderNet() {
   // With the settings folded away, anything that needs attention still shows, in one line. Being out of reach of the
   // server is not among them: the reader is used without it as much as with it, and a line saying so hung over the
   // page (with search to get around) in the way. The dot in the top bar says it (yellow), and the settings say more.
-  const brief = (roomSaid ? 'No room left on this device for copies' : '') || net.said || stuck || (refused.length ? `${refused.length} change${refused.length > 1 ? 's' : ''} refused by the server` : '') || (local.full ? 'Storage on this device is full' : local.unsaved ? 'Something could not be saved on this device' : '');
+  const brief = (roomSaid ? 'No room left on this device for copies' : '') || net.said || stuck || heldSaid || (refused.length ? `${refused.length} change${refused.length > 1 ? 's' : ''} refused by the server` : '') || (local.full ? 'Storage on this device is full' : local.unsaved ? 'Something could not be saved on this device' : '');
   $('netBrief').hidden = !brief;
   $('netBrief').textContent = brief;
   $('seekGear')?.classList.toggle('attn', !!brief);   // with search to get around: a dot on its gear (see applySeek)
@@ -4795,7 +4796,17 @@ async function noteOp(op) {
 // unseen. Anything else (not paired, storage full, a server fault, silence)
 // keeps it waiting, and everything behind it, to be tried again.
 const FINAL = new Set([400, 404, 409, 410, 413, 415, 422]);
-let refused = [], stuck = '', heldFiles = [];   // heldFiles: the paths of files added here that cannot be read (flush), offered to discard
+let refused = [], stuck = '';
+// Files added here whose bytes cannot be read (flush): [{ path, why, quiet }], `quiet` once "leave it" was chosen in
+// their dialog (openHeld), kept on the outbox entry as `op.quiet`. `heldSaid` is the alert for those not left.
+let heldFiles = [], heldSaid = '';
+const heldOp = (path) => outbox.find((o) => o.kind === 'file' && o.path === path);
+function sayHeld() {
+  heldFiles = heldFiles.filter((h) => heldOp(h.path) && isPending(h.path));
+  for (const h of heldFiles) h.quiet = !!heldOp(h.path).quiet;
+  const said = toSay(heldFiles);
+  heldSaid = heldSaysOf(said.map((h) => h.path.split('/').pop()), said.length === 1 ? said[0].why : '');
+}
 const opLabel = (op) => (op.kind === 'upload' ? `what follows the upload of “${op.title}” (its front page, lock and tags)` : op.kind === 'file' ? `the file “${op.path.split('/').pop()}”` : op.kind === 'add' ? (op.note.text ? 'a note' : 'a highlight') : op.kind === 'del' ? 'a deletion' : 'an edit to a note');
 const mergedNow = [];   // files sent from here that the hub had already, asked about once the outbox is through (the sync dialog)
 async function flush() {
@@ -4808,7 +4819,7 @@ async function flush() {
   // A file added here whose bytes this device can no longer read (REVIEW.md 250) is held: it stays in the outbox, read
   // again on each pass, and what was made after it is sent all the same, but for what needs it (js/outbox.js). Until 2
   // December 2026 it held the whole outbox, and every file added after it waited on this device for good.
-  const unread = new Map();   // op → why, found on this pass
+  const unread = new Map(), readOk = new Set();   // op → why, found unreadable on this pass; ops read whole on it
   const isHeld = (op) => unread.has(op);
   const noteDoc = (id) => notes.find((n) => n.id === id)?.doc || '';
   try {
@@ -4831,6 +4842,7 @@ async function flush() {
           if (body && WEBKIT) body = new Blob([await body.arrayBuffer()], { type: body.type });
           else if (body) await body.slice(0, Math.min(body.size, 64)).arrayBuffer();
         } catch (e) { unread.set(op, `${e?.name || 'Error'}: ${e?.message || e}`); continue; }
+        readOk.add(op.path);
         if (f) r = op.replace ? await sendReplace(op, body) : await sendFile(op, body);
         else { refused.push({ what: opLabel(op), why: 'its contents were not kept on this device, so it could not be sent', ts: Date.now() }); store.set('refused:' + config.root, refused); }
       } else if (op.kind === 'upload') await finishUpload(op);   // an upload held here: what follows once its files are there (holdUpload)
@@ -4870,11 +4882,11 @@ async function flush() {
       saveLocal();
     }
   } catch { /* still out of reach: everything left stays in the outbox */ }
-  if (unread.size) {
-    const ops = [...unread.keys()].filter((op) => outbox.includes(op));
-    if (ops.length) { stuck = (stuck ? stuck + ' ' : '') + heldSays(ops.map((op) => op.path.split('/').pop()), ops.length === 1 ? unread.get(ops[0]) : ''); heldFiles = ops.map((op) => op.path); }
-    saveLocal();
-  } else heldFiles = [];
+  // What was found unreadable on this pass joins what was before and was not read whole since (a pass cut short by the
+  // hub going away may not have come to it: it is still said).
+  heldFiles = heldFiles.filter((h) => !readOk.has(h.path) && ![...unread.keys()].some((op) => op.path === h.path));
+  for (const [op, why] of unread) if (outbox.includes(op)) heldFiles.push({ path: op.path, why, quiet: !!op.quiet });
+  sayHeld();
   flushing = false;
   renderNet();
   if (mergedNow.length) queueAsks([{ kind: 'merged', pairs: mergedNow.splice(0) }]);
@@ -5175,6 +5187,121 @@ async function addFiles(fileList, tags = [], dir = 'inbox', { wait = true, onKep
 const wentTo = new Map();   // a file added here -> where it went on its way to the hub; read and let go by addFiles
 const went = (from, to) => { wentTo.set(from, to); if (wentTo.size > 500) wentTo.delete(wentTo.keys().next().value); };   // sent later, offline: the oldest let go
 const taggedOnAdd = new Set();   // the files added here with tags, this visit (see addFiles, renamePending)
+// The files added here that cannot be read, one line each with what can be done (2 December 2026, asked: "when you
+// click that error/warning, it opens a dialog and you can choose to cancel/re-create/reupload each file, then clear
+// the error once its done with"; "an option to just leave it but clear the alert"; js/outbox.js, heldActions):
+// re-upload puts a file picked again in place of the lost bytes, under the same name (its notes, tags and upload stay
+// with it), re-create writes a text file's words again from a box, leave keeps it waiting and stops saying it, cancel
+// discards it here. The alert goes when none is left to say; the dialog closes when nothing is left in it.
+function openHeld() {
+  sayHeld();
+  if (!heldFiles.length) { renderNet(); return; }
+  showGate(heldFiles.length === 1 ? 'A file that cannot be read' : `${heldFiles.length} files that cannot be read`, (card) => {
+    card.append(el('p', 'sub', 'Added on this device, these were kept to be sent, and their contents can no longer be read from its storage. Everything else was sent. For each, choose what to do.'));
+    const list = el('div', 'heldList'), done = el('p', 'sub');
+    done.setAttribute('role', 'status');
+    card.append(done, list);
+    // What was just done is said in the dialog, not in the warning's place (which would show it as one).
+    const after = async (said) => {
+      sayHeld();
+      renderNet();
+      renderTree();
+      done.textContent = said || '';
+      if (!heldFiles.length) { closeGate(); await flush(); return; }
+      draw();
+      flush();
+    };
+    // New bytes for a held file, under its own name: kept here and read back before it counts, as addFiles does.
+    const putBack = async (path, blob) => {
+      const key = keyOf(path);
+      if (!(await idb.put('files', { key, root: config.root, path, blob }))) return noteRefusal(idb.refused, path) ? 'there is no room on this device for it' : `this device would not keep it${idb.refused?.message ? ': ' + idb.refused.message : ''}`;
+      if (!(await idb.readable('files', key, { size: blob.size }))) return 'it did not read back whole from this device\'s storage';
+      const op = heldOp(path);
+      if (op) delete op.quiet;
+      if (blobUrls.has(path)) { URL.revokeObjectURL(blobUrls.get(path)); blobUrls.delete(path); }
+      heldFiles = heldFiles.filter((h) => h.path !== path);
+      saveLocal();
+      return '';
+    };
+    const draw = () => {
+      list.replaceChildren();
+      for (const h of heldFiles) {
+        const name = h.path.split('/').pop(), row = el('div', 'heldRow');
+        row.append(el('b', '', name), el('div', 'sub', `${h.path}${h.quiet ? ' · left waiting' : ''}${h.why ? ' · ' + h.why : ''}`));
+        const acts = el('div', 'acts'), said = el('div', 'say');
+        said.hidden = true;
+        const tell = (t) => { said.textContent = t; said.hidden = !t; };
+        for (const a of heldActions(h.path)) {
+          if (a === 'leave' && h.quiet) continue;
+          const b = el('button', a === 'cancel' ? 'danger' : a === 'reupload' ? 'main' : '', { reupload: 'Re-upload…', recreate: 'Re-create…', leave: 'Leave it', cancel: 'Discard' }[a]);
+          b.title = { reupload: 'Pick the file again from this device: it is sent under the same name, its notes and tags kept', recreate: 'Write its text again: saved under the same name and sent', leave: 'Keep it waiting as it is, and stop the warning; re-upload it later, on the device that has it', cancel: 'Take it off this device: it was never sent, so it is gone' }[a];
+          b.onclick = async () => {
+            tell('');
+            if (a === 'leave') { const op = heldOp(h.path); if (op) op.quiet = true; saveLocal(); return after(`“${name}” is left waiting; the warning is cleared.`); }
+            if (a === 'cancel') {
+              if (!confirmTwice(b)) return;
+              await discardPending(h.path);
+              heldFiles = heldFiles.filter((x) => x.path !== h.path);
+              return after(`“${name}” was discarded from this device.`);
+            }
+            if (a === 'reupload') {
+              const i = el('input');
+              i.type = 'file';
+              i.addEventListener('change', async () => {
+                const f = i.files?.[0];
+                i.remove();
+                if (!f) return;
+                const warn = swapWarning(h.path, f.name);
+                if (warn && !b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Re-upload anyway…'; return tell(warn + ' Press again to pick it anyway.'); }
+                let blob;
+                try { blob = await bytesToKeep(f); } catch (e) { return tell(`It could not be read from where it was picked (${e?.name || 'Error'}: ${e?.message || e}).`); }
+                const why = await putBack(h.path, blob);
+                if (why) return tell(`Not put in its place: ${why}.`);
+                await after(`“${name}” was put back from “${f.name}” and is being sent.`);
+              });
+              Object.assign(i.style, { position: 'fixed', left: '-1000px', top: '0', opacity: '0' });
+              document.body.append(i);
+              i.click();
+              return;
+            }
+            if (a === 'recreate') {
+              if (row.querySelector('textarea')) return;
+              const box = el('textarea');
+              box.rows = 8;
+              box.placeholder = `The text of “${name}”`;
+              const save = el('button', 'main', 'Save and send'), no = el('button', 'quiet', 'Cancel');
+              const bar = el('div', 'acts');
+              bar.append(save, no);
+              no.onclick = () => { box.remove(); bar.remove(); };
+              save.onclick = async () => {
+                if (!box.value.trim()) return tell('Write something first, or choose another way.');
+                save.disabled = true;
+                const why = await putBack(h.path, new Blob([box.value], { type: 'text/plain' }));
+                save.disabled = false;
+                if (why) return tell(`Not saved: ${why}.`);
+                await after(`“${name}” was written again and is being sent.`);
+              };
+              row.append(box, bar);
+              box.focus();
+            }
+          };
+          acts.append(b);
+        }
+        row.append(acts, said);
+        list.append(row);
+      }
+    };
+    draw();
+  }, true);
+}
+// A press that cannot be undone, asked on the button itself: the first press says so, the second does it.
+function confirmTwice(b) {
+  if (b.dataset.armed) return true;
+  b.dataset.armed = '1';
+  b.textContent = 'Discard: press again';
+  setTimeout(() => { if (b.isConnected) { delete b.dataset.armed; b.textContent = 'Discard'; } }, 4000);
+  return false;
+}
 async function discardPending(path) {
   // An edited scan waiting to replace the hub's: its note moves are taken back too, the notes put back as they were.
   const edit = outbox.find((op) => op.kind === 'file' && op.path === path && op.replace);
