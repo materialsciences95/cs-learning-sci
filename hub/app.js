@@ -8927,8 +8927,8 @@ async function openDoc(path, { pane = state.active, side = false, hash, keep = f
   if (!docOf(path)) return;
   // Writings on a phone is the sheet at the foot of the screen, never a tab (js/wrsheet.js; wrSheetTo); a document opened
   // while the sheet is up comes in above it, the sheet put down to its bar if it covered everything.
-  if (WrSheet.asSheet(path, phone.matches)) { if (!starting) closeSeek(); away(); wrSheetTo(WrSheet.opened(wrSheet.at)); return; }
-  if (wrSheet.at && !back && !starting) { const to = WrSheet.docOpened(wrSheet.at); wrSheet.before = null; if (to !== wrSheet.at) wrSheetTo(to); }
+  if (WrSheet.asSheet(path, phone.matches)) { if (!starting) closeSeek(); away(); wrSheetTo(WrSheet.opened(wrSheet.at)); wrSheet.front = true; return; }
+  if (wrSheet.at && !back && !starting) { const to = WrSheet.docOpened(wrSheet.at); wrSheet.before = null; wrSheet.front = false; if (to !== wrSheet.at) wrSheetTo(to); }
   try { closeLinkFly(); } catch { /* the reader starting, before the flyout's names are made */ }   // a link's flyout left up over the page being left
   if (!back && !starting) seenApp(appKey(path));   // byLatest: the apps' lists, latest first
   closePlaySheet();   // the player's sheet, if it was up: something else is being gone to
@@ -16166,8 +16166,9 @@ async function wrMessage(d, answer, frame) {
     const items = (Array.isArray(d.pics) ? d.pics : []).slice(0, 2000).filter((x) => x && ok(x.path))
       .map((x) => ({ key: 'p:' + x.path, path: x.path, kind: 'image', alt: typeof x.alt === 'string' ? x.alt.slice(0, 300) : '' }));
     if (ok(d.path) && !items.some((x) => x.path === d.path)) items.unshift({ key: 'p:' + d.path, path: d.path, kind: 'image', alt: '' });
-    if (ok(d.path) && wrSheetHas(frame)) wrSheetTo('peek');   // the gallery is in the page above the sheet
+    const sheet = ok(d.path) && wrSheetHas(frame);
     if (ok(d.path)) openGallery(items, 'p:' + d.path); else sayHere('That picture is not to be had here.');
+    if (sheet && gallery) { wrSheetLift(); gallery.fromSheet = true; }   // the gallery is in the page above the sheet: down to its bar, back when it closes
     return answer({ ok: true });
   }
   if (d.w === 'pieceLink') {
@@ -16188,7 +16189,7 @@ async function wrMessage(d, answer, frame) {
   if (d.w === 'pick') return answer({ items: await wrPick() });
   if (d.w === 'search') { wrSearch(); return answer({ ok: true }); }
   if (d.w === 'source' && d.emb && typeof d.emb === 'object') {
-    const e = d.emb, side = false, keep = wrSheetHas(frame);   // from the sheet on a phone: a tab of its own, the one being read left as it was   // a tab of its own beside the writing's, in the same pane (openDoc: `beside`); not the right pane unless asked (22 November 2026)
+    const e = d.emb, side = false, keep = wrSheetHas(frame);   // from the sheet on a phone: a tab of its own, the one being read left as it was
     if (e.kind === 'application') {
       if (typeof e.roundupPath === 'string' && docOf(e.roundupPath) && !gateOf(e.roundupPath)) openDoc(e.roundupPath, { side, keep });
       else sayHere('That roundup is unavailable in this workspace.');
@@ -16321,7 +16322,7 @@ function wrSearch() {
 // closed, so nothing typed is lost and it opens again at once; how it was left is this device's (`state.wrSheet`). A
 // Writings tab on a phone (kept from before, gone back to) becomes the sheet (drawDoc → wrSheetFromTab); a computer, or a
 // phone's window grown into one, has Writings as its tab, as before.
-const wrSheet = { el: null, body: null, bar: null, size: null, probe: null, frame: null, at: null, before: null };
+const wrSheet = { el: null, body: null, bar: null, size: null, probe: null, frame: null, at: null, before: null, front: false };
 function wrSheetBuild() {
   if (wrSheet.el) return;
   const s = el('div'), bar = el('div', 'wrBar'), size = el('button', 'ic wrSize'), x = el('button', 'ic wrX', '×'), body = el('div', 'wrBody'), probe = el('div', 'wrProbe');
@@ -16336,6 +16337,10 @@ function wrSheetBuild() {
   s.append(bar, body, probe);
   document.body.append(s);
   Object.assign(wrSheet, { el: s, body, bar, size, probe });
+  // Which was pressed last, the sheet or the page above (for the contents button: WrSheet.outlines). A press inside its
+  // frame reaches the reader only as the window losing the focus to it.
+  document.addEventListener('pointerdown', (e) => { wrSheet.front = s.contains(e.target); }, true);
+  addEventListener('blur', () => setTimeout(() => { if (wrSheet.frame && document.activeElement === wrSheet.frame) wrSheet.front = true; }));
   size.onclick = () => wrSheetTo(wrSheet.at === 'full' ? 'half' : 'full');
   x.onclick = () => wrSheetTo(null);
   let from = null;
@@ -19581,9 +19586,10 @@ function pageOutline(pane = state.active) {
   const scrolls = (s) => { o.top = () => { s.scrollTop = 0; }; o.end = () => { s.scrollTop = s.scrollHeight; }; };
   const through = (at, room) => { if (room > 40) o.says.push(Math.round(Math.min(1, Math.max(0, at / room)) * 100) + '% through'); };
   if (path === CONSOLE) { o.says.push('small programs, run on this device'); o.none = 'The console has no contents.'; return o; }
-  if (hubAppOf(path)) {
+  const sheetOl = WrSheet.outlines(wrSheet.at, wrSheet.front) && wrSheet.frame?.wrOutline;   // Writings up from the foot of a phone's screen
+  if (hubAppOf(path) || sheetOl) {
     // Writings tells the reader its piece's headings (wrOutlineOf); pressed, the app goes to one.
-    const fr = v.body.querySelector(':scope > .hubAppBox > iframe.hubApp'), ol = fr?.wrOutline;
+    const fr = sheetOl ? wrSheet.frame : v.body.querySelector(':scope > .hubAppBox > iframe.hubApp'), ol = fr?.wrOutline;
     if (ol) {
       o.title = ol.title || o.title;
       o.says.push(...ol.says);
@@ -27049,10 +27055,12 @@ function openGallery(items, key) {
 }
 function closeGallery() {
   if (!gallery) return;
+  const sheet = gallery.fromSheet;
   gallery.el.querySelector('video')?.pause();
   gallery.roomy.disconnect();
   gallery.el.remove();
   gallery = null;
+  if (sheet) wrSheetBack();   // Writings' sheet back to where it was (wrSheetLift)
 }
 document.addEventListener('keydown', (e) => {
   if (!gallery || e.target.closest?.('#composer, input, textarea, select, [contenteditable]')) return;   // keys typed in the note box are its own

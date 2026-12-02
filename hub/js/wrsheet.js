@@ -50,6 +50,11 @@ export const docOpened = (s) => (s === 'full' ? 'peek' : s);
 export const lifted = () => 'peek';
 export const back = (before, now) => (STATES.includes(before) && now === 'peek' ? before : now);
 
+// Whose headings the contents button lists while the sheet is up: Writings' at the whole screen, and at half when it
+// was the last pressed (`front`: opened, or a press in it, since a press on the page above or a document opened);
+// otherwise the page above's.
+export const outlines = (s, front) => s === 'full' || (s === 'half' && !!front);
+
 // What was kept on this device (the layout's `wrSheet`): one of the heights, else none.
 export const clean = (s) => (STATES.includes(s) ? s : null);
 

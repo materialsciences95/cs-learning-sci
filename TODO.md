@@ -9,7 +9,9 @@ KA: "Make Writings app, on phone only come up as a bottom panel/tab by clicking 
 - [x] What it does is `hub/js/wrsheet.js` (nothing of the reader in it): `npm run test:wrsheet`, in `npm run quicktest` and CI.
 - [x] Seen in Chromium at 390 × 844 (pictures in the pull request).
 - [ ] Not seen on the iPhone: the keyboard over a sheet at the foot (iOS moves the page), the drag in a home-screen app, the home bar's room.
-- [ ] Not a browser check of its own yet (`test:offline` part `writings` still opens Writings on a computer).
+- [x] The phone's Writings checks follow the sheet (CI on the pull request failed on them, 2 December 2026): `test:offline` parts `writings` and `wrjoin` (both at 390 × 844) find the frame in `#wrSheet` and wait for it to come back up from its bar before pressing in it; the browser suite's "Writings application prompts" on a phone expects the sheet up, not a tab, once the roundup opens. Found by them and fixed: the contents button lists the piece's headings from the sheet (at the whole screen, or at half when it was pressed last: `WrSheet.outlines`, `wrSheet.front`), and a picture opened in the hub's gallery puts the sheet to its bar and back when it closes (`gallery.fromSheet`, through `wrSheetLift`/`wrSheetBack`).
+- [x] Found failing on the base as well and listed in `hub/test/known-failures.json`: `test:offline` part `chooser` (the HEIC line of the files dialog).
+- [ ] A browser check of the sheet itself (dragged, pressed, docked under another tab): seen by hand in Chromium only.
 
 ## The phone's document bar at the foot, lower (2 December 2026, asked; `REVIEW.md` 251)
 
