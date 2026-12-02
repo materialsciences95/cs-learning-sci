@@ -13,6 +13,7 @@ import { validGroups, mergeGroups, bringTogether, seenOf, changesOf, keyOf as ta
 import { KINDS as ITEM_KINDS, kindById, kindPath, isKindPath, kindIdOf, kindOf as itemKind, byTag, byFolder, FOLDERS_OVER, CARDS_AT_ONCE } from './js/kinds.js';
 import { validList as validAffirmations, merge as mergeAffirmations, covers as affirmationsCover, added as affirmationAdded, without as affirmationWithout, drawFly as drawAffirmations, play as playAffirmations } from './js/affirm.js';
 import { planCarry } from './js/carry.js';
+import { nextToSend, heldSays as heldSaysOf, heldActions, swapWarning, toSay } from './js/outbox.js';
 import { annId, annLink, linkLabel, forMarkdown, putLink, addLink, annotationRows, WayBack } from './js/links.js';
 import { copySet, copyMarkdown, writeRich, quoteMdBlock } from './js/copy.js';
 import { liftPictures, placeOf, pictureBytes, sizeOf as pictureSize } from './js/pictures.js';
@@ -1218,7 +1219,7 @@ function setSettingsOpen(open) {
   paintTocBtn();   // on a phone the contents button is the settings' while they are up
 }
 $('settingsBtn').onclick = () => setSettingsOpen($('settings').hidden);
-$('netBrief').onclick = () => setSettingsOpen(true);
+$('netBrief').onclick = () => (heldSaid && $('netBrief').textContent === heldSaid ? openHeld() : setSettingsOpen(true));   // a file that cannot be read: its dialog
 $('sideEdge').onclick = () => { setSideOpen(true); save(); focusTree(); };
 $('sideEdge').addEventListener('mouseenter', () => { if (!document.body.classList.contains('side-peek')) focusTree(); document.body.classList.add('side-peek'); });
 // The ⋯ over a line of the list and the menu it opens lie outside the sidebar (in the body): going onto them is not
@@ -3578,6 +3579,16 @@ function renderNet() {
   if (keeping?.label === AUTO_LABEL) box.append(el('div', 'sub', `Auto-downloading what is new under your tags and collections: ${keeping.done} of ${keeping.total}…`));
   else if (autoRoom) box.append(el('div', 'say', 'Auto-download stopped: this browser has no room left. Remove copies under “On this device”, and it goes on.'));
   if (stuck) box.append(el('div', 'say', stuck));
+  // Files added here that cannot be read: the dialog for each (openHeld). Said in red until each is dealt with or left;
+  // left, they are named quietly here, still waiting.
+  if (heldFiles.length) {
+    const left = heldFiles.length - toSay(heldFiles).length;
+    const line = heldSaid ? el('div', 'say', heldSaid + ' ') : el('div', 'sub', `${left} file${left > 1 ? 's' : ''} added on this device cannot be read and ${left > 1 ? 'are' : 'is'} left waiting. `);
+    const fix = el('button', '', heldSaid ? 'choose what to do…' : 'see them…');
+    fix.onclick = openHeld;
+    line.append(fix);
+    box.append(line);
+  }
   if (refused.length) {
     const list = el('div', 'say', `${refused.length} change${refused.length > 1 ? 's were' : ' was'} refused by the server and not saved: ` + refused.map((x) => `${x.what} (${x.why})`).join('; ') + '. ');
     const ok = el('button', '', 'dismiss');
@@ -3674,7 +3685,7 @@ function renderNet() {
   // With the settings folded away, anything that needs attention still shows, in one line. Being out of reach of the
   // server is not among them: the reader is used without it as much as with it, and a line saying so hung over the
   // page (with search to get around) in the way. The dot in the top bar says it (yellow), and the settings say more.
-  const brief = (roomSaid ? 'No room left on this device for copies' : '') || net.said || stuck || (refused.length ? `${refused.length} change${refused.length > 1 ? 's' : ''} refused by the server` : '') || (local.full ? 'Storage on this device is full' : local.unsaved ? 'Something could not be saved on this device' : '');
+  const brief = (roomSaid ? 'No room left on this device for copies' : '') || net.said || stuck || heldSaid || (refused.length ? `${refused.length} change${refused.length > 1 ? 's' : ''} refused by the server` : '') || (local.full ? 'Storage on this device is full' : local.unsaved ? 'Something could not be saved on this device' : '');
   $('netBrief').hidden = !brief;
   $('netBrief').textContent = brief;
   $('seekGear')?.classList.toggle('attn', !!brief);   // with search to get around: a dot on its gear (see applySeek)
@@ -4788,6 +4799,16 @@ async function noteOp(op) {
 // keeps it waiting, and everything behind it, to be tried again.
 const FINAL = new Set([400, 404, 409, 410, 413, 415, 422]);
 let refused = [], stuck = '';
+// Files added here whose bytes cannot be read (flush): [{ path, why, quiet }], `quiet` once "leave it" was chosen in
+// their dialog (openHeld), kept on the outbox entry as `op.quiet`. `heldSaid` is the alert for those not left.
+let heldFiles = [], heldSaid = '';
+const heldOp = (path) => outbox.find((o) => o.kind === 'file' && o.path === path);
+function sayHeld() {
+  heldFiles = heldFiles.filter((h) => heldOp(h.path) && isPending(h.path));
+  for (const h of heldFiles) h.quiet = !!heldOp(h.path).quiet;
+  const said = toSay(heldFiles);
+  heldSaid = heldSaysOf(said.map((h) => h.path.split('/').pop()), said.length === 1 ? said[0].why : '');
+}
 const opLabel = (op) => (op.kind === 'upload' ? `what follows the upload of “${op.title}” (its front page, lock and tags)` : op.kind === 'file' ? `the file “${op.path.split('/').pop()}”` : op.kind === 'add' ? (op.note.text ? 'a note' : 'a highlight') : op.kind === 'del' ? 'a deletion' : 'an edit to a note');
 const mergedNow = [];   // files sent from here that the hub had already, asked about once the outbox is through (the sync dialog)
 async function flush() {
@@ -4797,9 +4818,15 @@ async function flush() {
   const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
   let sentFile = false;
   stuck = '';
+  // A file added here whose bytes this device can no longer read (REVIEW.md 250) is held: it stays in the outbox, read
+  // again on each pass, and what was made after it is sent all the same, but for what needs it (js/outbox.js). Until 2
+  // December 2026 it held the whole outbox, and every file added after it waited on this device for good.
+  const unread = new Map(), readOk = new Set();   // op → why, found unreadable on this pass; ops read whole on it
+  const isHeld = (op) => unread.has(op);
+  const noteDoc = (id) => notes.find((n) => n.id === id)?.doc || '';
   try {
-    while (outbox.length) {
-      const op = outbox[0];
+    for (let i; (i = nextToSend(outbox, isHeld, noteDoc)) >= 0;) {
+      const op = outbox[i];
       let r = null, f = null;
       const gen = op.again || 0;   // written again while this is on its way (replaceScan): what was sent is then the older one
       if (op.kind === 'add') r = await call('/api/notes', json('POST', op.at ? { ...op.note, at: op.at } : op.note));
@@ -4810,8 +4837,14 @@ async function flush() {
         f = await idb.get('files', keyOf(op.path));
         // WebKit: a Blob from IndexedDB handed to fetch may fail as one shown from there does (see keptBlob), and the
         // failure would look like the hub being out of reach, for ever: its bytes are read first and sent from memory.
+        // Elsewhere the Blob is sent as it is, so it is tried here first: one that cannot be read failed inside fetch,
+        // which was taken for the hub being out of reach, for ever.
         let body = f?.blob;
-        if (body && WEBKIT) { try { body = new Blob([await body.arrayBuffer()], { type: body.type }); } catch (e) { stuck = `“${op.path.split('/').pop()}”, added on this device, cannot be read from its storage (${e?.name || 'Error'}: ${e?.message || e}). It is kept waiting; discard it (its ↑ mark) and add it again.`; break; } }
+        try {
+          if (body && WEBKIT) body = new Blob([await body.arrayBuffer()], { type: body.type });
+          else if (body) await body.slice(0, Math.min(body.size, 64)).arrayBuffer();
+        } catch (e) { unread.set(op, `${e?.name || 'Error'}: ${e?.message || e}`); continue; }
+        readOk.add(op.path);
         if (f) r = op.replace ? await sendReplace(op, body) : await sendFile(op, body);
         else { refused.push({ what: opLabel(op), why: 'its contents were not kept on this device, so it could not be sent', ts: Date.now() }); store.set('refused:' + config.root, refused); }
       } else if (op.kind === 'upload') await finishUpload(op);   // an upload held here: what follows once its files are there (holdUpload)
@@ -4844,10 +4877,18 @@ async function flush() {
         // Kept by the hub under a shorter name (its own was too long for the hub's system): a tab showing it follows.
         if (at !== op.path) for (const pane of state.panes) { pane.tabs = pane.tabs.map((t) => (t === op.path ? at : t)); if (pane.active === op.path) pane.active = at; }
       }
-      outbox.shift();
+      // Taken out by itself, not by its place: the outbox may have been changed while this was on its way (a file
+      // discarded, a note made), and its place with it.
+      const k = outbox.indexOf(op);
+      if (k >= 0) outbox.splice(k, 1);
       saveLocal();
     }
   } catch { /* still out of reach: everything left stays in the outbox */ }
+  // What was found unreadable on this pass joins what was before and was not read whole since (a pass cut short by the
+  // hub going away may not have come to it: it is still said).
+  heldFiles = heldFiles.filter((h) => !readOk.has(h.path) && ![...unread.keys()].some((op) => op.path === h.path));
+  for (const [op, why] of unread) if (outbox.includes(op)) heldFiles.push({ path: op.path, why, quiet: !!op.quiet });
+  sayHeld();
   flushing = false;
   renderNet();
   if (mergedNow.length) queueAsks([{ kind: 'merged', pairs: mergedNow.splice(0) }]);
@@ -5071,6 +5112,14 @@ setInterval(() => { if (stuck && net.online && !gateOpen()) flush(); }, 30000);
 // Each is kept on this device until sent, so files larger than this device
 // should be asked to hold (200 MB) go by "Upload a folder" (the folder button), which sends straight
 // from the disk. Whatever is left out is listed with the reason, not dropped.
+// What is written to this device for a file picked or dropped, to be sent later. WebKit: the File itself, stored in
+// IndexedDB, can come back as a record whose bytes are gone ("NotFoundError: The object can not be found here", seen
+// for a week on the hub computer's installed reader, 2 December 2026; REVIEW.md 250), as a Blob from IndexedDB stored
+// again can (keptBlob, keepSent). Its bytes are read and a Blob made of them is stored instead, one file at a time.
+async function bytesToKeep(file) {
+  if (!WEBKIT) return file;
+  return new Blob([await file.arrayBuffer()], { type: file.type });
+}
 // HEIC photos made into what every browser shows before they are kept (js/heic.js; 2 December 2026, asked: "GIF for
 // moving, JPEG for still"; REVIEW.md 249): one picture a JPEG at full size, several (a burst, a sequence) a looping GIF,
 // under the file's own name with the new ending. One that cannot be (the decoder neither from the hub nor kept on this
@@ -5099,7 +5148,9 @@ async function addFiles(fileList, tags = [], dir = 'inbox', { wait = true, onKep
     // part of, is said so, and for want of room with what the browser reports (noteRefusal), never as added.
     const room = await roomLeft();
     if (room != null && file.size > room) { noteRefusal(new DOMException('no room', 'QuotaExceededError'), path); left.push(`no room on this device for “${name}” (${mb(file.size)}; the browser reports ${mb(Math.max(0, room))} left)`); continue; }
-    if (!(await idb.put('files', { key: keyOf(path), root: config.root, path, blob: file }))) {
+    let blob;
+    try { blob = await bytesToKeep(file); } catch (e) { left.push(`“${name}” could not be read from where it was picked (${e?.name || 'Error'}: ${e?.message || e})`); continue; }
+    if (!(await idb.put('files', { key: keyOf(path), root: config.root, path, blob }))) {
       const err = idb.refused;
       left.push(noteRefusal(err, path) ? `no room on this device for “${name}”` : `“${name}” could not be kept on this device${err?.message ? ': ' + err.message : ''}`);
       continue;
@@ -5138,6 +5189,121 @@ async function addFiles(fileList, tags = [], dir = 'inbox', { wait = true, onKep
 const wentTo = new Map();   // a file added here -> where it went on its way to the hub; read and let go by addFiles
 const went = (from, to) => { wentTo.set(from, to); if (wentTo.size > 500) wentTo.delete(wentTo.keys().next().value); };   // sent later, offline: the oldest let go
 const taggedOnAdd = new Set();   // the files added here with tags, this visit (see addFiles, renamePending)
+// The files added here that cannot be read, one line each with what can be done (2 December 2026, asked: "when you
+// click that error/warning, it opens a dialog and you can choose to cancel/re-create/reupload each file, then clear
+// the error once its done with"; "an option to just leave it but clear the alert"; js/outbox.js, heldActions):
+// re-upload puts a file picked again in place of the lost bytes, under the same name (its notes, tags and upload stay
+// with it), re-create writes a text file's words again from a box, leave keeps it waiting and stops saying it, cancel
+// discards it here. The alert goes when none is left to say; the dialog closes when nothing is left in it.
+function openHeld() {
+  sayHeld();
+  if (!heldFiles.length) { renderNet(); return; }
+  showGate(heldFiles.length === 1 ? 'A file that cannot be read' : `${heldFiles.length} files that cannot be read`, (card) => {
+    card.append(el('p', 'sub', 'Added on this device, these were kept to be sent, and their contents can no longer be read from its storage. Everything else was sent. For each, choose what to do.'));
+    const list = el('div', 'heldList'), done = el('p', 'sub');
+    done.setAttribute('role', 'status');
+    card.append(done, list);
+    // What was just done is said in the dialog, not in the warning's place (which would show it as one).
+    const after = async (said) => {
+      sayHeld();
+      renderNet();
+      renderTree();
+      done.textContent = said || '';
+      if (!heldFiles.length) { closeGate(); await flush(); return; }
+      draw();
+      flush();
+    };
+    // New bytes for a held file, under its own name: kept here and read back before it counts, as addFiles does.
+    const putBack = async (path, blob) => {
+      const key = keyOf(path);
+      if (!(await idb.put('files', { key, root: config.root, path, blob }))) return noteRefusal(idb.refused, path) ? 'there is no room on this device for it' : `this device would not keep it${idb.refused?.message ? ': ' + idb.refused.message : ''}`;
+      if (!(await idb.readable('files', key, { size: blob.size }))) return 'it did not read back whole from this device\'s storage';
+      const op = heldOp(path);
+      if (op) delete op.quiet;
+      if (blobUrls.has(path)) { URL.revokeObjectURL(blobUrls.get(path)); blobUrls.delete(path); }
+      heldFiles = heldFiles.filter((h) => h.path !== path);
+      saveLocal();
+      return '';
+    };
+    const draw = () => {
+      list.replaceChildren();
+      for (const h of heldFiles) {
+        const name = h.path.split('/').pop(), row = el('div', 'heldRow');
+        row.append(el('b', '', name), el('div', 'sub', `${h.path}${h.quiet ? ' · left waiting' : ''}${h.why ? ' · ' + h.why : ''}`));
+        const acts = el('div', 'acts'), said = el('div', 'say');
+        said.hidden = true;
+        const tell = (t) => { said.textContent = t; said.hidden = !t; };
+        for (const a of heldActions(h.path)) {
+          if (a === 'leave' && h.quiet) continue;
+          const b = el('button', a === 'cancel' ? 'danger' : a === 'reupload' ? 'main' : '', { reupload: 'Re-upload…', recreate: 'Re-create…', leave: 'Leave it', cancel: 'Discard' }[a]);
+          b.title = { reupload: 'Pick the file again from this device: it is sent under the same name, its notes and tags kept', recreate: 'Write its text again: saved under the same name and sent', leave: 'Keep it waiting as it is, and stop the warning; re-upload it later, on the device that has it', cancel: 'Take it off this device: it was never sent, so it is gone' }[a];
+          b.onclick = async () => {
+            tell('');
+            if (a === 'leave') { const op = heldOp(h.path); if (op) op.quiet = true; saveLocal(); return after(`“${name}” is left waiting; the warning is cleared.`); }
+            if (a === 'cancel') {
+              if (!confirmTwice(b)) return;
+              await discardPending(h.path);
+              heldFiles = heldFiles.filter((x) => x.path !== h.path);
+              return after(`“${name}” was discarded from this device.`);
+            }
+            if (a === 'reupload') {
+              const i = el('input');
+              i.type = 'file';
+              i.addEventListener('change', async () => {
+                const f = i.files?.[0];
+                i.remove();
+                if (!f) return;
+                const warn = swapWarning(h.path, f.name);
+                if (warn && !b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Re-upload anyway…'; return tell(warn + ' Press again to pick it anyway.'); }
+                let blob;
+                try { blob = await bytesToKeep(f); } catch (e) { return tell(`It could not be read from where it was picked (${e?.name || 'Error'}: ${e?.message || e}).`); }
+                const why = await putBack(h.path, blob);
+                if (why) return tell(`Not put in its place: ${why}.`);
+                await after(`“${name}” was put back from “${f.name}” and is being sent.`);
+              });
+              Object.assign(i.style, { position: 'fixed', left: '-1000px', top: '0', opacity: '0' });
+              document.body.append(i);
+              i.click();
+              return;
+            }
+            if (a === 'recreate') {
+              if (row.querySelector('textarea')) return;
+              const box = el('textarea');
+              box.rows = 8;
+              box.placeholder = `The text of “${name}”`;
+              const save = el('button', 'main', 'Save and send'), no = el('button', 'quiet', 'Cancel');
+              const bar = el('div', 'acts');
+              bar.append(save, no);
+              no.onclick = () => { box.remove(); bar.remove(); };
+              save.onclick = async () => {
+                if (!box.value.trim()) return tell('Write something first, or choose another way.');
+                save.disabled = true;
+                const why = await putBack(h.path, new Blob([box.value], { type: 'text/plain' }));
+                save.disabled = false;
+                if (why) return tell(`Not saved: ${why}.`);
+                await after(`“${name}” was written again and is being sent.`);
+              };
+              row.append(box, bar);
+              box.focus();
+            }
+          };
+          acts.append(b);
+        }
+        row.append(acts, said);
+        list.append(row);
+      }
+    };
+    draw();
+  }, true);
+}
+// A press that cannot be undone, asked on the button itself: the first press says so, the second does it.
+function confirmTwice(b) {
+  if (b.dataset.armed) return true;
+  b.dataset.armed = '1';
+  b.textContent = 'Discard: press again';
+  setTimeout(() => { if (b.isConnected) { delete b.dataset.armed; b.textContent = 'Discard'; } }, 4000);
+  return false;
+}
 async function discardPending(path) {
   // An edited scan waiting to replace the hub's: its note moves are taken back too, the notes put back as they were.
   const edit = outbox.find((op) => op.kind === 'file' && op.path === path && op.replace);
@@ -5186,7 +5352,9 @@ async function holdUpload(list, job, step = () => {}) {
   for (const [i, { path, file }] of fresh.entries()) {
     step(i, fresh.length);
     const name = path.split('/').pop();
-    if (!(await idb.put('files', { key: keyOf(path), root: config.root, path, blob: file }))) {
+    let blob;
+    try { blob = await bytesToKeep(file); } catch (e) { await undo(); return said(`“${name}” could not be read from where it was picked (${e?.name || 'Error'}: ${e?.message || e}), so none of it was held`); }
+    if (!(await idb.put('files', { key: keyOf(path), root: config.root, path, blob }))) {
       const err = idb.refused;
       await undo();
       return said(noteRefusal(err, path) ? `there was no room on this device for “${name}” (${await roomSays()}), so none of it was held` : `“${name}” could not be kept on this device${err?.message ? ': ' + err.message : ''}, so none of it was held`);
@@ -8210,6 +8378,28 @@ seekSaid.setAttribute('role', 'status');
 seekSaid.hidden = true;
 let refreshing = false, refreshSaidTimer = 0;
 seekHead.append(seekRefresh, seekSettings, seekX);
+// One button to get around, in the form it was last in (2 December 2026, asked: "merge that button with the search
+// magnifying glass icon … enable switching between the 2 nav modes on both/either nav mode's panel, but one button to
+// open the nav/whichever form its in, and persist the latest form its been in, change the icon based on that"): the
+// phone's ☰ or magnifier (mFiles, drawn by applySeek from view.nav, which is kept), and on each panel a button to the
+// other form: the search's ☰ to the file list, the list's magnifier to the search (setNav, as ⌘1 and ⌘2 and the
+// settings' "search to get around" switch them).
+const seekToList = el('button', 'ic seekGear seekToList');
+seekToList.id = 'seekToList';
+seekToList.type = 'button';
+seekToList.title = 'Get around by the file list instead (this is kept)';
+seekToList.setAttribute('aria-label', seekToList.title);
+seekToList.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>';
+seekToList.onclick = () => setNav('list');
+seekSettings.before(seekToList);
+const sideToSeek = el('button', 'ic');
+sideToSeek.id = 'sideToSeek';
+sideToSeek.type = 'button';
+sideToSeek.title = 'Get around by the search instead (this is kept)';
+sideToSeek.setAttribute('aria-label', sideToSeek.title);
+sideToSeek.innerHTML = SEEK_ICON;
+sideToSeek.onclick = () => setNav('search');
+$('settingsBtn').before(sideToSeek);
 seekHead.after(seekSaid);
 const seekBtn = (label, title, onclick) => { const b = el('button', '', label); b.type = 'button'; b.title = title; b.onclick = onclick; return b; };
 const seekBrowse = seekBtn('browse', 'The front page: the folders, opened one level at a time', () => { const f = docs.find((d) => d.front); if (f) openDoc(f.path); });
@@ -12162,7 +12352,7 @@ function openFind() {
 function placeFind() {
   // Measured by the layout, not the window: a phone's keyboard coming up for the box scrolls the window as it is placed.
   const bar = $('mobileBar'), work = $('work');
-  const top = !phone.matches ? null : document.body.classList.contains('bare') ? work.offsetTop + bareBar.offsetTop + bareBar.offsetHeight : bar.offsetTop + bar.offsetHeight;
+  const top = !phone.matches ? null : document.body.classList.contains('bare') || document.body.classList.contains('barLow') ? work.offsetTop + bareBar.offsetTop + bareBar.offsetHeight : bar.offsetTop + bar.offsetHeight;   // the bar at the foot (seatLow): under the toggle and ⚡
   const r = document.documentElement.style;   // inherited by every find bar, made now or later
   if (top == null) r.removeProperty('--mg-find-top'); else r.setProperty('--mg-find-top', Math.round(top + 6) + 'px');
 }
@@ -24961,6 +25151,7 @@ for (const id of Object.keys(QUICK_ICON)) {
   b.type = 'button';
   b.dataset.key = id;
   b.innerHTML = QUICK_ICON[id];
+  if (id === 'find') b.textContent = 'find';   // the word, as the top bar's: the magnifier is the search of the hub
   const k = SHORTCUTS.find((x) => x.id === id);
   const said = k ? keyLabel(k.keys[0], /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '')) : '';
   b.title = QUICK_SAYS[id] + (said && !touch.matches ? ` (${said})` : '');   // a touch screen has no keys to name (REVIEW.md 66); MAC is set further down
@@ -25004,7 +25195,24 @@ function placeBar() {
   paintQuickRow();
 }
 const barInRow = () => $('mFiles').parentElement === quickRow;
+// The bar at the foot on a phone's document (2 December 2026, asked: "reduce the height of that bar and move it to the
+// bottom, above the text input but under the thunderbolt quick action menu, and the top of the screen is free for the
+// document"): with a document in front (body.fullable), the bars out and the note box there, #mobileBar itself, the same
+// element and buttons, is moved into the note box, after the quick row and before the idle line (body.barLow; lower,
+// index.html). Anywhere else (a page the reader draws, an app, Writings with no note box, a picture over the page, a
+// computer) it is back at the top of #app, where it was. Its buttons are type="button", so Enter in the box saves the
+// note rather than pressing back.
+function seatLow() {
+  const c = $('composer'), bar = $('mobileBar'), b = document.body.classList;
+  const low = phone.matches && b.contains('fullable') && !b.contains('bare') && !b.contains('lightbox') && getComputedStyle(c).display !== 'none';
+  b.toggle('barLow', low);
+  if (low && bar.previousElementSibling !== quickRow) quickRow.after(bar);
+  else if (!low && bar.parentElement !== $('app')) $('app').prepend(bar);
+  else return;
+  requestAnimationFrame(placeFind);
+}
 function seatBar() {
+  seatLow();
   const c = $('composer');
   const inRow = document.body.classList.contains('qbar') && c.classList.contains('idle') && getComputedStyle(c).display !== 'none';
   const files = $('mFiles'), find = $('mFind'), notes = $('mNotes'), more = $('mMore');
@@ -25015,7 +25223,7 @@ function seatBar() {
     quickRow.classList.remove('folded');
   } else {
     $('mobileBar').append(...BAR_HOME.map((id) => $(id)));
-    find.innerHTML = SEEK_ICON;
+    find.textContent = 'find';   // find in this page is the word wherever it is; the magnifier is the search of the hub (2 December 2026, asked: "find and search, need to make sure they're differentiated")
   }
 }
 barHook = placeBar;

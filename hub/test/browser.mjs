@@ -6628,17 +6628,19 @@ const checks = [
     check(t, files2.length === 2, `the same bytes again: the hub has them already, nothing sent (${await p.evaluate(() => document.querySelector('#gate p').textContent)})`);
   }],
   ['phone bar', async (t) => {
-    // One bar over the page on a phone: no tab bar; every button 44 px or more; back, the title opening the contents,
-    // and ⋯ with the tabs and what can be done with the document.
+    // One bar on a phone: no tab bar; on a document it is at the foot, lower, inside the note box after the quick row
+    // and over the idle line (2 December 2026, asked: seatLow), every button 32 px or more; the top of the screen is the
+    // document's. Back, the title opening the contents, and ⋯ with the tabs and what can be done with the document.
     const p = await page(t, PHONE);
     await open(p, 'discrete-math/sources/1-functions-and-proofs.md');
     await until(p, () => document.querySelector('.pane.active article h1'));
     const m = await p.evaluate(() => {
-      const bar = document.getElementById('mobileBar'), tabs = document.querySelector('.pane.active .tabs');
-      const small = [...bar.querySelectorAll('button')].filter((b) => b.offsetParent && b.id !== 'mHead').map((b) => [b.id, Math.round(b.getBoundingClientRect().width), Math.round(b.getBoundingClientRect().height)]).filter(([, w, h]) => w < 44 || h < 44);
-      return { height: Math.round(bar.getBoundingClientRect().height), tabs: tabs ? getComputedStyle(tabs).display : 'none', small };
+      const bar = document.getElementById('mobileBar'), tabs = document.querySelector('.pane.active .tabs'), r = bar.getBoundingClientRect();
+      const input = document.getElementById('input').getBoundingClientRect(), row = document.getElementById('quickRow');
+      const small = [...bar.querySelectorAll('button')].filter((b) => b.offsetParent && b.id !== 'mHead').map((b) => [b.id, Math.round(b.getBoundingClientRect().width), Math.round(b.getBoundingClientRect().height)]).filter(([, w, h]) => w < 32 || h < 32);
+      return { height: Math.round(r.height), top: Math.round(r.top), bottom: Math.round(r.bottom), input: Math.round(input.top), inBox: bar.parentElement === document.querySelector('#composer .inner'), afterRow: bar.previousElementSibling === row, work: Math.round(document.getElementById('work').getBoundingClientRect().top), tabs: tabs ? getComputedStyle(tabs).display : 'none', small };
     });
-    check(t, m.tabs === 'none' && m.height <= 56 && !m.small.length, `one bar, ${m.height} px tall, no tab bar, no button under 44 px (${JSON.stringify(m)})`);
+    check(t, m.tabs === 'none' && m.height <= 44 && !m.small.length && m.inBox && m.afterRow && m.bottom <= m.input + 1 && m.top > 400 && m.work <= 1, `one bar at the foot, ${m.height} px tall, over the note box's line and under the quick row, the page from the screen's top; no tab bar, no button under 32 px (${JSON.stringify(m)})`);
     await p.tap('#mHead');
     await until(p, () => !document.getElementById('dial').hidden);
     check(t, true, 'the title opens the contents');

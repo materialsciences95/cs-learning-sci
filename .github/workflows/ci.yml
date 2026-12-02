@@ -75,6 +75,8 @@ jobs:
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/pagemd.mjs
       - name: Timestamps (hub/js/stamps.js)
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/stamps.mjs
+      - name: The outbox's order with an unreadable file (hub/js/outbox.js)
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/outbox.mjs
       - name: Pictures written into a markdown document (hub/js/pictures.js)
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/pictures.mjs
       - name: AIFF rewrapped as WAV (hub/js/aiff.js), every sample compared
@@ -109,6 +111,8 @@ jobs:
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/scan.mjs
       - name: One scale for the sizes in the page's stylesheet
         run: node hub/test/scale.mjs
+      - name: The bar at the foot of a phone's document (seatLow in hub/app.js, body.barLow)
+        run: node hub/test/phonebar.mjs
       - name: One kept copy for each set of the same bytes, read only through the view (hub/app.js)
         run: node hub/test/kept.mjs
       - name: Collections and the versions of a document (hub/js/collections.js, hub/js/alike.js)

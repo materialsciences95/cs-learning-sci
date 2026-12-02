@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=lockaway,internallinks,chooser,scanned,edited,added,heldup,kept,linked,pinned,sheets,collection,tags,nested,groups,inboxgroups,inboxmusic,seek,kinds,names,authors,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,word,plain,room,refresh runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
+// HUB_TEST_ONLY=lockaway,internallinks,chooser,scanned,edited,added,heldup,unreadable,kept,linked,pinned,sheets,collection,tags,nested,groups,inboxgroups,inboxmusic,seek,kinds,names,authors,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,word,plain,room,refresh runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -227,6 +227,7 @@ const errors = [];
 // An iPhone's browser as it names itself: the reader then reads a kept file into memory before showing it, as it does on
 // WebKit (keptBlob in app.js). Chromium still does the work; what is tried is the reader's way through.
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Mobile/15E148 Safari/604.1';
+const SAFARI_MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15';   // the hub computer's installed reader (REVIEW.md 250)
 async function run(name, userAgent, roomToo) {
   label = name;
   rmSync(join(work, 'state'), { recursive: true, force: true });
@@ -753,6 +754,91 @@ async function addedOffline(name, userAgent) {
 // back), listed and openable from here, marked ↑, and kept through a reload; once the hub is back, nothing pressed, the
 // files are on it, the folder has its front page and its tag (the copy the hub had elsewhere under the tag where it
 // is), the new version is beside the old one and the two are said to be versions, and nothing is left waiting.
+// Files added here that can no longer be read (2 December 2026, asked; REVIEW.md 250): on the hub computer's installed
+// reader one such file ("NotFoundError") held back every upload after it for a week. Their records are made unreadable
+// here (a value in place of the Blob, which cannot be read as one, as a Blob whose bytes are gone cannot), and the file
+// added after them must still reach the hub. Then the warning, pressed, opens a dialog with a line for each: one is
+// re-uploaded, one re-created from a box, one left (the warning goes, it waits quietly), one discarded.
+async function unreadableOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  rmSync(join(ws, 'inbox'), { recursive: true, force: true });
+  await startHub();
+  const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 }, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async () => { await p.goto(base + '/'); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  await start();
+  await p.evaluate(() => navigator.serviceWorker.ready);
+  if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+  await stopHub();
+  const add = async (n, text) => {
+    await p.setInputFiles('#fileInput', [{ name: n, mimeType: 'text/markdown', buffer: Buffer.from(text) }]);
+    await until(() => !document.getElementById('gate').hidden && document.querySelectorAll('#gate .upFile').length === 1);
+    await p.evaluate(() => document.querySelector('#gate button.main').click());
+    await until(() => document.getElementById('gate').hidden, null, 10000).catch(() => {});
+  };
+  const waiting = () => p.evaluate(async () => { const { store } = await import('/local.js'); return (store.get('pending:' + store.get('hub:config')?.root) || []).map((f) => f.path).sort(); });
+  const lost = ['lost a.md', 'lost b.md', 'lost c.md', 'lost d.md'];
+  for (const n of lost) await add(n, `# ${n}, as it was\n`);
+  for (let i = 0; i < 40 && (await waiting()).length < 4; i++) await p.waitForTimeout(250);
+  // Their bytes gone: the records stay, their blobs are no longer ones.
+  const broke = await p.evaluate(async (names) => {
+    const { store, idb } = await import('/local.js');
+    let n = 0;
+    for (const name of names) {
+      const key = store.get('hub:config')?.root + '|inbox/' + name, rec = await idb.get('files', key);
+      if (rec && (await idb.put('files', { ...rec, blob: { gone: true } }))) n++;
+    }
+    return n;
+  }, lost);
+  check(broke === 4, `four files added with the hub off are made unreadable on this device (${broke})`);
+  await add('later.md', '# Added after them\n');
+  for (let i = 0; i < 40 && (await waiting()).length < 5; i++) await p.waitForTimeout(250);
+  check((await waiting()).length === 5, `all five wait while the hub is off (${(await waiting()).join(', ')})`);
+  await startHub();
+  const onHub = (n) => { try { return readFileSync(join(ws, 'inbox', n), 'utf8'); } catch { return null; } };
+  for (let i = 0; i < 160 && !onHub('later.md'); i++) await p.waitForTimeout(250);
+  check(onHub('later.md') === '# Added after them\n', 'once the hub is back, the file added after the unreadable ones is on it');
+  check(lost.every((n) => onHub(n) === null), 'the unreadable ones are not sent');
+  const brief = () => p.evaluate(() => { const b = document.getElementById('netBrief'); return b.hidden ? '' : b.textContent; });
+  const said = await until(() => /4 files added on this device cannot be read.*Everything else is sent/.test(document.getElementById('netBrief')?.textContent || ''), null, 15000).then(() => true, () => false);
+  check(said, `the warning names the four and says everything else is sent (${await brief()})`);
+  // Pressed, the dialog: a line for each.
+  await p.evaluate(() => document.getElementById('netBrief').click());
+  const rows = await until(() => document.querySelectorAll('#gate .heldRow').length === 4, null, 5000).then(() => true, () => false);
+  check(rows, 'pressing the warning opens a dialog with a line for each of the four');
+  const row = (n) => `#gate .heldRow:has(b:text-is("${n}"))`;
+  const press = (n, label) => p.locator(`${row(n)} button`, { hasText: label }).first().click();
+  // Re-upload: the file picked again goes in its place and is sent.
+  const [chooser] = await Promise.all([p.waitForEvent('filechooser'), press('lost a.md', 'Re-upload')]);
+  await chooser.setFiles([{ name: 'lost a.md', mimeType: 'text/markdown', buffer: Buffer.from('# lost a, found again\n') }]);
+  for (let i = 0; i < 80 && !onHub('lost a.md'); i++) await p.waitForTimeout(250);
+  check(onHub('lost a.md') === '# lost a, found again\n', 're-uploaded: the file picked again is on the hub under the same name');
+  // Re-create: its text written again.
+  await press('lost b.md', 'Re-create');
+  await p.locator(`${row('lost b.md')} textarea`).fill('# lost b, written again\n');
+  await press('lost b.md', 'Save and send');
+  for (let i = 0; i < 80 && !onHub('lost b.md'); i++) await p.waitForTimeout(250);
+  check(onHub('lost b.md') === '# lost b, written again\n', 're-created: the text written in the box is on the hub under the same name');
+  // Leave it: still waiting, no longer said.
+  await press('lost c.md', 'Leave it');
+  await p.waitForTimeout(300);
+  check(/“lost d\.md”, added on this device, cannot be read/.test(await brief()), `left: the warning now names only the one not dealt with (${await brief()})`);
+  // Discard: asked on the button, then done.
+  await press('lost d.md', 'Discard');
+  await press('lost d.md', 'Discard: press again');
+  const cleared = await until(() => { const b = document.getElementById('netBrief'); return b.hidden || !/cannot be read/.test(b.textContent); }, null, 10000).then(() => true, () => false);
+  check(cleared, 'discarded and left: the warning is cleared');
+  for (let i = 0; i < 40 && (await waiting()).length > 1; i++) await p.waitForTimeout(250);
+  check(JSON.stringify(await waiting()) === '["inbox/lost c.md"]', `only the one left is still waiting (${(await waiting()).join(', ')})`);
+  const quietly = await p.evaluate(() => [...document.querySelectorAll('#gate .heldRow b')].map((b) => b.textContent).join(',') + ' | ' + (document.getElementById('net')?.textContent || ''));
+  check(/^lost c\.md \|/.test(quietly) && /1 file added on this device cannot be read and is left waiting/.test(quietly), `the dialog keeps the one left, and the connection panel names it quietly (${quietly.slice(0, 200)})`);
+  await ctx.close();
+  await stopHub();
+}
+
 async function heldUploadOff(name) {
   label = name;
   rmSync(join(work, 'state'), { recursive: true, force: true });
@@ -3944,12 +4030,12 @@ async function qbarOff(name, userAgent) {
     await p.tap('#mFind');
     await until(() => { const f = document.querySelector('.mg-find'); return f && !f.hidden; }, null, 8000);
     await settle(300);
-    const empty = await p.evaluate(() => { const f = document.querySelector('.mg-find'), r = f.getBoundingClientRect(); return { v: document.documentElement.style.getPropertyValue('--mg-find-top'), cs: getComputedStyle(f).top, n: document.querySelectorAll('.mg-find').length, cls: f.className, top: Math.round(r.top), bar: Math.round(document.getElementById('mobileBar').getBoundingClientRect().bottom), o: +getComputedStyle(f).opacity }; });
+    const empty = await p.evaluate(() => { const f = document.querySelector('.mg-find'), r = f.getBoundingClientRect(); return { v: document.documentElement.style.getPropertyValue('--mg-find-top'), cs: getComputedStyle(f).top, n: document.querySelectorAll('.mg-find').length, cls: f.className, top: Math.round(r.top), bar: Math.round(document.getElementById('bareBar').getBoundingClientRect().bottom), o: +getComputedStyle(f).opacity }; });
     await p.keyboard.type('Paragraph 3');
     await settle(400);
     const typed = await p.evaluate(() => +getComputedStyle(document.querySelector('.mg-find')).opacity);
     if (shots) await p.screenshot({ path: join(shots, 'qbar-find.png') });
-    check(empty.top >= empty.bar && empty.o < 1 && typed === 1, `find in the page lies under the top bar (${JSON.stringify(empty)}), faint while empty (${empty.o}), clear once typed in (${typed})`);
+    check(empty.top >= empty.bar && empty.o < 1 && typed === 1, `find in the page lies under what is at the top (the toggle and ⚡: the bar is at the foot) (${JSON.stringify(empty)}), faint while empty (${empty.o}), clear once typed in (${typed})`);
     await p.keyboard.press('Escape');
     // The setting off: the top bar as it was.
     await p.evaluate(() => document.getElementById('qbarToggle').click());
@@ -5405,6 +5491,8 @@ try {
   if (runs('added')) await addedOffline('[added offline] ', null);
   if (runs('added')) await addedOffline('[added offline, as an iPhone] ', IPHONE);
   if (runs('heldup')) await heldUploadOff('[uploads held, a computer] ');
+  if (runs('unreadable')) await unreadableOff('[unreadable file] ', null);
+  if (runs('unreadable')) await unreadableOff('[unreadable file, as Safari] ', SAFARI_MAC);
   if (runs('linked')) await linked('[links] ', null);
   if (runs('linked')) await linked('[links, as an iPhone] ', IPHONE);
   if (runs('pinned')) await pinned('[front page kept] ', null);

@@ -19,11 +19,12 @@ const hub = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 // The checks of hub/js's modules and of the page's stylesheet, each its own `npm run test:<name>` too. A new one that
 // needs neither server nor browser belongs here as well as in package.json and CI.
-// find, organize: the search's terms and Organize's table (several terms ranked by how many a file holds, 1 December
-// 2026); heic: HEIC made a JPEG or a looping GIF (2 December 2026). A name with no test/<name>.mjs on this branch is
-// passed over, so one list serves every line of the repository.
+// Skip names absent on this branch so the list can also include main's hypothesis test. Tint has its own script.
 const UNITS = ['anchors', 'links', 'thumbs', 'memo', 'sheets', 'copy', 'stamps', 'pictures', 'hypothesis', 'aiff',
-  'autokeep', 'affirm', 'collections', 'carry', 'scan', 'scale', 'find', 'organize', 'heic', 'wrsheet'].filter((n) => existsSync(join(hub, 'test', `${n}.mjs`)));
+  'autokeep', 'affirm', 'collections', 'carry', 'scan', 'scale', 'find', 'formats', 'kept', 'keys', 'kinds', 'lines',
+  'meta', 'moveover', 'names', 'organize', 'pagemd', 'rename', 'rules', 'service-worker', 'shell', 'sync', 'tags',
+  'tagsuggest', 'uploads', 'writings', 'phonebar', 'heic', 'outbox', 'wrsheet']
+  .filter((name) => existsSync(join(hub, 'test', `${name}.mjs`)));
 
 // The page's own scripts: a syntax error in one is a blank reader, and nothing above would see it.
 const PAGE = ['app.js', 'local.js', 'sw.js', 'vault.js', 'trust.js', ...readdirSync(join(hub, 'js')).filter((f) => f.endsWith('.js')).map((f) => `js/${f}`)];
