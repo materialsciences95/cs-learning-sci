@@ -1,3 +1,14 @@
+## Other devices catch up when the reader comes back in front (2 December 2026, asked; `REVIEW.md` 254)
+
+Asked: "some updates are on the PWA on the computer the hub runs from but not the other devices". A phone's web app woken from the background missed what the live line said while it slept, and never asked whether a newer reader was ready.
+
+- [x] `hub/js/wake.js` (`onWake`, `missedWhileDown`; `npm run test:wake`, in quicktest and CI) and `wakeUp` in `app.js`: back in front with the hub in reach, the live line reopened if shut, the hub's view taken again after 15 s away (`refreshHub({ quiet: true })`), the page's files checked by the service worker at most every 10 minutes (`'check'` in `sw.js`, `registration.update()`).
+- [x] The live line opened again after a break takes the hub's view again (`listen`'s `onopen`).
+- [x] The service worker's background check no longer cuts a changed file part way: the 8 s is for the hub to answer.
+- [x] `test:offline` part `wake` (phone, iPhone user agent).
+- [ ] Seen on the iPhone: a file added on the hub computer shows on the phone after switching back to the app, and a new reader offers "a newer version is ready" without closing the app.
+- [ ] A browser check that `'check'` finds a changed page file and shows `#fresh`.
+
 ## Margins on a page of things: the Music page, the inbox, home (2 December 2026, asked; `REVIEW.md` 253)
 
 Asked: "Realizing pages like the music page, inbox and home need margins on the left and right - they will feel more digestable and less visually overwhelming which will help navigate the huge libraries", then "And appropriately measure them for a mobile, they may not be the same for the phone PWA".
