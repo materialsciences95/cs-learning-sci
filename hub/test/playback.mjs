@@ -145,7 +145,7 @@ async function run(name, iphone) {
   // The track's page is the Music page (28 November 2026): every track is a line of its "Every track" table, with its queue button.
   await until((x) => document.querySelector(`.pane.active [data-q="${x}"]`), B);
   // A line of the queue shows its track's artwork, from this device with the server off; a track with none, an empty square.
-  const qLine = (path) => `.pane.active .player .track[data-path="${path}"]:has(.mvs)`;   // a line of the queue, not of "All tracks"
+  const qLine = (path) => `.pane.active .player .track[data-path="${path}"]:has(.qart)`;   // a line of the queue, including the current track
   const queueArt = async (path) => { await p.evaluate((x) => document.querySelector(`.pane.active [data-q="${x}"]`).click(), path); await until(() => !document.getElementById('trackFly').hidden); await p.evaluate(() => [...document.querySelectorAll('#trackFly .item')].find((b) => b.textContent === 'Add last').click()); };
   await queueArt(ART);
   await queueArt(A);
@@ -189,17 +189,21 @@ async function run(name, iphone) {
   let n = await now();
   check(n.blob && n.n === 1, `the kept track plays from this device (${JSON.stringify(n)})`);
   // "Add the rest of its folder": the tracks that follow what is playing in its folder, queued after it at one press.
-  check(await p.evaluate(() => !document.querySelector('.pane.active .player .qrest')), 'with every track of the folder queued, "add the rest" is not offered');
+  // Always there while a track of a folder plays (2 December 2026, asked); with the rest queued already, it asks before or after the queue.
+  check(await p.evaluate(() => document.querySelector('.pane.active .player .qrest')?.textContent) === 'add the rest of “tunes” · 2', 'with every track of the folder queued, "add the rest" is still offered');
+  await menu('.pane.active .player .qrest');
+  check((await p.evaluate(() => [...document.querySelectorAll('#trackFly .item')].map((b) => b.textContent))).join() === 'Before the queue: next, all 2,After the queue: last', '  and asks where: before the queue or after it');
+  await p.keyboard.press('Escape');
   for (const t of [B, C]) { await p.evaluate((q) => document.querySelector(q + ' > button.q[data-icon="remove"]').click(), qLine(t)); await until((q) => !document.querySelector(q), qLine(t)); }
   const offer = await p.evaluate(() => document.querySelector('.pane.active .player .qrest')?.textContent || '');
   check(offer === 'add the rest of “tunes” · 2', `with two tracks of its folder after what is playing not queued, it is offered (${offer})`);
   await p.evaluate(() => document.querySelector('.pane.active .player .qrest').click());
-  check((await saved('queue:')).list.join() === [A, B, C].join() && await p.evaluate(() => !document.querySelector('.pane.active .player .qrest')), `pressed, they are queued after what is playing, in the folder's order (${(await saved('queue:')).list.join()})`);
+  check((await saved('queue:')).list.join() === [A, B, C].join() && await p.evaluate(() => !!document.querySelector('.pane.active .player .qrest')), `pressed with nothing queued, they are queued after what is playing, in the folder's order, and the button stays (${(await saved('queue:')).list.join()})`);
   await p.evaluate(() => document.querySelector('.pane.active .player .qhead .qclear').click());
   await p.evaluate(() => document.querySelector('.pane.active .player .qrest').click());
   check((await saved('queue:')).list.join() === [A, B, C].join(), `with nothing queued, the queue becomes what is playing and the rest of its folder (${(await saved('queue:')).list.join()})`);
   await p.evaluate(() => document.querySelector('#mini .pl-shuf')?.click());
-  check(await p.evaluate(() => ![...document.querySelectorAll('#queueFly .item')].some((b) => /^Add the rest/.test(b.textContent))), '  and the shuffle button\'s menu does not offer it when there is none');
+  check(await p.evaluate(() => [...document.querySelectorAll('#queueFly .item')].filter((b) => /^Add the rest/.test(b.textContent)).map((b) => b.textContent).join()) === 'Add the rest of “tunes” · 2 before the queue,Add the rest of “tunes” · 2 after the queue', '  and the shuffle button\'s menu offers it, before the queue or after it');
   await p.keyboard.press('Escape');
   // The music button on the note box (a phone's): in the accent while sound plays, grey when it does not.
   const tint = () => p.evaluate(() => { const b = document.getElementById('musicBtn'), probe = document.createElement('i'); probe.style.color = 'var(--accent2)'; document.body.append(probe); const acc = getComputedStyle(probe).color; probe.remove(); return { on: getComputedStyle(b).color === acc, c: getComputedStyle(b).color, acc }; });
@@ -212,18 +216,17 @@ async function run(name, iphone) {
   const line = (path) => `.pane.active .player .qhead ~ .track[data-path="${path}"]`, more = (path) => line(path) + ' .mvs button.more';
   const onLine = await p.evaluate((q) => [...document.querySelectorAll(q + ' .mvs button')].map((b) => b.dataset.icon).join(), line(B));
   check(onLine === 'up,down,more', `a line of the queue has one up, one down and a menu (${onLine})`);
-  let m = await menu(more(A));
-  check(m.map((x) => x.t + (x.off ? ' (off)' : '')).join() === 'Play next (off),To the top of the queue (off),To the bottom of the queue', `its menu: play next, to the top, to the bottom; off where they would change nothing (${m.map((x) => x.t + (x.off ? ' (off)' : '')).join()})`);
-  await p.keyboard.press('Escape');
-  m = await menu(more(B));
-  check(m[0].off && await fitsMenu(), '  "play next" is off for what is next already; the menu is on the screen');
+  // What is playing is the middle of the list (2 December 2026: the history above it, the queue below): it is not moved.
+  check(await p.evaluate((q) => !document.querySelector(q + ' .mvs'), line(A)), 'the line of what is playing has no up, down or menu');
+  let m = await menu(more(B));
+  check(m.map((x) => x.t + (x.off ? ' (off)' : '')).join() === 'Play next (off),To the top of the queue (off),To the bottom of the queue' && await fitsMenu(), `its menu: play next, to the top, to the bottom; off where they would change nothing; on the screen (${m.map((x) => x.t + (x.off ? ' (off)' : '')).join()})`);
   await p.keyboard.press('Escape');
   await menu(more(C));
   await pick('Play next');
   check((await saved('queue:')).list.join() === [A, C, B].join(), `"play next" puts a track straight after what is playing (${(await saved('queue:')).list.join()})`);
   await menu(more(B));
   await pick('To the top of the queue');
-  check((await saved('queue:')).list.join() === [B, A, C].join(), `"to the top" from the menu (${(await saved('queue:')).list.join()})`);
+  check((await saved('queue:')).list.join() === [A, B, C].join(), `"to the top" from the menu: next to play, never above what is playing (${(await saved('queue:')).list.join()})`);
   await menu(more(B));
   await pick('To the bottom of the queue');
   check((await saved('queue:')).list.join() === [A, C, B].join(), `"to the bottom" from the menu (${(await saved('queue:')).list.join()})`);

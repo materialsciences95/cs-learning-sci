@@ -3262,22 +3262,23 @@ const checks = [
     await until(p, () => document.querySelector('[data-q="media/quiet2.wav"]'));   // a line of the Music page's "Every track" (28 November 2026)
     await queueIt(b); await queueIt(a);
     let q = await saved();
-    check(t, q?.list.join() === [b, a].join() && !q.shuffled, `queued in the order pressed (${JSON.stringify(q?.list)})`);
+    // `a` is open, so ready to play: added, it takes its place first, what was queued after it (2 December 2026: the list is the history, what is playing, then the queue).
+    check(t, q?.list.join() === [a, b].join() && !q.shuffled, `queued: what is ready to play first, then the rest (${JSON.stringify(q?.list)})`);
     await p.click('.player .pl-shuf');
     await until(p, () => !document.getElementById('queueFly').hidden);
     await p.locator('#queueFly .seg button', { hasText: /^On$/ }).click();
     q = await saved();
-    check(t, q.shuffled && q.unshuffled.join() === [b, a].join() && await p.getAttribute('.player .pl-shuf', 'aria-pressed') === 'true', 'shuffle on: the button says so, and the order before is kept');
+    check(t, q.shuffled && q.unshuffled.join() === [b].join() && await p.getAttribute('.player .pl-shuf', 'aria-pressed') === 'true', 'shuffle on: the button says so, and the order before is kept');
     check(t, await p.locator('#queueFly .item', { hasText: 'Shuffle again' }).isVisible(), '  the flyout stays, with "shuffle again"');
     await p.locator('#queueFly .seg button', { hasText: /^Off$/ }).click();
     q = await saved();
-    check(t, !q.shuffled && q.list.join() === [b, a].join(), `off puts the queue back in its order (${JSON.stringify(q.list)})`);
+    check(t, !q.shuffled && q.list.join() === [a, b].join(), `off puts the queue back in its order (${JSON.stringify(q.list)})`);
     await p.keyboard.press('Escape');
     await p.click('.player .qhead .qclear');
     q = await saved();
     check(t, q.list.length === 0 && await p.locator('.player .qnone .qclear', { hasText: 'undo' }).isVisible(), '"clear" beside the queue empties it, and offers undo');
     await p.click('.player .qnone .qclear');
-    check(t, (await saved()).list.join() === [b, a].join(), '  undo puts it back');
+    check(t, (await saved()).list.join() === [a, b].join(), '  undo puts it back');
     await p.click('#mini .mini-qh .qclear');
     check(t, (await saved()).list.length === 0, 'the sidebar\'s "clear" beside "Up next" too');
     await p.click('#mini .pl-shuf');
