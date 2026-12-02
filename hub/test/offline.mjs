@@ -3483,13 +3483,13 @@ async function writingsOff(name, userAgent) {
   a.setDefaultTimeout(15000); b.setDefaultTimeout(15000);
   const pa = await a.newPage(), pb = await b.newPage();
   for (const p of [pa, pb]) p.on('pageerror', (e) => errors.push(e.message));
-  const frameOf = async (p) => { await p.waitForFunction(() => document.querySelector('.pane.active iframe.hubApp[data-app="writings"]'), null, { timeout: 20000 }); const f = await (await p.$('.pane.active iframe.hubApp[data-app="writings"]')).contentFrame(); await f.waitForFunction(() => document.getElementById('status').textContent.length > 0 && typeof Weave === 'object', null, { timeout: 15000 }); return f; };
+  const frameOf = async (p) => { await p.waitForFunction(() => document.querySelector(':is(.pane.active, #wrSheet) iframe.hubApp[data-app="writings"]'), null, { timeout: 20000 }); const f = await (await p.$(':is(.pane.active, #wrSheet) iframe.hubApp[data-app="writings"]')).contentFrame(); await f.waitForFunction(() => document.getElementById('status').textContent.length > 0 && typeof Weave === 'object', null, { timeout: 15000 }); return f; };
   const openApp = async (p) => { await p.goto(base + '/?doc=' + encodeURIComponent('app:writings')); return frameOf(p); };
   const shot = async (file) => { if (shots) await pa.screenshot({ path: join(shots, (userAgent ? 'iphone-' : '') + file) }); };
   const status = (f) => f.textContent('#status');
   const waitStatus = (f, re, timeout = 15000) => f.waitForFunction((src) => new RegExp(src).test(document.getElementById('status').textContent), re.source, { timeout });
   const pieceMd = (f) => f.evaluate(() => (piece ? Weave.toMarkdown(piece, { front: false }) : ''));
-  const typeAt = async (f, p, sel, text) => { await f.click(sel); await f.evaluate((s) => { const d = document.querySelector(s), r = document.createRange(); r.selectNodeContents(d); r.collapse(false); getSelection().removeAllRanges(); getSelection().addRange(r); }, sel); await p.keyboard.type(text); };
+  const typeAt = async (f, p, sel, text) => { await f.click(sel); await f.evaluate((s) => { const d = document.querySelector(s), r = document.createRange(); d.closest('[contenteditable]')?.focus(); r.selectNodeContents(d); r.collapse(false); getSelection().removeAllRanges(); getSelection().addRange(r); }, sel); await p.keyboard.type(text); };
   try {
     for (const p of [pa, pb]) { await p.goto(base + '/'); await p.evaluate(() => navigator.serviceWorker.ready); }
     // Written on a phone, with the hub in reach: kept on the device and on the hub.
@@ -3537,7 +3537,7 @@ async function writingsOff(name, userAgent) {
     await pa.keyboard.press('Enter');
     await pa.keyboard.type('Under it.');
     await fa.evaluate(() => { document.getElementById('title').focus(); });   // the caret away from the heading
-    await pa.waitForFunction(() => document.querySelector('.pane.active iframe.hubApp')?.wrOutline?.lines.length, null, { timeout: 5000 }).catch(() => {});
+    await pa.waitForFunction(() => document.querySelector(':is(.pane.active, #wrSheet) iframe.hubApp')?.wrOutline?.lines.length, null, { timeout: 5000 }).catch(() => {});
     await pa.evaluate(() => { if (document.getElementById('dial').hidden) document.getElementById('tocBtn').click(); });
     const dial = await pa.evaluate(() => ({ kind: document.getElementById('tocBtn').dataset.kind, says: document.querySelector('#dial .dialWords small')?.textContent || '', lines: [...document.querySelectorAll('#dial .d')].map((d) => d.textContent.trim()) }));
     await pa.evaluate(() => [...document.querySelectorAll('#dial .d')].find((d) => d.textContent.includes('Part two'))?.click());
@@ -3548,7 +3548,7 @@ async function writingsOff(name, userAgent) {
     await typeAt(fa, pa, '#body .b:last-child', '');
     await fa.click('#bringBtn');
     await pa.waitForSelector('#gate .card.wrPick .wrRow');
-    const sheet = await pa.evaluate(() => { const c = document.querySelector('#gate .card.wrPick').getBoundingClientRect(), f = document.querySelector('.pane.active iframe.hubApp').getBoundingClientRect(); return { top: Math.round(c.top), h: innerHeight, frameTop: Math.round(f.top) }; });
+    const sheet = await pa.evaluate(() => { const c = document.querySelector('#gate .card.wrPick').getBoundingClientRect(), f = document.querySelector(':is(.pane.active, #wrSheet) iframe.hubApp').getBoundingClientRect(); return { top: Math.round(c.top), h: innerHeight, frameTop: Math.round(f.top) }; });
     await pa.evaluate(() => [...document.querySelectorAll('#gate .wrPick .wrRow')].find((r) => r.textContent.includes('a passage worth quoting')).click());
     await pa.evaluate(() => document.querySelector('#gate .wrPick button.main').click());
     await fa.waitForSelector('#body .emb');
@@ -3603,6 +3603,7 @@ async function writingsOff(name, userAgent) {
     await shot('writings-search-phone.png');
     await pa.evaluate(() => document.querySelector('#seek .seekX')?.click());
     // Published: a page of the hub under "writings", from the version kept then.
+    await pa.waitForFunction(() => !document.body.classList.contains('wrPeek'), null, { timeout: 5000 }).catch(() => {}); await pa.waitForTimeout(300);   // the sheet back up from its bar (wrSheetBack)
     await fa.click('#pieceBtn');
     await fa.click('#sheet .line');
     await waitStatus(fa, /Published/);
@@ -3784,7 +3785,7 @@ async function wrJoinOff(name, userAgent, phone) {
   const p = await ctx.newPage(), q = await other.newPage();
   for (const x of [p, q]) x.on('pageerror', (e) => errors.push(e.message));
   const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
-  const frameOf = async (pg) => { await pg.waitForFunction(() => document.querySelector('.pane.active iframe.hubApp[data-app="writings"]'), null, { timeout: 20000 }); const f = await (await pg.$('.pane.active iframe.hubApp[data-app="writings"]')).contentFrame(); await f.waitForFunction(() => document.getElementById('status').textContent.length > 0 && typeof Weave === 'object', null, { timeout: 15000 }); return f; };
+  const frameOf = async (pg) => { await pg.waitForFunction(() => document.querySelector(':is(.pane.active, #wrSheet) iframe.hubApp[data-app="writings"]'), null, { timeout: 20000 }); const f = await (await pg.$(':is(.pane.active, #wrSheet) iframe.hubApp[data-app="writings"]')).contentFrame(); await f.waitForFunction(() => document.getElementById('status').textContent.length > 0 && typeof Weave === 'object', null, { timeout: 15000 }); return f; };
   const openApp = async (pg) => { await pg.goto(base + '/?doc=' + encodeURIComponent('app:writings')); return frameOf(pg); };
   const pieces = (f) => f.evaluate(() => Object.values(state.pieces).map((x) => ({ id: x.id, app: Weave.field(x, 'app', ''), st: Weave.field(x, 'state', 'draft'), title: Weave.title(x) })));
   try {
@@ -3851,6 +3852,7 @@ async function wrJoinOff(name, userAgent, phone) {
     await p.fill('#gate .card.wrPick input[type="search"]', 'form');
     await p.evaluate(() => [...document.querySelectorAll('#gate .wrPick .wrRow')].find((r) => r.title.includes('lists/form.pdf'))?.click());
     await f.waitForSelector('#refs .ref');
+    await until(() => !document.body.classList.contains('wrPeek'), null, 5000).catch(() => {}); await p.waitForTimeout(300);   // on a phone, the sheet back up from its bar (wrSheetBack) before its chip is pressed
     const chip = await f.evaluate(() => { const r = document.querySelector('#refs .ref').getBoundingClientRect(), m = document.querySelector('main').getBoundingClientRect(); return { name: document.querySelector('#refs .ref .nm').textContent, right: Math.round(m.right - r.right), top: Math.round(r.top) }; });
     await f.click('#refs .ref .nm');
     const tab = await until(() => (window.__tabs = [...document.querySelectorAll('.pane.active .tab')].map((t) => t.title)).includes('lists/form.pdf'), null, 8000).then(() => true, () => false);

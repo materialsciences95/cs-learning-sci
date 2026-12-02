@@ -351,7 +351,7 @@ const checks = [
       await p.locator('.outAsk').getByRole('button', { name: 'Cancel' }).click();
       await f.getByRole('button', { name: /Open source roundup/ }).last().click();
       await p.waitForFunction(path => document.querySelector('.tab.active')?.title === path, roundupPath);
-      check(t, await p.locator('.tab[title="app:writings"]').count() === 1, 'the original roundup opens while the writing stays in its tab');
+      check(t, await p.locator('.tab[title="app:writings"]').count() === (opts === PHONE ? 0 : 1) && (opts !== PHONE || await p.evaluate(() => document.body.classList.contains('wrOn'))), 'the original roundup opens while the writing stays in its tab (on a phone, in its sheet at the foot)');
     }
     const saved = JSON.parse(readFileSync(join(ws, 'Apps', 'Writings', 'writings.json'), 'utf8'));
     check(t, JSON.stringify(saved).includes('grant-1') && JSON.stringify(saved).includes('details'), 'the application and field references are kept');

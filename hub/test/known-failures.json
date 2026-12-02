@@ -2,6 +2,13 @@
   "about": "Checks that fail on claude/new-system before any change, so a thread does not look into them again. test:changed reports them as 'known' and does not count them. Add one only after running it on the base (CLAUDE.md, 'Checks: only what a change needs'); whoever fixes one takes it out. suite: browser (check = its name), offline (check = the part), playback, versions, clips or apps (check = the suite).",
   "known": [
     {
+      "suite": "offline",
+      "check": "chooser",
+      "since": "2026-12-02",
+      "seen": "[files chosen] the dialog says the HEIC is kept but not listed, and that they are kept here while the hub is away (as a computer and as an iPhone); fails run alone on the base too",
+      "where": "test/offline.mjs, chooserOff"
+    },
+    {
       "suite": "browser",
       "check": "documents full screen on a phone",
       "since": "2026-11-28",
