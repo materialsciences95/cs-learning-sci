@@ -18958,7 +18958,7 @@ function paintPhoneBar() {
 // contents as the title did; the small number at its corner (#mTabN) lists them all in a menu. With one tab the page's
 // name is shown as before (body.mtabs only with two or more).
 function paintMTabs() {
-  const pane = state.active, p = state.panes[pane], tabs = p?.tabs || [], many = tabs.length > 1;
+  const pane = state.active, p = state.panes[pane], tabs = p?.tabs || [], many = phone.matches && tabs.length > 1;   // a computer has its tab bar
   const box = $('mTabs'), rail = box.querySelector('.mTabsRail'), n = $('mTabN');
   document.body.classList.toggle('mtabs', many);
   box.hidden = !many;

@@ -37,7 +37,7 @@ check(/view\.docsFull = view\.docsFull !== true/.test(app) && /'fullToggle'\)\.s
 check(/<div id="mTabs" hidden role="group" aria-label="Open tabs"><div class="mTabsRail"><\/div><button id="mTabN" type="button"><\/button><\/div>/.test(html), 'the strip and its count are in the bar, the count a button of type="button"');
 const tabs = fn('paintMTabs');
 check(/tabs\.map\(\(t\) =>/.test(tabs) && /'mTab' \+ \(t === p\.active \? ' cur' : ''\)/.test(tabs) && /b\.type = 'button'/.test(tabs), 'a button for every open tab, the one in front marked');
-check(/many = tabs\.length > 1/.test(tabs) && /n\.textContent = tabs\.length/.test(tabs), 'the count is how many are open, shown with two or more');
+check(/many = phone\.matches && tabs\.length > 1/.test(tabs) && /n\.textContent = tabs\.length/.test(tabs), 'the count is how many are open, shown with two or more');
 check(/rail\.scrollLeft = to/.test(tabs) && /Math\.abs\(rail\.scrollLeft - to\) > 1/.test(tabs), 'the tab in front is brought into sight, scrolled only when it moves');
 check(/root\.addEventListener\('scroll', \(e\) => \{ if \(e\.target\?\.closest\?\.\('#mTabs'\)\) return;/.test(app), 'the strip sliding does not close the link flyout');
 check(/paintMTabs\(\);\n\}/.test(fn('paintPhoneBar') + '\n}'), 'drawn with the phone\'s bar (renderTabs and chrome draw that)');
