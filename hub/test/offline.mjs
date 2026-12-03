@@ -3966,12 +3966,16 @@ async function qbarOff(name, userAgent) {
     if (await keep.count()) await keep.first().evaluate((x) => x.click());
     await until(() => { const line = [...document.querySelectorAll('#settings .sub')].find((d) => d.textContent.includes(' documents copied')); const m = line && /(\d+) of (\d+)/.exec(line.textContent); return m && m[1] === m[2]; }, null, 60000).catch(() => {});
     await settle(800);
-    // Writings has no note box, so no row: the list's button, the notes and ⋯ are in the top bar while it is in front.
+    // Writings docks below the reader, including the navigation and note box.
     await start('app:writings');
-    await until(() => document.querySelector('#panes .pane.active iframe.hubApp[data-app="writings"]'), null, 20000);
-    await settle(600);
-    const wr = await look();
-    check(wr.top.includes('mFiles') && wr.top.includes('mNotes') && wr.top.includes('mMore') && !wr.inRow && !wr.row, `on Writings (no note box) the list's button, the notes and ⋯ are in the top bar (${wr.top.join(', ')})`);
+    await p.locator('#wrSheet iframe.hubApp[data-app="writings"]').waitFor();
+    if (await p.locator('body.wrFull').count()) await p.tap('#wrSheet .wrSize');
+    const aboveSheet = await until(() => {
+      const bar = document.getElementById('mobileBar').getBoundingClientRect();
+      const sheet = document.getElementById('wrSheet').getBoundingClientRect();
+      return document.body.classList.contains('wrDock') && bar.height > 0 && bar.top >= 0 && bar.bottom <= sheet.top;
+    }, null, 10000).then(() => true, () => false);
+    check(aboveSheet, 'the navigation bar stays at the foot of the reader above docked Writings');
     await stopHub();
     await start('kept/reading.md');
     await until(() => document.querySelectorAll('#panes .pane.active article p').length >= 2, null, 20000);
@@ -3979,7 +3983,7 @@ async function qbarOff(name, userAgent) {
     const one = await look();
     if (shots) await p.screenshot({ path: join(shots, 'qbar-one.png') });
     check(one.top.join() === 'mBack,mHead' && one.barH <= 44 && one.row && one.first === 'mFiles' && one.order.join() === one.want.join() && one.find === 'find' && one.inRow && !one.quickBtn,
-      `the top bar holds back and the page's name, lower; the row is out on a document, in the order asked: the list's button, "find" in letters, music, look, apps, notes, ⋯, ×, the gear (${JSON.stringify(one)})`);
+      `the navigation bar holds back and the page's name, lower; the row is out on a document, in the order asked: the list's button, "find" in letters, music, look, apps, notes, ⋯, ×, the gear (${JSON.stringify(one)})`);
     // A note being written: the row makes way, so its top bar buttons go back up meanwhile, and down again after.
     await p.tap('#input');
     await settle(400);
@@ -3987,7 +3991,7 @@ async function qbarOff(name, userAgent) {
     await p.evaluate(() => document.getElementById('input').blur());
     await settle(600);
     const idle = await look();
-    check(busy.top.includes('mFiles') && busy.top.includes('mMore') && !busy.inRow && idle.inRow && idle.row, `while a note is written the list's button and ⋯ are in the top bar (${busy.top.join(', ')}), back in the row after (${idle.inRow})`);
+    check(busy.top.includes('mFiles') && busy.top.includes('mMore') && !busy.inRow && idle.inRow && idle.row, `while a note is written the list's button and ⋯ are in the navigation bar (${busy.top.join(', ')}), back in the row after (${idle.inRow})`);
     // Two tabs: the apps' Music.
     await p.tap('#quickRow [data-key="apps"]');
     await until(() => document.querySelector('#gate:not([hidden]) .appCard'));
@@ -4043,7 +4047,7 @@ async function qbarOff(name, userAgent) {
     await p.evaluate(() => document.getElementById('qbarToggle').click());
     await settle(300);
     const off = await look();
-    check(off.top.includes('mFiles') && off.top.includes('mNotes') && off.top.includes('mMore') && !off.inRow, `"quick buttons below" off: the list's button, the notes and ⋯ are in the top bar again (${off.top.join(', ')})`);
+    check(off.top.includes('mFiles') && off.top.includes('mNotes') && off.top.includes('mMore') && !off.inRow, `"quick buttons below" off: the list's button, the notes and ⋯ are in the navigation bar again (${off.top.join(', ')})`);
   } catch (e) { check(false, 'qbar: ' + e.message.split('\n')[0] + ' ' + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();

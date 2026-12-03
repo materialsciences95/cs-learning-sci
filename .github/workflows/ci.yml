@@ -123,6 +123,8 @@ jobs:
         run: node hub/test/scale.mjs
       - name: The bar at the foot of a phone's document (seatLow in hub/app.js, body.barLow)
         run: node hub/test/phonebar.mjs
+      - name: Controls where they belong (refresh, crossfade, the phone's bar and its tabs, full screen off by default)
+        run: node hub/test/controls.mjs
       - name: Margins on a page of things (the Music page, the inbox, home), a computer's and a phone's own
         run: node hub/test/margins.mjs
       - name: One kept copy for each set of the same bytes, read only through the view (hub/app.js)
