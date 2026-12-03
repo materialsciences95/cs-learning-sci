@@ -10,6 +10,7 @@ import { isAiff, aiffToWav } from './js/aiff.js';
 import { fromHeic, isHeic as heicFile } from './js/heic.js';
 import { validAuto, mergeAuto, setAuto, autoOn, dueOf, coveredBy, dueItems } from './js/autokeep.js';
 import { validGroups, mergeGroups, bringTogether, seenOf, changesOf, keyOf as tagKeyOf, validLog, recordKey, aliasOf, cleanName, isUnder, under as tagsUnder, levels as tagLevels, parentOf as tagParent, fold as tagFold, matches as tagMatches, tree as tagTree, renameUnder } from './js/tags.js';
+import { musicOut, musicNews, musicSays } from './js/musicapp.js';
 import { KINDS as ITEM_KINDS, kindById, kindPath, isKindPath, kindIdOf, kindOf as itemKind, byTag, byFolder, FOLDERS_OVER, CARDS_AT_ONCE } from './js/kinds.js';
 import { validList as validAffirmations, merge as mergeAffirmations, covers as affirmationsCover, added as affirmationAdded, without as affirmationWithout, drawFly as drawAffirmations, play as playAffirmations } from './js/affirm.js';
 import { planCarry } from './js/carry.js';
@@ -14808,7 +14809,7 @@ let bulkRead = null, bulkEnded = false;   // { root, done, total }; the reading 
 const bulkSays = () => `reading… ${bulkRead.done} of ${bulkRead.total}`;
 // `whileOpen`: started by the Music page itself (asked 22 November 2026: "Both"): it stops once no pane shows the Music
 // page, and the page starts it again for what is left when it is opened. Pressed, it goes on to the end.
-// The inbox's page starts it too for its own tracks not read yet (1 December 2026: inboxReadTracks), handing a
+// The inbox's page started it too for its own tracks (1 to 3 December 2026: inboxReadTracks, taken out), handing a
 // function that says whether a pane still shows it.
 const musicPageOpen = () => views.some((_, i) => { const p = state.panes[i]?.active; return p === kindPath('music') || (!!p && isAudio(p)); });   // a track's page is the Music page
 async function readAllDetails(paths, { whileOpen = false } = {}) {
@@ -15641,7 +15642,13 @@ function kindBody(article, pane, id) {
   const k = kindById(id), items = kindItems().get(id) || [];
   if (!k) { article.append(el('p', 'say', 'There is no such Kind.')); return; }
   if (id === 'clip') clipPart(article, pane, items);
-  if (id === 'music' && (items.length || music.path)) musicHead(article);
+  if (id === 'music') {
+    // Music is an app of its own (3 December 2026, asked: "Make music its own App, reinforce that"): said under its
+    // title, and its visit stamped so the inbox's Music card counts only what came after (musicSeen).
+    seeMusic();
+    article.querySelector(':scope > h1')?.after(el('p', 'sub appSays', 'The Music app: your albums, artists and every track. New songs come here, and the inbox shows one Music card for them.'));
+    if (items.length || music.path) musicHead(article);
+  }
   if (!items.length) {
     article.append(el('p', 'sub', `No ${k.one}s in the hub yet${view.onlyKept ? ' that are kept on this device' : ''}.`));
     return;
@@ -16780,6 +16787,8 @@ function drawKinds(section) {
     // heading "Code" gone, 24 November 2026, asked), then the sites: latest opened first (byLatest).
     const rows = [
       ...HUB_APPS.map((a) => [a.page, () => line(a.page, a.name, null, null, (e) => { away(); openDoc(a.page, { side: e.metaKey || e.ctrlKey || e.altKey }); })]),
+      // Music, an app of its own (3 December 2026, asked), as well as the Music Kind: two doors, one page.
+      ...(docOf(kindPath('music')) ? [[kindPath('music'), () => line(kindPath('music'), 'Music', null, null, (e) => { away(); openDoc(kindPath('music'), { side: e.metaKey || e.ctrlKey || e.altKey }); })]] : []),
       [STUDIO_PATH, () => line(STUDIO_PATH, 'Studio', null, null, (e) => { away(); openDoc(STUDIO_PATH, { side: e.metaKey || e.ctrlKey || e.altKey }); })],
       [CONSOLE, consoleLine],
       ...appList().map((a) => [a.url, () => { const row = line('', a.name, null, null, () => { seenApp(a.url); goOutside(a.url); }); row.title = a.url; return row; }]),
@@ -16890,7 +16899,8 @@ function shortHome(article, pane) {
   const apps = el('div', 'library home homeApps'), row = el('div', 'tags');
   apps.append(el('h5', '', 'Apps'), row);
   // Latest opened first, the hub's own and the sites together (byLatest).
-  for (const a of byLatest([...HUB_APPS, ...appList()], (a) => a.page || a.url)) {
+  const musicApp = docOf(kindPath('music')) ? [{ id: 'music', name: 'Music', page: kindPath('music') }] : [];   // an app of its own (3 December 2026, asked)
+  for (const a of byLatest([...HUB_APPS, ...musicApp, ...appList()], (a) => a.page || a.url)) {
     const b = el('button', 'tag', a.name);
     b.type = 'button';
     if (a.page) {
@@ -17383,107 +17393,45 @@ function inboxFolderOf(p) {
   if (parts[0] === INBOX) return parts.length > 2 ? INBOX + '/' + parts[1] : '';
   return parts.length > 1 ? parts[0] : '';
 }
-// Albums and artists on the inbox's page (1 December 2026, asked: "Albums shown in inbox if their metadata says they're
-// an album or an artist, can be grouped together, not all individual tracks - if its adding to an already existing
-// artist/album artist/album, then pull it up to be its latest palce in the inbox"). A track on the page whose details
-// (as this device has them: detailsFor) name an album is one item with every track of that album the hub lists (its
-// album artist, else its artist, and its album, as the Music page's albums are told apart: albumsOf), in the album's
-// order; one with an artist and no album, with every track of that artist that names no album, the latest first. The
-// item stands where its latest track came (a track added to an album already here pulls the album up there), counts
-// as one upload under Latest, and is drawn as a line of its own (`inboxMusic`); a group of one track stays a card.
-// A track not read yet names nothing, so it stays a card until it is. → the page's things with such tracks folded
-// into { music: { key, name, by, album, tracks (one a song, drawn and played), every (all its files), last, t } }, the latest first.
-const foldName = (s) => String(s).normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
-function musicKeyOf(path) {
-  if (!isAudio(path) || gateOf(path)) return '';
-  const d = detailsFor(path), by = d.albumArtist || d.artist || '';
-  return d.album ? 'album:' + foldName(by) + '\u0000' + foldName(d.album) : by ? 'artist:' + foldName(by) : '';
-}
-function inboxFolded(all, when) {
-  const keys = new Map();
-  for (const d of all) if (!d.book && !d.lock) { const k = musicKeyOf(d.path); if (k) keys.set(d, k); }
-  if (!keys.size) return all;
-  const wanted = new Set(keys.values()), tracks = new Map();
-  for (const x of docs) {
-    if (!isAudio(x.path) || !inView(x)) continue;
-    const k = musicKeyOf(x.path);
-    if (!wanted.has(k)) continue;
-    if (!tracks.has(k)) tracks.set(k, []);
-    tracks.get(k).push(x);
-  }
-  const out = [], made = new Map();
-  // A song in two formats (FLAC beside MP3: songOf) is one track of its album, the file this device keeps or plays,
-  const full = new Map([...tracks].map(([k, list]) => [k, list]));   // every file, for the time and what is new
-  for (const [k, list] of tracks) {
-    // and the same bytes at two paths (the hub's sets: sameKey) one track: the first, by path.
-    const seen = new Set();
-    const one = list.filter((x) => { const s = songOf(x.path); if (!s) return true; const f = songFile(s); return list.some((y) => y.path === f) ? x.path === f : x === list.find((y) => songOf(y.path) === s); })
-      .filter((x) => { const b = sameKey(x.path); if (seen.has(b)) return false; seen.add(b); return true; });
-    tracks.set(k, one);
-  }
-  for (const d of all) {
-    const k = keys.get(d), list = k && tracks.get(k);
-    if (!list || list.length < 2) { out.push(d); continue; }
-    let g = made.get(k);
-    if (!g) {
-      const first = detailsFor(list[0].path), album = k.startsWith('album:');
-      const ordered = album ? trackOrder(list, { detailsFor: (it) => detailsFor(it.path), nameOf: kindNameOf }) : [...list].sort((a, b) => when(b) - when(a));
-      // Its time and what came with the latest (what pulled it up here) from every file of it, a second format of a
-      // song too (folded out of `list`, it may be what was just sent).
-      const every = full.get(k), t = Math.max(...every.map(when));
-      const last = list.filter((x) => { const fs = songOf(x.path)?.items.map((it) => it.path) || [x.path]; return every.some((y) => fs.includes(y.path) || y === x ? (t === Number.MAX_VALUE ? when(y) === t : t - when(y) <= UPLOAD_GAP) : false); }).length || 1;
-      g = { key: k, album, name: album ? first.album : first.albumArtist || first.artist, by: album ? first.albumArtist || first.artist || '' : '', tracks: ordered, every, last, t };
-      made.set(k, g);
-      out.push({ music: g, path: 'music:' + k });
-    }
-  }
-  return out.sort((a, b) => (a.music ? a.music.t : when(a)) - (b.music ? b.music.t : when(b))).reverse();
-}
-// The inbox's tracks whose details are not read yet are read while its page is open (as the Music page reads its own:
-// readAllDetails with whileOpen), so what came in finds its album: only what came in the last two weeks (not every
-// file kept in the inbox folder), at most INBOX_READ_MOST a visit, the latest first, never the library; one that
-// cannot be read is not tried again this visit (triedRead). It stops when the inbox's page is left.
-const INBOX_READ_MOST = 300;
-const inboxPageOpen = () => views.some((_, i) => state.panes[i]?.active === INBOX + '/');
-function inboxReadTracks(all) {
-  if (bulkRead) return;
-  const since = Date.now() / 1000 - LATELY;
-  const due = unread(all.filter((d) => !d.music && !d.book && !d.lock && ((d.changed || 0) >= since || isPending(d.path) || wasJustAdded(d.path))))
-    .filter((d) => !triedRead.has(d.path) && !gateOf(d.path) && (net.online || onDevice(d.path))).slice(0, INBOX_READ_MOST);
-  if (due.length) setTimeout(() => readAllDetails(due.map((d) => d.path), { whileOpen: inboxPageOpen }), 0);
-}
-const musicFresh = (g) => g.every.filter(inboxJustAdded).length;   // every file of it: a second format just sent too
-// An album's or an artist's line on the inbox's page: its picture (the first of its tracks that has one), its name,
-// whose, how many tracks, how many came with the latest when not all (what pulled it up), and when; "play" plays them in
-// their order; "open" goes to the Music page. Opened, its tracks as cards, two rows and "show N more".
-function inboxMusic(g, pane, article) {
-  const key = 'music:' + g.key, fresh = musicFresh(g), now = g.t === Number.MAX_VALUE ? Date.now() / 1000 : g.t;
-  if (fresh) inboxShut.delete(key);
-  const ago = g.t === Number.MAX_VALUE ? 'waiting to be sent' : now > 0 ? agoSaid(now * 1000).replace(/ \(.*\)$/, '') : '';
-  const sub = [g.album ? g.by : 'artist', countOf(g.tracks.length, 'track'), g.last < g.tracks.length ? `${g.last} added ${ago}` : ago, fresh ? `${fresh} just added` : ''].filter(Boolean).join(' · ');
-  const det = foldPanel({
-    key, opened: inboxGroupOpen, sign: KIND_ICONS.audio, name: g.name, sub,
-    cover: async () => { for (const it of g.tracks.slice(0, 4)) { const u = await fileThumb(it.path).catch(() => ''); if (u) return u; } return ''; },
-    extras: [playBtn('play', g.album ? 'Play the album in its order' : 'Play these, the latest first', () => playInOrder(g.tracks))],
-    go: (e) => openDoc(kindPath('music'), { pane, side: aside(e) }), goTitle: 'Open the Music page: its albums and artists',
-    fill: (d) => inboxFill(d, g.tracks, pane, article),
-  });
-  det.classList.add('inboxMusic');
-  det.dataset.music = g.album ? 'album' : 'artist';
-  if (fresh) det.classList.add('justAdded');
-  return det;
+// Music on the inbox's page is one card (3 December 2026, asked: "don't show every song I add to the hub in the inbox,
+// just show a music card, to link to the music app and indicate its been updated … I want mostly other file types to
+// show in inbox"; hub/js/musicapp.js). The tracks of the Music Kind that came are taken out of the page (a voice memo
+// is a Recording and stays), and one card stands where the latest of them came, an upload of its own as a lock's card
+// is: "Music", how many new songs since Music was last opened on this device (`musicSeen`, stamped by kindBody when the
+// Music page or a track's page is drawn), and a press opens the Music app. From 1 to 3 December an album's or an
+// artist's tracks were a line of their own here (`inboxFolded`, `inboxMusic`, `inboxReadTracks`): taken out, asked.
+const musicSeenKey = () => 'musicSeen:' + config.root;
+const musicSeen = () => Number(store.get(musicSeenKey())) || 0;
+const seeMusic = () => store.set(musicSeenKey(), Math.floor(Date.now() / 1000));
+const inboxIsTrack = (d) => !d.book && !d.lock && itemKind({ path: d.path }) === 'music';
+const inboxSongKey = (d) => { const s = songOf(d.path); return s ? 'song:' + songKey(s) : sameKey(d.path) || d.path; };
+function inboxMusicCard(news, pane) {
+  const card = el('div', 'thumb lying musicCard'), sign = el('i'), b = el('b', '', 'Music');
+  card.tabIndex = 0;
+  card.setAttribute('role', 'button');
+  card.dataset.app = 'music';
+  sign.innerHTML = appSvg(KIND_ICONS.audio);
+  const says = musicSays(news);
+  b.append(el('small', '', says + ' · open the Music app'));
+  card.append(sign, b);
+  if (news.fresh) { const badge = el('span', 'newBadge', String(news.fresh)); badge.title = says; card.append(badge); card.classList.add('fresh'); }
+  if (news.just) card.classList.add('justAdded');
+  card.title = 'The Music app: ' + says;
+  const go = (e) => openDoc(kindPath('music'), { pane, side: aside(e) });
+  card.onclick = go;
+  card.onkeydown = (e) => { if (e.key === 'Enter' && e.target === card) go(e); };
+  return card;
 }
 // The page's things (the latest first, `when` their time) as uploads: lists of things, the latest upload first. What is
 // still waiting to be sent is one upload of its own, before all.
-// An album's or an artist's item (inboxFolded) is an upload of its own.
+// The Music card (inboxMusicCard) is an upload of its own.
 function inboxUploads(all, when) {
   const out = [];
   let cur = null, last = 0;
   for (const d of all) {
-    if (d.music) { out.push({ wait: false, music: d.music, items: [d] }); cur = null; continue; }
     const t = when(d), wait = t === Number.MAX_VALUE;
-    // A lock's card (inboxBody: `{ lock, t }`) is an upload of its own, never joined with the files around it.
-    if (d.lock) { out.push({ wait: false, items: [d] }); cur = null; last = t; continue; }
+    // A lock's card (inboxBody: `{ lock, t }`) and the Music card are uploads of their own, never joined with the files around them.
+    if (d.lock || d.musicApp) { out.push({ wait: false, items: [d] }); cur = null; last = t; continue; }
     if (!cur || cur.wait !== wait || (!wait && last - t > UPLOAD_GAP)) { cur = { wait, items: [] }; out.push(cur); }
     cur.items.push(d);
     last = t;
@@ -17491,7 +17439,7 @@ function inboxUploads(all, when) {
   return out;
 }
 function inboxBody(article, pane, folder) {
-  const when = (d) => (d.lock ? d.t : d.book ? Math.max(...d.pages.map((p) => p.changed || 0)) : isPending(d.path) ? Number.MAX_VALUE : d.changed || 0);
+  const when = (d) => (d.musicApp ? d.musicApp.t : d.lock ? d.t : d.book ? Math.max(...d.pages.map((p) => p.changed || 0)) : isPending(d.path) ? Number.MAX_VALUE : d.changed || 0);
   const since = Date.now() / 1000 - LATELY;
   const newest = sortFor('inbox').desc;
   const fresh = (d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since || isPending(d.path) || wasJustAdded(d.path)) && !isFront(d.path) && !d.front && !d.made && !d.gallery && inView(d);
@@ -17503,10 +17451,14 @@ function inboxBody(article, pane, folder) {
   const raw = allDocs.filter(fresh), lockOfPath = anyLock() ? lockKeysOf(raw) : new Map();
   const locksHere = new Map();   // lock key → the latest time of its things
   for (const d of raw) { const k = lockOfPath.get(d.path); if (k) locksHere.set(k, Math.max(locksHere.get(k) || 0, isPending(d.path) ? Number.MAX_VALUE : d.changed || 0)); }
-  const all = inboxFolded([...asItems(raw.filter((d) => !lockOfPath.has(d.path) && !gateOf(d.path))), ...[...locksHere].map(([lock, t]) => ({ lock, t }))]
-    .sort((a, b) => when(b) - when(a)), when);
-  const whenOf = (d) => (d.music ? d.music.t : when(d));
-  article.append(el('p', 'sub', 'What reached the hub in the last two weeks, from any device, and what is in the inbox: the latest uploads first, each as the files sent together (the tracks of an album or an artist as one, where the latest came), then the rest by when it came. What a lock holds is one card for the lock.'));
+  // The songs out, one Music card for them (inboxMusicCard), where the latest came.
+  const { music: songs, rest: others } = musicOut(raw.filter((d) => !lockOfPath.has(d.path) && !gateOf(d.path)), inboxIsTrack);
+  const news = musicNews(songs, { songOf: inboxSongKey, when, seen: musicSeen() });
+  if (news) news.just = songs.some((d) => wasJustAdded(d.path));
+  const all = [...asItems(others), ...[...locksHere].map(([lock, t]) => ({ lock, t })), ...(news ? [{ musicApp: news, path: kindPath('music') }] : [])]
+    .sort((a, b) => when(b) - when(a));
+  const whenOf = when;
+  article.append(el('p', 'sub', 'What reached the hub in the last two weeks, from any device, and what is in the inbox: the latest uploads first, each as the files sent together, then the rest by when it came. Songs are in the Music app: one card for them, saying what is new. What a lock holds is one card for the lock.'));
   const away = asideShown.on ? 0 : asItems(docs.filter((d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since || isPending(d.path) || wasJustAdded(d.path)) && !isFront(d.path) && !d.front && !d.made && !d.gallery && putAway(d.path))).length;
   if (away) article.append(asideNote(away, () => showDoc(pane, null, true)));
   if (!all.length) { article.append(el('p', 'empty', 'Nothing here yet. What is added with “add files”, or anywhere from any device, shows here.')); return; }
@@ -17524,12 +17476,10 @@ function inboxBody(article, pane, folder) {
   article.append(head, el('p', 'sub inboxHeadSub', countOf(latest.filter((u) => !u.wait).length, 'upload') + (latest.some((u) => u.wait) ? ', and what waits to be sent' : '') + ', the latest first'));
   let grid = null;
   for (const u of latest) {
-    if (u.music) { grid = null; article.append(inboxMusic(u.music, pane, article)); continue; }
     if (u.items.length > 1) { grid = null; article.append(inboxUpload(u, pane, when, article)); continue; }
     if (!grid) { grid = el('div', 'thumbs inboxLatest'); grid.style.setProperty('--card', cardSize() + 'px'); article.append(grid); }
-    grid.append(u.items[0].lock ? inboxLockCard(u.items[0].lock, pane) : inboxCard(u.items[0], pane));
+    grid.append(u.items[0].musicApp ? inboxMusicCard(u.items[0].musicApp, pane) : u.items[0].lock ? inboxLockCard(u.items[0].lock, pane) : inboxCard(u.items[0], pane));
   }
-  inboxReadTracks(all);
   // The first of what was just added brought into sight, once (showUploaded); a redraw after leaves the scroll as it is.
   if (!justAdded.scrolled && justAdded.paths.size) {
     justAdded.scrolled = true;
@@ -17578,19 +17528,15 @@ function inboxPeriods(items, when) {
   for (const d of items) { const k = of(when(d)); if (!by.has(k)) by.set(k, []); by.get(k).push(d); }
   return INBOX_PERIODS.filter(([k]) => by.has(k)).map(([k, name]) => ({ key: k, name, items: by.get(k) }));
 }
-// An album's or an artist's item in it is a line of its own inside it, over its cards (as the Music page's albums are
-// inside its Artists).
+// The Music card, when it is in it, is one of its cards (inboxFill).
 function inboxPeriod(p, pane, article) {
-  const music = p.items.filter((x) => x.music).map((x) => x.music), items = p.items.filter((x) => !x.music);
-  const key = 'time:' + p.key, fresh = items.filter(inboxJustAdded).length + music.reduce((n, g) => n + musicFresh(g), 0);
+  const items = p.items.filter((x) => !x.musicApp), song = p.items.some((x) => x.musicApp);
+  const key = 'time:' + p.key, fresh = items.filter(inboxJustAdded).length + (p.items.some((x) => x.musicApp?.just) ? 1 : 0);
   if (fresh) inboxShut.delete(key);
   const det = foldPanel({
     key, opened: inboxGroupOpen, sign: CLOCK_SIGN, name: p.name,
-    sub: [items.length ? countOf(items.length, 'file') : '', music.length ? countOf(music.filter((g) => g.album).length, 'album') : '', music.some((g) => !g.album) ? countOf(music.filter((g) => !g.album).length, 'artist') : ''].filter((x) => x && !/^0 /.test(x)).join(' · ') + (fresh ? ` · ${fresh} just added` : ''),
-    fill: (d) => {
-      if (music.length) { const inner = el('div', 'panels kindIn inboxMusicIn'); inner.append(...music.map((g) => inboxMusic(g, pane, article))); d.append(inner); }
-      if (items.length) inboxFill(d, items, pane, article);
-    },
+    sub: [items.length ? countOf(items.length, 'file') : '', song ? 'music' : ''].filter(Boolean).join(' · ') + (fresh ? ` · ${fresh} just added` : ''),
+    fill: (d) => inboxFill(d, p.items, pane, article),
   });
   det.classList.add('inboxPeriod');
   det.dataset.period = p.key;
@@ -17614,11 +17560,12 @@ function inboxCols(article) {
 function inboxFill(d, items, pane, article, { folder = '', own = null } = {}) {
   const keyOf = (x) => x.book || x.path, at = new Map();
   for (const it of own?.items || []) { let p; try { p = decodeURIComponent(it.target); } catch { continue; } at.set(p, it); }
-  const lastFresh = items.findLastIndex(inboxJustAdded) + 1;
+  const lastFresh = items.findLastIndex((x) => x.musicApp ? x.musicApp.just : inboxJustAdded(x)) + 1;
   const grid = innerGrid(), most = Math.min(items.length, INBOX_MAX), first = Math.min(most, Math.max(inboxCols(article) * INBOX_ROWS, lastFresh));
   const cards = (from, to) => {
     for (const x of items.slice(from, to)) {
       if (x.lock) { grid.append(inboxLockCard(x.lock, pane)); continue; }
+      if (x.musicApp) { grid.append(inboxMusicCard(x.musicApp, pane)); continue; }
       const card = inboxCard(x, pane, folder), it = at.get(keyOf(x));
       if (it) Object.assign(card.dataset, { target: it.target, tag: own.tag, label: it.label || '' });
       grid.append(card);
@@ -28907,7 +28854,7 @@ function appItems() {
   const host = (u) => { try { return new URL(u).host; } catch { return ''; } };
   return byLatest([
     ...HUB_APPS.map((a) => ({ name: a.name, page: a.page, small: 'app', icon: appSvg(sign[a.id] || KIND_ICONS.app) })),
-    { name: 'Music', page: kindPath('music'), small: 'kind', icon: appSvg(KIND_ICONS.audio) },
+    { name: 'Music', page: kindPath('music'), small: 'app', icon: appSvg(KIND_ICONS.audio) },
     { name: 'Studio', page: STUDIO_PATH, small: 'music studio', icon: appSvg(KIND_ICONS.mic) },
     { name: 'Console', page: CONSOLE, small: 'devbox', icon: appSvg(KIND_ICONS.code) },
     ...appList().map((a) => ({ name: a.name, url: a.url, small: a.suite ? 'of the suite' : host(a.url), icon: appSvg(KIND_ICONS.web) })),

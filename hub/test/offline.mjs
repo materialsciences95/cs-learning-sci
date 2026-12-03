@@ -2051,38 +2051,24 @@ async function authorsOff(name, userAgent) {
   if (server.exitCode === null && server.signalCode === null) await stopHub();
   rmSync(join(ws, 'by'), { recursive: true, force: true });
 }
-// Albums and artists on the inbox's page (1 December 2026, asked: "Albums shown in inbox if their metadata says they're
-// an album or an artist, can be grouped together … if its adding to an already existing artist/album artist/album, then
-// pull it up to be its latest place"), with the hub's process stopped: the tracks of an album (every one the hub lists,
-// those outside the inbox too) or of an artist with no album are one line where the latest came, one of the uploads
-// under Latest, or a line inside its time's line under "Before that"; an album of one track stays a card.
+// Music on the inbox's page is one card (3 December 2026, asked: "don't show every song I add to the hub in the inbox,
+// just show a music card, to link to the music app and indicate its been updated"), with the hub's process stopped:
+// no track is a card or a line of its own, a voice memo is (a Recording, not a song), the Music card stands where the
+// latest track came and says how many are new; pressed, it opens the Music app, after which they are seen.
 async function inboxMusicOff(name, userAgent) {
   label = name;
   rmSync(join(work, 'state'), { recursive: true, force: true });
   rmSync(join(ws, 'inbox'), { recursive: true, force: true });
-  rmSync(join(ws, 'heard'), { recursive: true, force: true });
+  rmSync(join(ws, 'Voice memos'), { recursive: true, force: true });
   mkdirSync(join(ws, 'inbox'), { recursive: true });
-  mkdirSync(join(ws, 'heard'), { recursive: true });
-  // Times set ahead of the workspace's own files (as `inboxgroups` does): Latest is these.
+  mkdirSync(join(ws, 'Voice memos'), { recursive: true });
+  // The memo and the notes set ahead of the workspace's own files (as `inboxgroups` does): Latest begins with them. The
+  // songs came a little before now, so opening Music (now) sees them all.
   const now = Date.now() / 1000, top = now + 9 * 3600;
-  const tracks = [
-    ['inbox/nd-1.wav', now - 4 * 86400, { album: 'Night Drive', artist: 'Lumen', track: '1' }],
-    ['inbox/nd-2.wav', now - 4 * 86400 - 30, { album: 'Night Drive', artist: 'Lumen', track: '2' }],
-    ['inbox/nd-3.wav', top - 1800, { album: 'Night Drive', artist: 'Lumen', track: '3' }],   // added to the album: it comes up here
-    ['inbox/solo-a.wav', top - 3600, { artist: 'Solo Act' }],
-    ['inbox/solo-b.wav', top - 3610, { artist: 'Solo Act' }],
-    ['heard/blue-1.wav', now - 20 * 86400, { album: 'Blue Hour', artist: 'The Quiet', track: '1' }],   // already here, outside the inbox
-    ['inbox/blue-2.wav', top - 7200, { album: 'Blue Hour', artist: 'The Quiet', track: '2' }],
-    ['inbox/blue-3.wav', top - 7210, { album: 'Blue Hour', artist: 'The Quiet', track: '3' }],
-    ['inbox/one-off.wav', top - 9000, { album: 'One Off', artist: 'Nobody' }],
-    ['inbox/old-1.wav', now - 3 * 86400, { album: 'Old Songs', artist: 'Past' }],
-    ['inbox/old-2.wav', now - 3 * 86400 - 20, { album: 'Old Songs', artist: 'Past' }],
-  ];
+  const tracks = [['inbox/nd-1.wav', now - 1800], ['inbox/nd-2.wav', now - 1810], ['inbox/solo.wav', now - 7200], ['Voice memos/memo.wav', top - 600]];
   tracks.forEach(([p, t], i) => { const b = silence(1); b[60] = i + 1; const f = join(ws, p); writeFileSync(f, b); utimesSync(f, t, t); });   // bytes of their own: not one item
-  for (const [p, t] of [['inbox/note.md', top - 300], ['inbox/s1.md', top - 3 * 3600], ['inbox/s2.md', top - 4 * 3600], ['inbox/s3.md', top - 5 * 3600]]) { const f = join(ws, p); writeFileSync(f, `# ${p}\n\nIn the inbox.\n`); utimesSync(f, t, t); }
+  for (const [p, t] of [['inbox/note.md', top - 300], ['inbox/s1.md', top - 3 * 3600]]) { const f = join(ws, p); writeFileSync(f, `# ${p}\n\nIn the inbox.\n`); utimesSync(f, t, t); }
   await startHub();
-  const at = String(Date.now()).padStart(16, '0') + '-0000-test';
-  await fetch(base + '/api/meta', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: tracks.map(([path, , fields]) => ({ path, fields, at })) }) });
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
   ctx.setDefaultTimeout(15000);
   const p = await ctx.newPage();
@@ -2092,41 +2078,43 @@ async function inboxMusicOff(name, userAgent) {
   const shot = async (file) => { if (shots) await p.screenshot({ path: join(shots, file) }); };
   const page = () => p.evaluate(() => {
     const a = document.querySelector('#panes .pane.active article');
-    const line = (s) => s && { name: s.querySelector('.fwords b')?.textContent || '', sub: s.querySelector('.fwords small')?.textContent || '', open: s.parentElement.open, kind: s.parentElement.dataset.music || '', cards: [...s.parentElement.querySelectorAll('.thumb[data-path]')].map((t) => t.dataset.path), play: [...s.querySelectorAll('button')].some((b) => b.textContent === 'play') };
-    const order = [...(a?.querySelectorAll(':scope > h2.inboxHead, :scope > details.inboxFolder > summary, :scope > .thumbs > .thumb[data-path]') || [])]
-      .map((x) => (x.matches('h2') ? 'h2:' + x.textContent : x.matches('summary') ? 'line:' + x.querySelector('.fwords b').textContent : x.dataset.path.replace(/^inbox\//, '')))
-      .map((x) => x.replace(/^line:Yesterday$/, 'line:Today'));
-    const music = Object.fromEntries([...(a?.querySelectorAll('details.inboxMusic > summary') || [])].map((s) => [s.querySelector('.fwords b').textContent, line(s)]));
-    const week = a?.querySelector('details.inboxPeriod[data-period="week"]');
-    return { order, music, inWeek: [...(week?.querySelectorAll(':scope details.inboxMusic > summary .fwords b') || [])].map((b) => b.textContent), weekSub: week?.querySelector(':scope > summary small')?.textContent || '' };
+    const card = a?.querySelector('.thumb.musicCard');
+    return {
+      cards: (a?.querySelectorAll('.thumb.musicCard') || []).length,
+      order: [...(a?.querySelectorAll(':scope > h2.inboxHead, :scope > .thumbs > .thumb') || [])].slice(0, 4).map((x) => (x.matches('h2') ? 'h2:' + x.textContent : x.classList.contains('musicCard') ? 'Music' : (x.dataset.path || '').replace(/^inbox\//, ''))),
+      songs: [...(a?.querySelectorAll('[data-path$=".wav"]') || [])].map((x) => x.dataset.path).filter((x) => !x.startsWith('Voice memos/')),
+      says: card?.querySelector('b small')?.textContent || '', badge: card?.querySelector('.newBadge')?.textContent || '',
+    };
   });
   try {
     await start();
     await p.evaluate(() => navigator.serviceWorker.ready);
     if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
     await start('inbox/');
-    await until(() => document.querySelector('#panes .pane.active details.inboxMusic'), null, 20000).catch(() => {});
-    await p.waitForTimeout(1500);   // the details kept on this device
+    await until(() => document.querySelector('#panes .pane.active .thumb.musicCard'), null, 20000).catch(() => {});
     await stopHub();
     await start('inbox/');
-    await until(() => document.querySelector('#panes .pane.active details.inboxMusic .thumb[data-path]'), null, 20000).catch(() => {});
+    await until(() => document.querySelector('#panes .pane.active .thumb.musicCard'), null, 20000).catch(() => {});
     const o = await page();
-    const want = ['h2:Latest', 'note.md', 'line:Night Drive', 'line:Solo Act', 'line:Blue Hour', 'one-off.wav', 's1.md', 's2.md', 's3.md', 'h2:Before that', 'line:Today', 'line:Earlier this week'];
-    check(o.order.join('|') === want.join('|'), `an album or an artist is one of the uploads under Latest, where its latest track came; an album of one track a card (${o.order.join(' | ')})`);
-    const nd = o.music['Night Drive'];
-    check(nd && nd.kind === 'album' && /^Lumen · 3 tracks · 1 added /.test(nd.sub) && nd.cards.join('|') === 'inbox/nd-1.wav|inbox/nd-2.wav|inbox/nd-3.wav' && nd.open && nd.play, `a track added to an album pulls the whole album up to it, in the album's order, with "play" (${JSON.stringify(nd)})`);
-    const bh = o.music['Blue Hour'];
-    check(bh && /^The Quiet · 3 tracks · 2 added /.test(bh.sub) && bh.cards.join('|') === 'heard/blue-1.wav|inbox/blue-2.wav|inbox/blue-3.wav', `the album's tracks already on the hub, outside the inbox, are in its line (${JSON.stringify(bh)})`);
-    const sa = o.music['Solo Act'];
-    check(sa && sa.kind === 'artist' && /^artist · 2 tracks · (?!\d+ added)/.test(sa.sub) && sa.cards.length === 2, `tracks with an artist and no album are one line for the artist (${JSON.stringify(sa)})`);
-    check(o.inWeek.join('|') === 'Old Songs' && /^1 album/.test(o.weekSub), `under "Before that" an album is a line inside its time's line (${o.inWeek.join(', ')}; "${o.weekSub}")`);
-    await shot('inbox-albums-server-off-phone.png');
-    await p.evaluate(() => document.querySelector('#panes .pane.active details.inboxPeriod[data-period="week"]')?.scrollIntoView());
-    await shot('inbox-albums-before-that-server-off-phone.png');
+    check(!o.songs.length, `no song is a card or a line of its own on the inbox's page (${o.songs.join(', ')})`);
+    const want = ['h2:Latest', 'note.md', 'Voice memos/memo.wav', 's1.md'];
+    check(o.order.join('|') === want.join('|') && o.cards === 1, `one Music card (${o.cards}); a voice memo stays a card of its own (${o.order.join(' | ')})`);
+    const n = Number(o.badge);
+    check(n >= 3 && o.says.startsWith(`${n} new songs since you last opened Music`), `the card says how many are new, the three just added among them ("${o.says}", badge ${o.badge})`);
+    await p.evaluate(() => document.querySelector('#panes .pane.active .thumb.musicCard')?.scrollIntoView({ block: 'center' }));
+    await shot('inbox-music-card-server-off-phone.png');
+    await p.click('#panes .pane.active .thumb.musicCard');
+    await until(() => document.querySelector('#panes .pane.active article p.appSays'), null, 10000).catch(() => {});
+    const app = await p.evaluate(() => ({ h1: document.querySelector('#panes .pane.active article h1')?.textContent || '', says: !!document.querySelector('#panes .pane.active article p.appSays') }));
+    check(app.h1 === 'Music' && app.says, `pressed, it opens the Music app (${JSON.stringify(app)})`);
+    await start('inbox/');
+    await until(() => document.querySelector('#panes .pane.active .thumb.musicCard'), null, 20000).catch(() => {});
+    const after = await page();
+    check(/^\d+ songs added lately, all seen/.test(after.says) && !after.badge, `once Music was opened, nothing is new ("${after.says}")`);
   } finally {
     await ctx.close();
     rmSync(join(ws, 'inbox'), { recursive: true, force: true });
-    rmSync(join(ws, 'heard'), { recursive: true, force: true });
+    rmSync(join(ws, 'Voice memos'), { recursive: true, force: true });
   }
 }
 // The search to get around, opened empty with the hub's process stopped (19 November 2026, asked): three closed panels
@@ -5576,8 +5564,8 @@ try {
   if (runs('kinds')) await kindsOff('[kinds, as an iPhone] ', IPHONE);
   if (runs('inboxgroups')) await inboxGroupsOff('[inbox groups] ', null);
   if (runs('inboxgroups')) await inboxGroupsOff('[inbox groups, as an iPhone] ', IPHONE);
-  if (runs('inboxmusic')) await inboxMusicOff('[inbox albums] ', null);
-  if (runs('inboxmusic')) await inboxMusicOff('[inbox albums, as an iPhone] ', IPHONE);
+  if (runs('inboxmusic')) await inboxMusicOff('[inbox music card] ', null);
+  if (runs('inboxmusic')) await inboxMusicOff('[inbox music card, as an iPhone] ', IPHONE);
   if (runs('names')) await namesOff('[long names] ', null);
   if (runs('names')) await namesOff('[long names, as an iPhone] ', IPHONE);
   if (runs('authors')) await authorsOff('[authors either way] ', null);

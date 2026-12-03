@@ -1,3 +1,14 @@
+## Music its own app; one Music card in the inbox (3 December 2026, asked; `REVIEW.md` 257)
+
+Asked: "Make music its own App, reinforce that, and don't show all every song I add to the hub in the inbox, just show a music card, to link to the music app and indicate its been updated, that's all. I want mostly other file types to show in inbox".
+
+- [x] The inbox's page lists no song: one Music card where the latest came, how many are new since Music was last opened on this device (`inboxMusicCard`; `hub/js/musicapp.js`; `musicSeen:<root>` stamped by `kindBody`).
+- [x] The album and artist lines of 1 December taken out (`inboxFolded`, `inboxMusic`, `inboxReadTracks`).
+- [x] Music under "Apps" in the file list, on the short home's apps and as "app" in the apps' cards; a line under its title saying it is the Music app.
+- [x] `test/musicapp.mjs` in `quicktest`, `package.json` and CI; `test:offline` part `inboxmusic` rewritten for the card.
+- [ ] Seen on the iPhone.
+- [ ] Open: whether Music should leave the Kinds list altogether (kept there for now, two doors as the Studio).
+
 ## Controls where they are used: refresh, crossfade, the phone's bar and its tabs (2 December 2026, asked; `REVIEW.md` 256; PR #133)
 
 - [x] Refresh server files at the search's foot beside add and record, the same small size (`applySeek`, `#treeTools .ic`).
