@@ -1670,11 +1670,14 @@
   .folderTiles .thumb.lying > b small { font-size: 12px; }
   .folderTiles .thumb.lying :is(.keepB, .playB) { position: static; flex: none; }
   /* What a lock holds, as one card on the inbox's page (inboxLockCard in app.js), lying down as a collection's tiles; a whole row of the grid */
-  .thumbs .thumb.lockCard { grid-column: 1 / -1; aspect-ratio: auto; display: flex; align-items: center; gap: 10px; min-height: 56px; margin: 0; padding: 6px 8px; background: var(--paper); border-radius: var(--r-box); }
-  .thumbs .thumb.lockCard > i { position: static; inset: auto; flex: none; width: 40px; height: 40px; border-radius: var(--r-ctl); background: var(--shade); }
-  .thumbs .thumb.lockCard > i svg { width: 22px; }
-  .thumbs .thumb.lockCard > b { position: static; flex: 1; min-width: 0; padding: 0; border: 0; background: none; font: 600 14px var(--head); }
-  .thumbs .thumb.lockCard > b small { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+  .thumbs .thumb:is(.lockCard, .musicCard) { grid-column: 1 / -1; aspect-ratio: auto; display: flex; align-items: center; gap: 10px; min-height: 56px; margin: 0; padding: 6px 8px; background: var(--paper); border-radius: var(--r-box); }
+  .thumbs .thumb:is(.lockCard, .musicCard) > i { position: static; inset: auto; flex: none; width: 40px; height: 40px; border-radius: var(--r-ctl); background: var(--shade); }
+  .thumbs .thumb:is(.lockCard, .musicCard) > i svg { width: 22px; }
+  .thumbs .thumb:is(.lockCard, .musicCard) > b { position: static; flex: 1; min-width: 0; padding: 0; border: 0; background: none; font: 600 14px var(--head); }
+  .thumbs .thumb:is(.lockCard, .musicCard) > b small { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+  .thumbs .thumb.musicCard { column-span: all; break-inside: avoid; margin: 0 0 8px; }   /* a card's columns: it is a line across them, as a panel is */
+  .thumbs .thumb.musicCard > b, .thumbs .thumb.musicCard > b small { white-space: normal; overflow: visible; }
+  .thumbs .thumb.musicCard > .newBadge { position: static; flex: none; padding: 0 8px; border-radius: var(--r-panel); background: var(--shade); color: var(--accent); font: 600 12px/1.6 var(--head); }   /* the inbox's Music card: how many new songs since Music was last opened (3 December 2026) */
   .folderTiles .kindSign { display: inline-block; width: 14px; height: 14px; margin-right: 4px; vertical-align: -2px; }
   .folderTiles .kindSign svg { display: block; width: 100%; height: 100%; }
   /* The Books gallery at the foot of the short home (shortHome → homeBooks): books, tags and collections in one grid;
@@ -1729,7 +1732,6 @@
   table.collList th { vertical-align: bottom; }
   .library.home details.homeInbox > summary::after { content: none; }   /* it goes to its page: nothing opens out */
   .library .panels.kindIn { margin: 0 8px 8px; }
-  details.inboxFolder > .panels.inboxMusicIn { margin: 0 8px 8px; }   /* an album's line inside a time's line on the inbox's page (1 December 2026) */
   .library .kindMore { margin: 0 8px 8px; }
   .homeApps .tags { display: flex; flex-wrap: wrap; gap: 6px; }
   .homeApps .tag .appOut { display: inline; margin: 0 0 0 6px; color: var(--muted); text-decoration: none; }

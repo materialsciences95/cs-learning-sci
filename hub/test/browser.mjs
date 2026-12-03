@@ -4372,30 +4372,28 @@ const checks = [
     // 14 November 2026 (asked): a file with no thumbnail of its own showed the picture in its folder, so one album cover
     // in a folder made every paper there look like a track of it. Now: its own, or the sign of its kind. A track in an
     // album (a folder of nothing but sound beside its pictures) still has the album's, and the folder its picture.
-    // On the inbox's page they are cards, under the line of the upload they came in or loose (1 December 2026); the
-    // folder's own picture is seen on a collection's page, as a tile.
+    // On the inbox's page they are cards, under the line of the upload they came in or loose (1 December 2026); since 3
+    // December songs are not on it (one Music card), so the tracks are seen under a tag; the folder's own picture is seen
+    // on a collection's page, as a tile.
     const m = await page(t, PHONE);
     await open(m, 'inbox/');
     const cards = async (folder) => {
       await until(m, (f) => { for (const b of document.querySelectorAll('.pane.active .inboxMore')) b.click(); return document.querySelector(`.pane.active article .thumb[data-path^="${f}/"]`); }, folder);
       return (want) => m.evaluate(([f, want]) => { for (const b of document.querySelectorAll('.pane.active .inboxMore')) b.click(); const o = {}; const cs = [...document.querySelectorAll(`.pane.active article .thumb[data-path^="${f}/"]`)]; for (const c of cs) { const i = c.querySelector('img'); o[c.dataset.path.split('/').pop()] = i ? (i.naturalWidth > 0 ? (i.classList.contains('page') ? 'page' : 'picture') : 'loading') : c.querySelector('svg') ? 'sign' : 'none'; } if (!want) return o; cs.find((c) => o[c.dataset.path.split('/').pop()] !== want[c.dataset.path.split('/').pop()])?.scrollIntoView({ block: 'center' }); return Object.entries(want).every(([k, v]) => o[k] === v); }, [folder, want]);
     };
-    const album = await cards("inbox/album"), wantAlbum = { 'one.wav': 'picture', 'two.wav': 'picture' };
-    await until(m, () => { for (const b of document.querySelectorAll('.pane.active .inboxMore')) b.click(); const c = [...document.querySelectorAll('.pane.active article .thumb[data-path^="inbox/album/"][data-path$=".wav"]')]; c.find((x) => !(x.querySelector('img')?.naturalWidth > 0))?.scrollIntoView({ block: 'center' }); return c.filter((x) => x.querySelector('img')?.naturalWidth > 0).length === 2; }, null, 15000).catch(() => {});
-    check(t, await album(wantAlbum), `a track in an album has the album’s picture (${JSON.stringify(await album())})`);
-    const mixed = await cards("inbox/mixbox"), wantMixed = { 'paper.pdf': 'sign', 'voice.wav': 'sign', 'jotting.md': 'page' };
+    const mixed = await cards("inbox/mixbox"), wantMixed = { 'paper.pdf': 'sign', 'jotting.md': 'page' };
     await until(m, () => { for (const b of document.querySelectorAll('.pane.active .inboxMore')) b.click(); const c = document.querySelector('.pane.active article .thumb[data-path$="mixbox/jotting.md"]'); c?.scrollIntoView({ block: 'center' }); return c?.querySelector('img.page'); }, null, 15000).catch(() => {});
-    for (const f of ['paper.pdf', 'voice.wav', 'jotting.md']) { await m.evaluate((f) => document.querySelector(`.pane.active article .thumb[data-path="inbox/mixbox/${f}"]`)?.scrollIntoView({ block: 'center' }), f); await m.waitForTimeout(500); }   // each seen, so a borrowed picture would be asked for
+    for (const f of ['paper.pdf', 'jotting.md']) { await m.evaluate((f) => document.querySelector(`.pane.active article .thumb[data-path="inbox/mixbox/${f}"]`)?.scrollIntoView({ block: 'center' }), f); await m.waitForTimeout(500); }   // each seen, so a borrowed picture would be asked for
     await m.waitForTimeout(1500);   // time for a borrowed picture to arrive, were one still asked for
     for (let i = 0; i < 20 && !(await mixed(wantMixed)); i++) await m.waitForTimeout(500);   // each card brought into sight in turn: a picture is drawn only once seen
-    check(t, await mixed(wantMixed), `beside a picture, a paper that will not open and a sound file with no artwork keep the sign of their kind, and a note is drawn small (${JSON.stringify(await mixed())})`);
+    check(t, await mixed(wantMixed), `beside a picture, a paper that will not open keeps the sign of its kind, and a note is drawn small (${JSON.stringify(await mixed())})`);
     await api('/api/config', 'PUT', { collections: [{ id: 'fpic', name: 'Folder picture', ts: 1, items: [{ target: 'inbox/mixbox/', ts: 1 }] }] });
     await open(m, 'collection:fpic/');
     await until(m, () => { const t = document.querySelector('.pane.active .thumb[data-item="inbox/mixbox/"]'); t?.scrollIntoView(); return t?.querySelector('img')?.naturalWidth > 0; }, null, 15000).catch(() => {});
     check(t, await m.evaluate(() => document.querySelector('.pane.active .thumb[data-item="inbox/mixbox/"] img')?.naturalWidth > 0), 'the folder itself keeps its picture (its tile on a collection’s page)');
     await api('/api/config', 'PUT', { collections: [] });
     // The same in a table of the folder's files and under a tag.
-    await api('/api/config', 'PUT', { tags: [{ tag: 'borrowed', ts: 1, items: [{ label: 'Paper', target: 'inbox/mixbox/paper.pdf' }, { label: 'Voice', target: 'inbox/mixbox/voice.wav' }, { label: 'One', target: 'inbox/album/one.wav' }] }] });
+    await api('/api/config', 'PUT', { tags: [{ tag: 'borrowed', ts: 1, items: [{ label: 'Paper', target: 'inbox/mixbox/paper.pdf' }, { label: 'Voice', target: 'inbox/mixbox/voice.wav' }, { label: 'One', target: 'inbox/album/one.wav' }, { label: 'Two', target: 'inbox/album/two.wav' }] }] });
     const p = await page(t);
     await open(p, 'styled.html');
     await pressTag(p, 'borrowed');
@@ -4406,9 +4404,10 @@ const checks = [
     // The file list is drawn again by itself some seconds after the reader starts (its books looked into: learnBookFronts),
     // every line with its sign first and its picture after. So the lines are read in the turn the track's picture is
     // there: they fill one at a time, in order (coverSeen), and the paper's and the voice's have had theirs by then.
-    const under = (wait) => { const o = Object.fromEntries([...document.querySelectorAll('#tree .sect.group .kids .file')].map((r) => [r.dataset.target, r.querySelector('.tthumb img') ? 'picture' : 'sign'])); return wait && o['inbox/album/one.wav'] !== 'picture' ? null : o; };
+    const under = (wait) => { const o = Object.fromEntries([...document.querySelectorAll('#tree .sect.group .kids .file')].map((r) => [r.dataset.target, r.querySelector('.tthumb img') ? 'picture' : 'sign'])); return wait && (o['inbox/album/one.wav'] !== 'picture' || o['inbox/album/two.wav'] !== 'picture') ? null : o; };
     const lines = await until(p, under, true, 15000).then((h) => h.jsonValue(), () => p.evaluate(under, false));
-    check(t, lines['inbox/mixbox/paper.pdf'] === 'sign' && lines['inbox/mixbox/voice.wav'] === 'sign' && lines['inbox/album/one.wav'] === 'picture', `under a tag the same (${JSON.stringify(lines)})`);
+    check(t, lines['inbox/album/one.wav'] === 'picture' && lines['inbox/album/two.wav'] === 'picture', `a track in an album has the album’s picture (under a tag: ${JSON.stringify(lines)})`);
+    check(t, lines['inbox/mixbox/paper.pdf'] === 'sign' && lines['inbox/mixbox/voice.wav'] === 'sign', `under a tag, a paper that will not open and a sound file with no artwork keep the sign of their kind (${JSON.stringify(lines)})`);
     await api('/api/config', 'PUT', { tags: [] });
   }],
 
