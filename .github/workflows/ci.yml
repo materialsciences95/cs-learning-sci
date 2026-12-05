@@ -125,6 +125,8 @@ jobs:
         run: node hub/test/scale.mjs
       - name: The bar at the foot of a phone's document (seatLow in hub/app.js, body.barLow)
         run: node hub/test/phonebar.mjs
+      - name: What is held at a bar's end covers what scrolls under it (the tab bar's ends, the phone's note box)
+        run: node hub/test/held.mjs
       - name: Controls where they belong (refresh, crossfade, the phone's bar and its tabs, full screen off by default)
         run: node hub/test/controls.mjs
       - name: Margins on a page of things (the Music page, the inbox, home), a computer's and a phone's own

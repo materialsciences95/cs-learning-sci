@@ -3022,7 +3022,7 @@
     body.lightbox.immersive .viewbar .immOnly { display: inline-block; }
 
     /* the note box lies along the foot of the screen, edge to edge, over the page */
-    #composer { left: 0; bottom: 0; width: 100%; transform: translateY(calc(-1 * var(--kb, 0px))); border-width: 1px 0 0; border-radius: 0; box-shadow: none; padding: 6px 10px 8px; }   /* to the screen's foot: no room is kept for the home bar (see the viewport's viewport-fit) */
+    #composer { left: 0; bottom: 0; width: 100%; transform: translateY(calc(-1 * var(--kb, 0px))); border-width: 1px 0 0; border-radius: 0; box-shadow: none; padding: 6px 10px 8px; background: var(--paper); -webkit-backdrop-filter: none; backdrop-filter: none; }   /* to the screen's foot: no room is kept for the home bar (see the viewport's viewport-fit). Not see-through here as the box floating on a computer is: the page's words read through its foot, under the note field (5 December 2026) */
     #input { height: 46px; padding: 8px 16px; border-radius: 0 0 40px 40px; }   /* the lower corners follow the phone's own, which are far rounder than a window's */
   }
   /* a page of things on a large phone (414 px and wider: the Plus and Pro Max sizes): 32 px at its sides */
@@ -3130,7 +3130,7 @@
   /* icon buttons have no fill, but they do when pressed or pointed at: that block is round too */
   :where(:root[data-edges="soft"]) button.ic { border-radius: var(--r-ctl); }
   /* buttons drawn as links, icons or rows of a list have no outline to begin with: they stay without a fill */
-  :root[data-edges="soft"] :is(.file button, .tab button, .tabs > button, .recent button, #net button, #hubsBox button, #panes > button.link, #privacy button,
+  :root[data-edges="soft"] :is(.file button, .tab button, .tabs > button:not(.back, .split, .newTab), .recent button, #net button, #hubsBox button, #panes > button.link, #privacy button,
     #gate button.link, #flyout button:not(.mg-fl-sw), #types > button, .lockbox button.link, .searches .item button, .note .meta button, #context button) { background: none; }
   :root[data-edges="soft"] :focus-visible { border-radius: var(--r-ctl); }
   /* fields: pressed in, the edge deep at the top and light at the bottom */
@@ -3162,7 +3162,8 @@
   :root[data-edges="soft"] #sideEdge { border-right-color: transparent; background-image: linear-gradient(to left, var(--groove), var(--lip) 3px, transparent 10px); }
   :root[data-edges="soft"] .tabs { border-bottom-color: transparent; background-image: linear-gradient(to top, var(--groove), var(--rule) 1px, var(--lip) 3px, transparent 13px); }
   :root[data-edges="soft"] .tab { border-right-color: transparent; border-radius: var(--r-ctl) var(--r-ctl) 0 0; }
-  :root[data-edges="soft"] .tabs > button:is(.back, .recentB, .upB, .newTab) { border-color: transparent; background: none; border-radius: var(--r-ctl); }
+  :root[data-edges="soft"] .tabs > button:is(.back, .recentB, .upB, .newTab) { border-color: transparent; border-radius: var(--r-ctl); }
+  :root[data-edges="soft"] .tabs > button:is(.recentB, .upB) { background: none; }
   :root[data-edges="soft"] .viewbar { border-bottom-color: transparent; background-image: linear-gradient(to top, var(--groove), var(--rule) 1px, var(--lip) 3px, transparent 12px); }
   :root[data-edges="soft"] :is(#mini, .reel) { border-top-color: transparent; background-image: linear-gradient(to bottom, var(--groove), var(--rule) 1px, var(--lip) 3px, transparent 12px); }
   /* between the side document and the notes: a fold, the groove in the middle with the leather rising either side */
@@ -3286,6 +3287,23 @@
   /* Keyboard shortcuts (22 November 2026; app.js "keyboard shortcuts", js/keys.js). The right pane's own bar: "← to main"
      and "× close right", said in words, in ink rather than muted, so the right pane is one press from gone. */
   .tabs > .rightActs { display: flex; flex: none; margin-left: auto; position: sticky; right: 0; z-index: 1; background: var(--shade); border-left: 1px solid var(--rule); }
+  /* What is held at an end of the tab bar while the tabs scroll under it (back; "to the right →"; the right pane's
+     "← main" and "× close"; a phone's +) covers them (5 December 2026, asked: "shouldnt be fighting with tab names, it should
+     overlay cleanly and block whats behind it from view"). The bar's own colour could not do it: --shade is see-through in
+     Sun Sound and Your colour, and soft edges took the buttons' ground away, so a tab's name read through the button's. So
+     the ground is the bar's colour laid over the paper, which is never see-through, and with soft edges the bar's seam
+     along its foot over that; they lie over the tabs (z-index), the active one too. Anything new held at an end of the
+     bar is named here. Their corners are square whatever the theme gives a button, and a rule parts them from the tabs. */
+  .tabs > :is(button.back, button.split, button.newTab, .rightActs) { z-index: 2; border-radius: 0; box-shadow: inherit; background: linear-gradient(var(--shade), var(--shade)), var(--paper); }   /* inherit: the line over the pane in focus runs on over them */
+  .tabs > button:is(.split, .newTab) { border-left: 1px solid var(--rule); }
+  /* The same for whatever else is held over something that scrolls or lies under it, where its ground was --shade alone
+     (see-through in Sun Sound and Your colour): the pinned folder's line and "next pinned" in the file list, Organize's
+     heading, and the small counts at a button's corner, a phone's count of tabs among them, which lies over the tabs'
+     names as they pass and so has a ring of paper round it. */
+  :is(#tree .sect.up > details[open] > summary, #tree .nextPin, #organize .orgHead, #mobileBar #mTabN, body.dquick #quickRow .n:not(:empty), #quickRow .n:not(:empty), #quickRow #mNotes[data-n]:not([data-n=""])::after) { background: linear-gradient(var(--shade), var(--shade)), var(--paper); }
+  #mobileBar #mTabN { box-shadow: 0 0 0 2px var(--paper); }
+  :root[data-edges="soft"] .tabs > :is(button.back, button.split, button.newTab, .rightActs), :root[data-edges="soft"] .tabs > .rightActs button { border-radius: 0; }
+  :root[data-edges="soft"] .tabs > :is(button.back, button.split, button.newTab, .rightActs) { background: linear-gradient(to top, var(--groove), var(--rule) 1px, var(--lip) 3px, transparent 13px), linear-gradient(var(--shade), var(--shade)), var(--paper); }
   .tabs > .rightActs button { border: 0; padding: 0 10px; white-space: nowrap; background: none; color: var(--ink); }
   .tabs > .rightActs button + button { border-left: 1px solid var(--rule); }
   .tabs > .rightActs button:hover { color: var(--accent); }
