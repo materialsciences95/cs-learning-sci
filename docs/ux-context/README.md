@@ -78,6 +78,7 @@ The hub is a local-first reader and library: one C++ server (`hubd`) on Klyle's 
 - ⌘8 opens Look. Its title and close stay at the top while it scrolls.
 - Documents drawn as text are on plain white or night paper unless "pages in theme" is on (REVIEW 241).
 - Themes: Plain, the panel themes, Pale Yellow, and Your colour (one hex, with ripple, pop and glow, and a ripple-strength slider).
+- Your colour, its switches, its favourite colours and its kept ripples are the same on every device (5 Dec, REVIEW 258): changed on the device first, sent when the hub answers, the later change winning. Which theme is in use, ripple strength and speed stay per device.
 - High contrast is a switch over any theme. Soft edges (stitched seams) is a switch too.
 - The faint TAATAP affirmation word sits at the top right.
 
