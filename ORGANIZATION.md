@@ -197,7 +197,7 @@ Then, existing folders (proposed):
 5. **Folder pictures** become the tag's picture.
 6. **Locks: open question 6.** A lock is on a folder today, and the folder is going away from the view.
 7. **The starter set** becomes a tag, `cs-learning`, as the October plan already intended.
-8. A **"show storage folders"** switch, off by default, keeps the old view reachable for a while, in case something can't be found any other way.
+8. A **"show storage folders"** switch, off by default, keeps the old view reachable for a while, in case something can't be found any other way. *Since 5 December 2026 (`REVIEW.md` 262) this is the settings' "show the storage folders" for every workspace, moved over or not, and with it off no folder is drawn anywhere: a folder a tag holds is shown as the files in it (`flatItems` in `app.js`), still stored as the one item.*
 
 ### A one-time "Move over" page (asked 21 November)
 

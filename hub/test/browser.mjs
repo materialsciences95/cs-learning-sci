@@ -234,7 +234,23 @@ async function page(t, opts = COMPUTER) {
   p.on('pageerror', (e) => { if (!/Service worker is disabled because the context is sandboxed/.test(e.message)) t.errors.push(e.message); });
   return p;
 }
-const open = async (p, path, hash = '') => { await p.goto(base + '/?doc=' + encodeURIComponent(path) + hash); await p.waitForFunction(() => document.querySelector('#tree .file, #tree summary')); };
+// These checks were written when the file list ended with the folders and get about by their lines, so each page has
+// "show the storage folders" pressed once, the first time it opens anything (kept on the device, so it holds over a
+// load). What the reader is without them is checked by "folders are not a grouping", which opens its page with openPlain.
+const withFolders = new WeakSet();
+const openPlain = async (p, path, hash = '') => { await p.goto(base + '/?doc=' + encodeURIComponent(path) + hash); await p.waitForFunction(() => document.querySelector('#tree .file, #tree summary')); };
+const open = async (p, path, hash = '') => {
+  await openPlain(p, path, hash);
+  if (withFolders.has(p)) return;
+  withFolders.add(p);
+  await p.waitForFunction(() => document.getElementById('settingsBtn'));
+  await foldersOn(p);
+  for (let i = 0; i < 50; i++) {
+    if (await p.evaluate(async () => { const { store } = await import('/local.js'); return !!store.get('layout:' + store.get('hub:config')?.root)?.homeFolders; })) break;
+    await p.waitForTimeout(100);
+  }
+  await openPlain(p, path, hash);   // drawn from the start as it would be with the folders shown
+};
 // Started again on what it has open (its layout kept with that page active), so there is nothing to go back to: the
 // line over the title is its place alone. (Started on another address, what it had open is a step back: "way back".)
 const openAfresh = async (p, path) => {
@@ -248,7 +264,18 @@ const openAfresh = async (p, path) => {
 const until = (p, fn, arg, timeout = 8000) => p.waitForFunction(fn, arg, { timeout });
 // "/" opens the search; in Search mode the reader opens on it by itself (21 November 2026), where "/" is a letter typed.
 // The short front page (21 November 2026) has the folders, the versions and the browse behind "Folders, as before…".
-const asBefore = async (p) => { await p.waitForFunction(() => document.querySelector('.pane.active .homeFolders button'), null, { timeout: 8000 }); if (await p.evaluate(() => document.querySelector('.pane.active .homeFolders button').getAttribute('aria-expanded') !== 'true')) { await p.evaluate(() => document.querySelector('.pane.active .homeFolders button').click()); await p.waitForFunction(() => document.querySelector('.pane.active .homeFolders button')?.getAttribute('aria-expanded') === 'true', null, { timeout: 8000 }); } };
+// The folders are not drawn anywhere unless the settings' "show the storage folders" is on (foldersShown in app.js; 5
+// December 2026): pressed here, for the checks of what is drawn only then (the old lists by folder, the versions on the
+// front page).
+const foldersOn = (p) => p.evaluate(async () => {
+  const wait = (f) => new Promise((ok) => { const t = setInterval(() => { if (f()) { clearInterval(t); ok(); } }, 50); });
+  const sb = document.getElementById('settingsBtn'), sw = () => document.getElementById('foldersSwitch');
+  if (!sw()) sb.click();
+  await wait(sw);
+  if (/^show/.test(sw().textContent)) { sw().click(); await wait(() => /^hide/.test(sw()?.textContent || '')); }
+  sb.click();
+});
+const asBefore = foldersOn;
 const openSearch = async (p) => { if (await p.evaluate(() => document.getElementById('seek').hidden)) await p.keyboard.press('/'); };
 function check(t, ok, what) { t.done.push((ok ? 'ok    ' : 'FAIL  ') + what); if (!ok) t.failed = true; }
 // The lines of the file list that can be seen (inside open folders, not put aside behind "Show N more").
@@ -3681,11 +3708,69 @@ const checks = [
     check(t, true, 'put back, it is in the collection as before');
     await api('/api/config', 'PUT', { collections: [] });
   }],
+  ['folders are not a grouping', async (t) => {
+    // 5 December 2026, asked: "I want the only grouping to be tags and collections and Kinds". With the settings'
+    // "show the storage folders" off, as it starts, a folder under a tag is the files in it, the file list has no
+    // folders, and one of the files can be taken out by itself; the switch brings the folders back.
+    await api('/api/config', 'PUT', { tags: [{ tag: 'tripflat', ts: 1, items: [{ label: 'trips/', target: 'trips/' }, { label: 'Trip notes', target: 'trips/notes.md' }, { label: 'Attack', target: 'attack.md' }] }], collections: [{ id: 'cflat', name: 'Flat one', ts: 1, items: [{ label: 'trips/', target: 'trips/' }] }] });
+    const p = await page(t);
+    await openPlain(p, 'tag:tripflat/');
+    await until(p, () => document.querySelector('.pane.active .tagItems tbody tr'));
+    const table = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { rows: [...a.querySelectorAll('.tagItems tbody tr')].map((r) => r.dataset.path || ('folder ' + r.dataset.folder)), says: a.querySelector('p.sub')?.textContent || '', count: a.querySelector('.listBar .count')?.textContent || '' }; });
+    check(t, table.rows.length === 6 && !table.rows.some((r) => r.startsWith('folder ')) && ['trips/notes.md', 'attack.md', 'trips/pictures/photo-1.png', 'trips/pictures/photo-4.png'].every((x) => table.rows.includes(x)), `a tag's table: a folder under it is the files in it, each once, no line for the folder (${table.rows})`);
+    check(t, /^6 under it/.test(table.says) && /^6 things/.test(table.count), `and it counts the files (${table.says} · ${table.count})`);
+    await cardsOn(p);
+    const cards = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { tiles: a.querySelectorAll('.tagItems .folderTiles .thumb, .tagItems .thumb.lying').length, cards: a.querySelectorAll('.tagItems > .thumbs > .thumb').length }; });
+    check(t, cards.tiles === 0 && cards.cards === 6, `in cards: no tile lying down, a card for each file (${JSON.stringify(cards)})`);
+    const nav = await p.evaluate(() => ({ folders: [...document.querySelectorAll('#tree summary[data-folder]')].map((x) => x.dataset.folder).filter((f) => f !== 'inbox' && f !== 'devbox:console'), names: [...document.querySelectorAll('#tree > .sect > details > summary')].map((x) => x.dataset.name || x.textContent.trim().split(/\s/)[0]) }));
+    check(t, !nav.folders.length && !nav.names.includes('Folders') && !nav.names.includes('Unfiled'), `the file list has no folder and no Folders section (${JSON.stringify(nav)})`);
+    await openTagFolds(p);
+    const mark = await p.evaluate(() => [...document.querySelectorAll('#tree .sect.group .tag')].find((x) => x.firstChild?.textContent === '#tripflat')?.textContent || '');
+    check(t, /6/.test(mark), `the tag's mark in the list counts the files (${mark})`);
+    // One file of the folder taken out by itself: the others stay, each an item now; nothing else goes.
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .viewAs button')].find((b) => b.textContent === 'table').click());
+    await until(p, () => document.querySelector('.pane.active .tagItems tbody tr[data-path="trips/pictures/photo-2.png"]'));
+    const row = await p.evaluate(() => { const r = document.querySelector('.pane.active .tagItems tbody tr[data-path="trips/pictures/photo-2.png"]'); return { tag: r.dataset.tag, target: r.dataset.target }; });
+    check(t, row.tag === 'tripflat' && row.target === 'trips/pictures/photo-2.png', `a file there through its folder carries the tag and its own target, for "Take out of #tag" (${JSON.stringify(row)})`);
+    await p.click('.pane.active .tagItems tbody tr[data-path="trips/pictures/photo-2.png"]', { button: 'right' });
+    await until(p, () => !document.getElementById('itemMenu').hidden);
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => /^Take out of #tripflat/.test(b.textContent)).click());
+    await until(p, () => /sure\?/.test([...document.querySelectorAll('#itemMenu button')].at(-1)?.textContent || ''));   // asked again first
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].at(-1).click());
+    await until(p, () => document.querySelectorAll('.pane.active .tagItems tbody tr').length === 5 && !document.querySelector('.pane.active .tagItems tbody tr[data-path="trips/pictures/photo-2.png"]'));
+    let kept = [];
+    for (let i = 0; i < 40; i++) { kept = ((await api('/api/config')).tags || []).find((x) => x.tag === 'tripflat')?.items.map((x) => x.target) || []; if (!kept.includes('trips/')) break; await p.waitForTimeout(150); }
+    check(t, !kept.includes('trips/') && !kept.includes('trips/pictures/photo-2.png') && ['trips/notes.md', 'attack.md', 'trips/pictures/photo-1.png', 'trips/pictures/photo-3.png', 'trips/pictures/photo-4.png'].every((x) => kept.includes(x)) && kept.length === 5, `taken out, the hub's tag holds the other files, each an item, and not that one (${kept})`);
+    // A collection of the old shape with the folder in it: the same.
+    await openPlain(p, 'collection:cflat/');
+    await until(p, () => document.querySelector('.pane.active .collItems'));
+    const coll = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { tiles: a.querySelectorAll('.collItems .thumb.lying, .collItems tr[data-folder]').length, files: a.querySelectorAll('.collItems .thumb[data-path], .collItems tr[data-path]').length }; });
+    check(t, coll.tiles === 0 && coll.files === 5, `a collection holding the folder shows its files, no tile (${JSON.stringify(coll)})`);
+    // Over a file's title no folder is a step; its folder's page, from a link, is one list with no folders in it.
+    await openPlain(p, 'trips/notes.md');
+    await until(p, () => document.querySelector('.pane.active .crumbs, .pane.active nav.way'), null, 8000).catch(() => {});
+    const way = await p.evaluate(() => [...document.querySelectorAll('.pane.active article :is(.crumbs, nav.way, .way) :is(a, button)')].map((x) => x.textContent.trim()));
+    check(t, !way.includes('trips'), `over a document's title no folder is a step (${way})`);
+    await openPlain(p, 'trips/');
+    await until(p, () => document.querySelector('.pane.active .browse'));
+    const fp = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { folderCards: a.querySelectorAll('.thumb[data-folder]').length, group: [...a.querySelectorAll('.listBar button')].some((b) => /group by folder/.test(b.textContent)), items: a.querySelectorAll('.browse [data-path]').length }; });
+    check(t, fp.folderCards === 0 && !fp.group && fp.items >= 5, `a folder's own page is one list of everything in it: no folder card, no "group by folder" (${JSON.stringify(fp)})`);
+    // The switch, in the settings: on, the folders are back; off again, gone.
+    await foldersOn(p);
+    await until(p, () => document.querySelector('#tree summary[data-name="Folders"]'));
+    await openPlain(p, 'collection:cflat/');
+    await until(p, () => document.querySelector('.pane.active .collItems'));
+    check(t, await p.evaluate(() => !!document.querySelector('.pane.active .collItems :is(.thumb.lying, tr[data-folder])')), '"show the storage folders" in the settings: the Folders section is back, and the collection has the folder as a tile');
+    await p.evaluate(async () => { const wait = (f) => new Promise((ok) => { const t = setInterval(() => { if (f()) { clearInterval(t); ok(); } }, 50); }); const sb = document.getElementById('settingsBtn'), sw = () => document.getElementById('foldersSwitch'); if (!sw()) sb.click(); await wait(sw); sw().click(); await wait(() => /^show/.test(sw()?.textContent || '')); sb.click(); });
+    await until(p, () => !document.querySelector('#tree summary[data-name="Folders"]') && !document.querySelector('.pane.active .collItems :is(.thumb.lying, tr[data-folder])'));
+    check(t, true, 'pressed again, they are gone from the list and the page at once');
+    await api('/api/config', 'PUT', { tags: [], collections: [] });
+  }],
   ['uploads hidden', async (t) => {
     // The uploads under their kinds can be hidden on this device: the collections, the tags and the inbox remain, with
     // Unfiled for what is in no collection; the kinds live on as the tiles; shown again, all is as it was.
     const p = await page(t);
-    await p.goto(base + '/');
+    await open(p, '');   // with the folders shown (foldersOn): the uploads' switch is about them
     await until(p, () => document.querySelector('#tree summary[data-coll="starter"]') && document.querySelector('#tree summary[data-name="Folders"]'));   // one line for the folders (24 November 2026), no heading for each kind
     await p.click('#settingsBtn');
     await until(p, () => [...document.querySelectorAll('#net button')].some((b) => b.textContent === 'hide the uploads'));
@@ -3697,9 +3782,7 @@ const checks = [
     check(t, await p.evaluate(() => !!document.querySelector('#tree summary[data-folder="trips"]') && !document.querySelector('#tree summary[data-folder="docs"]') && !!document.querySelector('#tree .file[data-path="styled.html"]')), 'Unfiled holds the uploads and loose files in no collection, not the starter material');
     await p.click('#settingsBtn');
     await open(p, '');
-    // The short front page (21 November 2026) has the folders behind "Folders, as before…".
-    await until(p, () => document.querySelector('.pane.active .homeFolders button'));
-    await p.click('.pane.active .homeFolders button');
+    // The short front page has the folders only with "show the storage folders" on, as it is here (open).
     await until(p, () => document.querySelector('.pane.active .library:not(.home) h5'));
     check(t, await p.evaluate(() => [...document.querySelectorAll('.pane.active .library:not(.home) h5')].map((h) => h.textContent).join(',') === 'Collections,Unfiled'), 'the library: the collections and Unfiled, no kind');
     check(t, await p.evaluate(() => document.querySelectorAll('.pane.active .tiles button').length > 0), 'the kinds live on as the tiles');

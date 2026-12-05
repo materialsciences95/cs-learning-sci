@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=lockaway,internallinks,chooser,scanned,edited,added,heldup,unreadable,kept,linked,pinned,sheets,collection,tags,nested,groups,inboxgroups,inboxmusic,seek,kinds,names,authors,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,word,plain,room,refresh runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
+// HUB_TEST_ONLY=lockaway,internallinks,chooser,scanned,edited,added,heldup,unreadable,kept,linked,pinned,sheets,collection,tags,flat,nested,groups,inboxgroups,inboxmusic,seek,kinds,names,authors,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,word,plain,room,refresh runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -16,6 +16,23 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { barsOut } from './phone-bars.mjs';
 import { covered, mark } from './cover.mjs';   // HUB_TEST_COVER=<folder>: which code each part runs (test:map)
+
+// The folders are not drawn anywhere unless the settings' "show the storage folders" is on (foldersShown in app.js; 5
+// December 2026): pressed here, for the checks of what is drawn only then (the old lists by folder, the versions on the
+// front page).
+const foldersOn = (p) => p.evaluate(async () => {
+  const wait = (f) => new Promise((ok) => { const t = setInterval(() => { if (f()) { clearInterval(t); ok(); } }, 50); });
+  const sb = document.getElementById('settingsBtn'), sw = () => document.getElementById('foldersSwitch');
+  if (!sw()) sb.click();
+  await wait(sw);
+  if (/^show/.test(sw().textContent)) { sw().click(); await wait(() => /^hide/.test(sw()?.textContent || '')); }
+  sb.click();
+});// The same, waited for until this device has kept it, so that a load after it (the hub stopped) starts with them shown.
+const foldersOnKept = async (p) => {
+  await p.waitForFunction(() => document.getElementById('settingsBtn'));
+  await foldersOn(p);
+  for (let i = 0; i < 50 && !(await p.evaluate(async () => { const { store } = await import('/local.js'); return !!store.get('layout:' + store.get('hub:config')?.root)?.homeFolders; })); i++) await p.waitForTimeout(100);
+};
 
 const here = dirname(fileURLToPath(import.meta.url)), hubDir = resolve(here, '..'), repo = resolve(hubDir, '..');
 const work = join(repo, 'server-cpp', 'build', 'offline-test'), ws = join(work, 'ws');
@@ -1377,10 +1394,10 @@ async function pinned(name, userAgent) {
     check(/Last connected (just now|a minute ago|\d+ minutes ago)/.test(off) && /always stays on this device/.test(off), `the flyout says the server is not reachable, and when it last answered (${off})`);
     await p.tap('#statusFly .sfX');
     // Its folders are panels that open where they are (14 November 2026): with the hub stopped, one still opens to its
-    // cards. Since the short home (21 November 2026) they are behind "Folders, as before…" at its foot.
+    // cards. Since 5 December 2026 only with the settings' "show the storage folders" on.
     const panel = '#panes .pane.active .library summary[data-folder="kept"]';
     check(!(await p.$(panel)), 'the short front page lists no folder');
-    await p.tap('#panes .pane.active .homeFolders button');
+    await foldersOn(p);
     await until((q) => document.querySelector(q), panel);
     await p.tap(panel + ' .fwords');
     await until((q) => document.querySelector(q).parentElement.querySelector('.thumbs.inner .thumb[data-path="kept/paper.pdf"]'), panel).then(() => check(true, 'with the hub off, a folder on the front page opens where it is, its files as cards'), () => check(false, 'with the hub off, a folder on the front page opens where it is, its files as cards'));
@@ -1395,6 +1412,67 @@ async function pinned(name, userAgent) {
   } catch (e) { check(false, 'the front page kept: ' + e.message.split('\n')[0]); }
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();   // stopped above: it ended by a signal
+}
+// Folders are not a grouping (5 December 2026, asked: "I want the only grouping to be tags and collections and Kinds"):
+// a folder uploaded under a tag is kept through the tag's own "keep all of it", each file read back from this device;
+// then, the hub's process stopped, the tag's page lists the files in it (those of the folder inside it too), no folder
+// as a line or a tile, the file list has no folders, and a file deep in the folder opens from this device.
+async function flatOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  rmSync(join(ws, '.hub.tags.json'), { force: true });
+  mkdirSync(join(ws, 'flatpack', 'inner'), { recursive: true });
+  writeFileSync(join(ws, 'flatpack', 'first.md'), '# First of the pack\n\nFirst words.\n');
+  writeFileSync(join(ws, 'flatpack', 'second.md'), '# Second of the pack\n\nSecond words.\n');
+  writeFileSync(join(ws, 'flatpack', 'inner', 'deep.md'), '# Deep in the pack\n\nDeep words, kept on this device.\n');
+  await startHub();
+  const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  await json('/api/config', 'PUT', { tags: [{ tag: 'flat', ts: Date.now(), items: [{ label: 'flatpack/', target: 'flatpack/', ts: Date.now() }] }] });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  const copied = (path) => p.evaluate(async (path) => { const { store, idb } = await import('/local.js'); const rec = await idb.get('docs', store.get('hub:config')?.root + '|' + path); return typeof rec?.text === 'string' && rec.text.length > 0; }, path);
+  const files = ['flatpack/first.md', 'flatpack/second.md', 'flatpack/inner/deep.md'];
+  const look = () => p.evaluate(() => {
+    const a = document.querySelector('#panes .pane.active article');
+    return { rows: [...a.querySelectorAll('.tagItems tbody tr')].map((r) => r.dataset.path || 'folder ' + r.dataset.folder).sort(), says: a.querySelector('p.sub')?.textContent || '',
+      nav: [...document.querySelectorAll('#tree summary[data-folder]')].map((x) => x.dataset.folder).filter((f) => f !== 'inbox' && f !== 'devbox:console'), section: !!document.querySelector('#tree summary[data-name="Folders"]') };
+  });
+  try {
+    await start('tag:flat/');
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start('tag:flat/');
+    await until(() => document.querySelectorAll('#panes .pane.active .tagItems tbody tr').length === 3);
+    const on = await look();
+    check(on.rows.join() === [...files].sort().join() && /^3 under it/.test(on.says), `a folder under a tag: its page lists the files in it, the ones in a folder inside it too, and counts them (${on.rows} · ${on.says})`);
+    check(!on.nav.length && !on.section, `the file list has no folder and no Folders section (${JSON.stringify(on.nav)})`);
+    await p.evaluate(() => [...document.querySelectorAll('#panes .pane.active article button')].find((b) => /^keep all of it on this device/.test(b.textContent)).click());
+    let here = false;
+    for (let i = 0; i < 80 && !here; i++) { here = (await Promise.all(files.map(copied))).every(Boolean); if (!here) await p.waitForTimeout(250); }
+    check(here, 'the tag\'s "keep all of it" keeps every file of the folder, each read back from this device');
+    await p.waitForTimeout(500);
+    await stopHub();
+    await start('tag:flat/');
+    await until(() => document.querySelectorAll('#panes .pane.active .tagItems tbody tr').length === 3, null, 20000);
+    const off = await look();
+    check(off.rows.join() === [...files].sort().join() && !off.rows.some((r) => r.startsWith('folder ')) && !off.nav.length && !off.section, `with the hub off: the same three files, no line for the folder, none in the file list (${off.rows})`);
+    await p.evaluate(() => [...document.querySelectorAll('#panes .pane.active .viewAs button')].find((b) => b.textContent === 'cards').click());
+    await until(() => document.querySelectorAll('#panes .pane.active .tagItems > .thumbs > .thumb').length === 3);
+    const cards = await p.evaluate(() => { const a = document.querySelector('#panes .pane.active article'); return { tiles: a.querySelectorAll('.tagItems .thumb.lying').length, cards: a.querySelectorAll('.tagItems > .thumbs > .thumb').length, wide: document.documentElement.scrollWidth > innerWidth + 1 }; });
+    check(cards.tiles === 0 && cards.cards === 3 && !cards.wide, `as cards: a card for each file, no tile lying down, nothing wider than the phone (${JSON.stringify(cards)})`);
+    if (shots) await p.screenshot({ path: join(shots, 'tag-folder-as-files-server-off-phone.png') });
+    await p.evaluate(() => document.querySelector('#panes .pane.active .tagItems .thumb[data-path="flatpack/inner/deep.md"]').click());
+    await until(() => /Deep words, kept on this device/.test(document.querySelector('#panes .pane.active article')?.textContent || ''), null, 20000).then(() => check(true, 'a file deep in the folder opens from this device, pressed on the tag\'s page'), () => check(false, 'a file deep in the folder opens from this device, pressed on the tag\'s page'));
+    const way = await p.evaluate(() => [...document.querySelectorAll('#panes .pane.active nav.crumbs :is(a, button)')].map((x) => x.textContent.trim()));
+    check(!way.some((w) => w === 'flatpack' || w === 'inner'), `over its title no folder is a step of the way (${way})`);
+  } catch (e) { check(false, 'folders are not a grouping: ' + e.message.split('\n')[0]); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+  rmSync(join(ws, 'flatpack'), { recursive: true, force: true });
+  rmSync(join(ws, '.hub.tags.json'), { force: true });
 }
 // Sheets with the hub's process stopped (13 November 2026): the documents a sheet draws from are kept through its own
 // line, each read back from this device before the sheet says so; then, the hub stopped, the sheet opens from what
@@ -1511,6 +1589,7 @@ async function collectionOff(name, userAgent) {
     await start();
     await p.evaluate(() => navigator.serviceWorker.ready);
     if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    await foldersOnKept(p);   // the folder in it as a tile: only with "show the storage folders" on (5 December 2026; without: the part "flat")
     await start(PAGE);
     await until(() => document.querySelectorAll('#panes .pane.active .collItems .thumb').length === 4);
     await p.evaluate((path) => document.querySelector(`#panes .pane.active .thumb[data-item="${path}"] button[data-keep]`).click(), PDF);
@@ -1943,7 +2022,7 @@ async function inboxGroupsOff(name, userAgent) {
       .map((x) => (x.matches('h2') ? 'h2:' + x.textContent : x.matches('summary') ? 'line:' + x.querySelector('.fwords b').textContent : x.dataset.path.replace(/^inbox\//, '').replace(/\.md$/, '')))
       .map((x) => x.replace(/^line:Yesterday$/, 'line:Today'));   // the workspace's own files, written as the checks began: yesterday only just after midnight
     return {
-      order, trip: line(a?.querySelector('details.inboxUpload > summary[data-chip="trip"]')), pack: line(a?.querySelector('details.inboxUpload > summary[data-folder="inbox/pack"]')),
+      order, trip: line(a?.querySelector('details.inboxUpload > summary[data-chip="trip"]')), pack: line([...(a?.querySelectorAll('details.inboxUpload > summary:not([data-chip])') || [])].find((x) => x.parentElement.querySelector('.thumb[data-path^="inbox/pack/"]'))), packFolder: !!a?.querySelector('summary[data-folder="inbox/pack"]'),
       week: line(a?.querySelector('details.inboxPeriod[data-period="week"] > summary')), earlier: line(a?.querySelector('details.inboxPeriod[data-period="earlier"] > summary')),
     };
   });
@@ -1958,12 +2037,12 @@ async function inboxGroupsOff(name, userAgent) {
     await start('inbox/');
     await until(() => document.querySelector('#panes .pane.active summary[data-chip="trip"] ~ .thumbs .thumb[data-path]'), null, 20000).catch(() => {});
     let o = await page();
-    const want = ['h2:Latest', 'loose', 'line:#trip', 'line:pack', 'single-1', 'single-2', 'single-3', 'single-4', 'single-5', 'h2:Before that', 'line:Today', 'line:Earlier this week', 'line:Earlier'];
+    const want = ['h2:Latest', 'loose', 'line:#trip', 'line:2 files added together', 'single-1', 'single-2', 'single-3', 'single-4', 'single-5', 'h2:Before that', 'line:Today', 'line:Earlier this week', 'line:Earlier'];
     check(o.order.join('|') === want.join('|'), `"Latest", its eight uploads the latest first (a file alone a card, more a line), then "Before that" by when (${o.order.join(' | ')})`);
     const shown = o.trip?.cards.length || 0, left = Number(/^show (\d+) more$/.exec(o.trip?.more || '')?.[1] || 0);
     check(o.trip && /^12 files/.test(o.trip.sub) && o.trip.open, `the twelve files sent together under #trip are one line, open to begin with (${JSON.stringify(o.trip && { sub: o.trip.sub, open: o.trip.open })})`);
     check(shown > 0 && shown < 12 && Math.max(...o.trip.perCol) === 2 && shown === 2 * o.trip.perCol.length && shown + left === 12, `opened, two rows of its cards, as many as the width holds, and "show N more" for the rest (${shown} shown in columns ${JSON.stringify(o.trip.perCol)}, "${o.trip.more}")`);
-    check(o.pack?.open && /^2 files/.test(o.pack.sub) && o.pack.cards.sort().join('|') === 'inbox/pack/one.md|inbox/pack/two.md', `two files sent together in a folder are a line named by it (${JSON.stringify(o.pack)})`);
+    check(o.pack?.open && !o.packFolder && o.pack.name === '2 files added together' && /^2 files/.test(o.pack.sub) && o.pack.cards.sort().join('|') === 'inbox/pack/one.md|inbox/pack/two.md', `two files sent together in a folder with no tag are a line of files added together, not named by the folder (5 December 2026) (${JSON.stringify(o.pack)})`);
     check(o.week?.open && o.week.cards.join('|') === 'inbox/week-1.md|inbox/week-2.md' && o.earlier?.open && o.earlier.cards.join('|') === 'inbox/old-1.md', `before Latest, by when, each open, the latest first (${o.week?.cards.join(', ')}; ${o.earlier?.cards.join(', ')})`);
     await shot('inbox-latest-server-off-phone.png');
     await p.evaluate(() => document.querySelector('#panes .pane.active h2.inboxHead[data-part="earlier"]')?.scrollIntoView());
@@ -2551,7 +2630,7 @@ async function kindsOff(name, userAgent) {
       `with the hub off, the front page has a tile for each Kind with what is in it (${home.tiles.map(([, nm, n]) => nm + ' ' + n).join(', ')})`);
     check(/Inbox/.test(home.inbox) && home.heads.join() === 'Collections,Kinds,Apps,Books' && home.lately.join() === 'Added to now,Made long ago,Book pile' && home.apps.includes('Page capture') && home.apps.at(-1).startsWith('+ Add'),
       `the inbox's line, then the collections last added to, the Kinds, the apps (${home.heads}; ${home.lately}; ${home.apps.length} apps)`);
-    check(home.folders === 0 && /Folders, as before/.test(home.sw) && !home.wide, 'no folder is listed on it; "Folders, as before…" is one press away; nothing wider than the screen');
+    check(home.folders === 0 && !home.sw && !home.wide, 'no folder is listed on it, and no switch for them at its foot (the settings have it, since 5 December 2026); nothing wider than the screen');
     await shot('home-server-off-phone.png');
     // The Books gallery at the foot (30 November 2026, asked): books, tags and collections in one grid, the last read
     // first; a tag's or a collection's card stands with the book read last in it, before it on a tie.
@@ -2651,6 +2730,7 @@ async function wayOff(name, userAgent) {
     await start();
     await p.evaluate(() => navigator.serviceWorker.ready);
     if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    await foldersOnKept(p);   // the steps here are folders' own pages: only with "show the storage folders" on (5 December 2026)
     for (const f of ['a', 'b', 'c']) { await start(`way/${f}/FRONTPAGE.md`); await at({ a: 'Alpha', b: 'Beta', c: 'Gamma' }[f]); }   // a front page is kept by itself
     await p.waitForTimeout(500);
     await stopHub();
@@ -2719,15 +2799,13 @@ async function lockAwayOff(name, userAgent) {
     // With the hub up: the file opened behind its lock, and kept on this device from its line in the list.
     await start('tag:away/');
     await unlock();
-    // Pressed through, as a person would: the folder from the tag's page; there, its one file kept on this device from
-    // "keep all of it on this device", then opened from its card.
-    await until(() => [...document.querySelectorAll('.pane.active tr, .pane.active .thumb, .pane.active .item')].some((e) => /^Away/.test(e.textContent.trim())));
-    await p.evaluate(() => { const x = [...document.querySelectorAll('.pane.active tr, .pane.active .thumb, .pane.active .item')].find((e) => /^Away/.test(e.textContent.trim())); (x.querySelector('a, button.name') || x).click(); });
-    await until(() => document.querySelector('.pane.active .keepTop[data-keepfolder="Away"] button') && document.querySelector('.pane.active .onecard button.main'));
-    await p.click('.pane.active .keepTop[data-keepfolder="Away"] button');
+    // Pressed through, as a person would: the tag's page lists the folder's file itself (no folder is drawn, since 5
+    // December 2026); kept on this device from the tag's "keep all of it on this device", then opened from its line.
+    await until(() => document.querySelector('.pane.active [data-path="Away/kept.md"]'));
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active article button')].find((b) => /^keep all of it on this device/.test(b.textContent)).click());
     for (let i = 0; i < 60 && !(await keptSize()); i++) await p.waitForTimeout(250);
     check((await keptSize()) > 0, 'with the hub up, the file behind the lock is kept on this device');
-    await p.click('.pane.active .onecard button.main');
+    await p.evaluate(() => document.querySelector('.pane.active [data-path="Away/kept.md"]').click());
     await until(() => /Words kept behind the lock/.test(document.querySelector('.pane.active article')?.textContent || ''));
     // A second file put in the folder on the hub while it is open here: in this device's list, never fetched.
     await fetch(base + '/api/upload?path=' + encodeURIComponent('Away/later.md'), { method: 'POST', body: '# Never fetched\n\nNot kept on the device.\n' });
@@ -2785,7 +2863,7 @@ async function lockAwayOff(name, userAgent) {
     check(await findIt(), '  and searched for again, it is still found');
     await start('tag:away/');
     const saidTag = await unlock();
-    const inTag = await until(() => [...document.querySelectorAll('.pane.active tr, .pane.active .thumb, .pane.active .item')].some((e) => /Away|kept/.test(e.textContent)), null, 10000).then(() => true, () => false);
+    const inTag = await until(() => !!document.querySelector('.pane.active :is(tr, .thumb, .item)[data-path="Away/kept.md"]'), null, 10000).then(() => true, () => false);   // the folder's files themselves (5 December 2026)
     check(!saidTag && inTag, `  and the tag made from the folder opens with it and lists what it holds (${saidTag || (inTag ? 'listed' : 'nothing listed')})`);
     // The locked collection: found by its name, its password opening it onto what it holds, as this device last had it.
     const collFound = await findWords('Away reading', 'Away reading');
@@ -5550,6 +5628,8 @@ try {
   if (runs('collection')) await collectionOff('[collection, as an iPhone] ', IPHONE);
   if (runs('tags')) await tagOrderOff('[tags in order] ', null);
   if (runs('tags')) await tagOrderOff('[tags in order, as an iPhone] ', IPHONE);
+  if (runs('flat')) await flatOff('[folders are not a grouping] ', null);
+  if (runs('flat')) await flatOff('[folders are not a grouping, as an iPhone] ', IPHONE);
   if (runs('nested')) await nestedOff('[nested tags] ', null);
   if (runs('nested')) await nestedOff('[nested tags, as an iPhone] ', IPHONE);
   if (runs('groups')) await groupsOff('[groups of tags] ', null);

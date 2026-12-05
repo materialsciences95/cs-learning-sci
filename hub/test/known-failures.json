@@ -77,6 +77,20 @@
       "since": "2026-11-30",
       "seen": "flaky, as an iPhone by its user agent: on the base 'a kept track pressed in it plays from this device' (time 0:00 / 0:00); on a branch 'a note is copied with the server off, its picture inside the copy from this device' (waitForFunction 15 s); each passed on another run",
       "where": "test/offline.mjs, the part kept (as an iPhone)"
+    },
+    {
+      "suite": "browser",
+      "check": "shuffle and clear",
+      "since": "2026-12-05",
+      "seen": "locator.click: Timeout 30000ms exceeded, waiting for locator('#trackFly .item').filter({ hasText: 'Add last' }) (queueIt); fails run alone on the base (012665e) too",
+      "where": "test/browser.mjs, queueIt in the check"
+    },
+    {
+      "suite": "offline",
+      "check": "way",
+      "since": "2026-12-05",
+      "seen": "[the way back] two pages on by their links: the way back over the title, its last step where back goes (Learner-servr › way; Back to Beta …); then 'back pressed: one step shorter' and a 20 s wait (as a computer and as an iPhone); fails run alone on the base (012665e) too: the line over a title is the page's place (parentSteps), not the back trail the part expects",
+      "where": "test/offline.mjs, wayOff"
     }
   ]
 }
