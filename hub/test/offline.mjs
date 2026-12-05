@@ -479,7 +479,7 @@ async function run(name, userAgent, roomToo) {
     await until(() => document.getElementById('tocBtn').dataset.kind === 'settings').catch(() => {});
     await p.tap('#tocBtn');
     const set = await p.evaluate(() => ({ kind: document.getElementById('tocBtn').dataset.kind, lines: [...document.querySelectorAll('#dial .d')].map((d) => d.textContent), says: document.querySelector('#dial .dialWords small')?.textContent }));
-    check(set.kind === 'settings' && set.lines.includes('This device') && /out of reach/.test(set.says || ''), `the contents button over the settings lists their sections, and says the hub is out of reach (${JSON.stringify(set)})`);
+    check(set.kind === 'settings' && set.lines.includes('On this device') && /out of reach/.test(set.says || ''), `the contents button over the settings lists their sections, and says the hub is out of reach (${JSON.stringify(set)})`);
     await p.evaluate(() => { document.getElementById('tocBtn').click(); document.getElementById('settingsBtn').click(); });
     await p.evaluate(() => document.body.classList.contains('m-side') && document.getElementById('mFiles').click());
   }
@@ -3210,8 +3210,8 @@ async function collMakerOff(name, userAgent, viewport = { width: 390, height: 84
   const start = async () => { await p.goto(base + '/'); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
   const openOrg = async () => {
     if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.evaluate(() => document.getElementById('settingsBtn').click());
-    await until(() => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
-    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(() => [...document.querySelectorAll('#settings button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /^organize…/.test(b.textContent)).click());
     await until(() => document.querySelector('#organize .orgTab'));
   };
   const tab = (n) => p.evaluate((n) => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith(n)).click(), n);
@@ -3327,8 +3327,8 @@ async function tagSugOff(name, userAgent) {
     await until(() => document.getElementById('gate').hidden, null, 5000).catch(() => p.evaluate(() => document.querySelector('#gate button.x')?.click()));
     // Organize's tag on a file.
     await p.evaluate(() => document.getElementById('settingsBtn').click());
-    await until(() => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
-    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(() => [...document.querySelectorAll('#settings button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /^organize…/.test(b.textContent)).click());
     await until(() => document.querySelectorAll('#organize .orgSpace > .orgRow').length > 0);
     await p.evaluate(() => document.querySelector('#organize .orgSpace > .orgRow .orgName').click());
     await until(() => document.querySelector('#organize .orgSide:not([hidden]) .orgInline input'));
@@ -3365,8 +3365,8 @@ async function organizeOff(name, userAgent) {
   const start = async () => { await p.goto(base + '/'); await until(p, () => document.querySelector('#tree .file, #tree summary'), null, 20000); };
   const openOrg = async () => {
     await p.evaluate(() => document.getElementById('settingsBtn').click());
-    await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
-    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => [...document.querySelectorAll('#settings button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /^organize…/.test(b.textContent)).click());
     await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length > 0);
   };
   const tab = (name) => p.evaluate((n) => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith(n)).click(), name);
@@ -3434,10 +3434,10 @@ async function organizeOff(name, userAgent) {
     await until(p, () => document.querySelector('#panes .pane.active iframe, #panes .pane.active article, #panes .pane.active canvas, #panes .pane.active audio, #panes .pane.active img'), null, 20000);
     check(await p.evaluate(() => !/not been kept on this device/.test(document.querySelector('#panes .pane.active').textContent)), '  with the hub stopped, it opens from that copy');
     await start();
-    if (await p.evaluate(() => !document.getElementById('settings').hidden && ![...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)))) await p.evaluate(() => document.getElementById('settingsBtn').click());
+    if (await p.evaluate(() => !document.getElementById('settings').hidden && ![...document.querySelectorAll('#settings button')].some((b) => /^organize…/.test(b.textContent)))) await p.evaluate(() => document.getElementById('settingsBtn').click());
     if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.evaluate(() => document.getElementById('settingsBtn').click());
-    await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
-    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => [...document.querySelectorAll('#settings button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /^organize…/.test(b.textContent)).click());
     await until(p, () => document.querySelector('#organize .orgTab'));
     await tab('Changes');
     await until(p, () => /Applied/.test(document.querySelector('#organize .orgBody')?.textContent || ''));

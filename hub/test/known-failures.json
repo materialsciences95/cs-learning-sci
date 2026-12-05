@@ -77,6 +77,13 @@
       "since": "2026-11-30",
       "seen": "flaky, as an iPhone by its user agent: on the base 'a kept track pressed in it plays from this device' (time 0:00 / 0:00); on a branch 'a note is copied with the server off, its picture inside the copy from this device' (waitForFunction 15 s); each passed on another run",
       "where": "test/offline.mjs, the part kept (as an iPhone)"
+    },
+    {
+      "suite": "offline",
+      "check": "kept",
+      "since": "2026-12-05",
+      "seen": "a sound file beside a picture keeps the sign of its kind ({\"card\":false,\"sign\":false,\"img\":false}), as a computer and as an iPhone: the check looks for kept/quiet.wav's card on the inbox's page, where no song is since Music became its own app (REVIEW.md 257); fails run alone on the base (012665e) too",
+      "where": "test/offline.mjs, after the timestamps' checks (the inbox's page)"
     }
   ]
 }
