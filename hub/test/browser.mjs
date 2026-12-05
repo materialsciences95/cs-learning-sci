@@ -520,8 +520,9 @@ const checks = [
     });
     await p.clock.install();
     await p.goto(base + '/');
+    // The settings draw their parts when they are opened (setSettingsOpen; 5 December 2026), so they are opened first.
+    await p.locator('#settingsBtn').click();
     await until(p, () => /1.00 GB free/.test(document.getElementById('privacy').textContent));
-    await Promise.all([p.waitForResponse('**/api/storage'), p.locator('#settingsBtn').click()]);
     const before = requests;
     free = 0;
     await api('/api/upload?path=storage-refresh.md', 'POST', '# Space changed');
