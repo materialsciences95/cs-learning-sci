@@ -38,7 +38,8 @@ import * as WrSheet from './js/wrsheet.js';
 import { shapedQuote, richQuote, charStyles, pdfRuns, pdfLinkBoxes } from './js/lines.js';
 import { wholeGauntletPage, wholeMarkdown, fileNameOf as wholeFileName } from './js/pagemd.js';
 import { SHORTCUTS, FLYOUT_KEYS, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap, TOUCH, SCOPES, SCOPE_SAYS } from './js/keys.js';
-import { tintCss, tintTheme, cleanHex, cleanHue, cleanRipple, RIPPLE_PHONE, cleanSeed, newSeed, clothOf, SPEEDS as DRAPE_SPEEDS, cleanSpeed, fromOklch, addFavourite, removeFavourite, cleanFavourites, cleanRipples, addRipple, removeRipple, drawDrape, drapeAlphas, DEFAULT as OWN_DEFAULT } from './js/tint.js';
+import { tintCss, tintTheme, cleanHex, cleanHue, cleanRipple, RIPPLE_PHONE, cleanSeed, newSeed, clothOf, SPEEDS as DRAPE_SPEEDS, cleanSpeed, fromOklch, cleanFavourites, cleanRipples, FAVOURITES_MOST, RIPPLES_MOST, drawDrape, drapeAlphas, DEFAULT as OWN_DEFAULT } from './js/tint.js';
+import { mergeReg, cleanReg, sameReg, holdsMore, getReg, setReg, favKey, rippleKey, colourOf, favsOf, ripplesOf, regFrom } from './js/looksync.js';
 import { CLIPS_DIR, TYPED_CLIPS_DIR } from './js/kinds.js';
 import { attachTagSuggest, suggestTags } from './js/tagsuggest.js';
 import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf, rowKey, rowDoc, showsNotes, holdsBy, notesRule, sheetToCollection } from './js/sheets.js';
@@ -292,10 +293,11 @@ function pushLook() {
 function adoptLook() {
   const look = hub.url ? null : config.look;
   if (look) {
-    if (fresh.contrast && typeof look.contrast === 'boolean') setContrast(look.contrast);
-    if (fresh.own && cleanHex('#' + look.own)) setOwn('#' + look.own, false);   // Your colour, as the device that last changed it left it
-    const fx = typeof look.ownFx === 'string' && look.ownFx.match(/^(none|pop|glow|pop-glow)(?:-h(\d{1,3}))?(?:-r([0-9a-z]{1,6}))?$/);
-    if (fresh.ownFx && fx) {   // the switches, the accent's hue and the ripple kept, by a flag of their own: set by hand here, never overruled
+    if (fresh.contrast && store.get('contrast') == null && typeof look.contrast === 'boolean') setContrast(look.contrast);   // not when the start itself just set it: the old High contrast theme made Plain with the switch on (setTheme)
+    const reg = Array.isArray(config.ownLook);   // a hub that keeps Your colour's register: the colour and its switches come from it (takeOwnReg, below)
+    if (fresh.own && !reg && cleanHex('#' + look.own)) setOwn('#' + look.own, false);   // Your colour, as the device that last changed it left it
+    const fx = typeof look.ownFx === 'string' && look.ownFx.match(OWN_FX);
+    if (fresh.ownFx && !reg && fx) {   // the switches, the accent's hue and the ripple kept, by a flag of their own: set by hand here, never overruled
       for (const k of ['pop', 'glow']) setOwnHow(k, fx[1].split('-').includes(k), false);
       setOwnHow('hue', fx[2] && +fx[2] < 360 ? cleanHue(fx[2]) : null, false);
       setOwnHow('keep', fx[3] ? cleanSeed(fx[3]) : null, false);
@@ -315,6 +317,7 @@ function adoptLook() {
     }
   }
   lookReady = true;
+  takeOwnReg(config.ownLook);   // Your colour, its favourites and its ripples: the same on every device (below, "the register")
   if (!look && !hub.url && !fresh.theme) pushLook();   // the server has none yet: it is given this device's
 }
 
@@ -733,7 +736,8 @@ $('contrastToggle').onclick = () => setContrast(!contrast);
 // moves around one colour as Sun Sound's moves through its own, with a cloth over it (index.html, "Your colour"); what
 // it is, from the colour, is worked out on the device by js/tint.js and written into <style id="ownTheme">. The colour
 // is kept on this device and sent with the look (`own`, the hex without its '#', as the hub keeps only letters and
-// digits there); the favourites are kept on this device alone (`ownFavs`), up to FAVOURITES_MOST, newest first. Its
+// digits there); the favourites (`ownFavs`, up to FAVOURITES_MOST, newest first) are the same on every device since
+// 5 December 2026 (the register, below). Its
 // controls (#ownBox) are in the settings, under the theme, while some part of the reader is in it, and in ⌘8 always.
 let ownHex = cleanHex(store.get('ownColour')) || OWN_DEFAULT;
 let ownFavs = cleanFavourites(store.get('ownFavs'));
@@ -750,7 +754,7 @@ let ownFavs = cleanFavourites(store.get('ownFavs'));
 const ownHow = { pop: store.get('ownPop') === true, glow: store.get('ownGlow') === true, hue: cleanHue(store.get('ownHue')), keep: cleanSeed(store.get('ownDrapeSeed')),
   speed: cleanSpeed(store.get('ownSpeed')), inner: store.get('ownInner') !== false,   // over the pages in frames: this device's alone
   ripple: store.get('ownRipple') == null ? (matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 500px)').matches ? RIPPLE_PHONE : 1) : cleanRipple(store.get('ownRipple')) };
-let ownRipples = cleanRipples(store.get('ownRipples'));   // every ripple kept on this device, with when (js/tint.js, cleanRipples)
+let ownRipples = cleanRipples(store.get('ownRipples'));   // every ripple kept, with when (js/tint.js, cleanRipples); on every device since 5 December 2026 (the register, below)
 let drapeOff = true, drapeSeed = ownHow.keep ?? newSeed(), drapeMemo = null;   // the cloth now (drapeFrame, below)
 // The cloth's own time: `t0` s at the moment `at`, running on at the speed chosen; a speed changed goes on from where
 // it was (no jump), a cloth laid again starts from 0.
@@ -758,6 +762,79 @@ let drapeClock = { t0: 0, at: Date.now() };
 const speedSays = (v) => (v ? v + '×' : 'still');
 const drapeTime = () => drapeClock.t0 + ((Date.now() - drapeClock.at) / 1000) * ownHow.speed;
 const ownFx = () => ([ownHow.pop && 'pop', ownHow.glow && 'glow'].filter(Boolean).join('-') || 'none') + (ownHow.hue === null ? '' : '-h' + ownHow.hue) + (ownHow.keep === null ? '' : '-r' + ownHow.keep.toString(36));
+// The register (5 December 2026, asked: "theme color/saved colors and saved ripples etc should save and sync across
+// devices"; js/looksync.js): Your colour, its switches with the accent's hue and the ripple in use, the favourites and
+// the ripples kept are the same on every device, each with when it was last changed, the later winning, a removal
+// kept as one. It is kept on this device (`ownReg`) and changed here first, so it holds with the hub away; what the
+// hub has not had is due (`ownRegDue`) and sent when it answers (sendOwnReg; cameBack), where the hub brings it
+// together with what it holds (hub.json's "ownLook") and answers with both. A device that had colours of its own
+// before starts its register from them, stamped old: lists join, and whatever is changed after wins. Which theme is
+// on, the ripples' strength and speed, and "ripple over pages" stay this device's own.
+const OWN_FX = /^(none|pop|glow|pop-glow)(?:-h(\d{1,3}))?(?:-r([0-9a-z]{1,6}))?$/;
+let ownReg = cleanReg(store.get('ownReg'));
+if (store.get('ownReg') == null) {
+  ownReg = regFrom({ colour: store.get('ownColour'), fx: fresh.ownFx && ownHow.hue === null && ownHow.keep === null ? null : ownFx(), favs: ownFavs, ripples: ownRipples });
+  if (ownReg.length) { store.set('ownReg', ownReg); store.set('ownRegDue', true); }   // a device with nothing of its own writes nothing at its start
+}
+// The lists the controls draw, from the register. `keep` false at the start: nothing has changed, so nothing is written.
+function regLists(keep = true) {
+  ownFavs = favsOf(ownReg, FAVOURITES_MOST); ownRipples = ripplesOf(ownReg, RIPPLES_MOST);
+  if (keep) { store.set('ownFavs', ownFavs); store.set('ownRipples', ownRipples); }
+}
+regLists(false);
+// A key set here, now: kept on this device at once, sent when the hub can be reached.
+let ownRegTimer = 0, ownRegSent = null;   // ownRegSent: the register the hub last answered for, so the same is not sent twice
+function regPut(k, v) {
+  if (!k) return;
+  const next = setReg(ownReg, k, v);
+  if (sameReg(next, ownReg)) return;
+  ownReg = next;
+  store.set('ownReg', ownReg);
+  store.set('ownRegDue', true);
+  regLists();
+  sendOwnSoon();
+}
+function sendOwnSoon() { clearTimeout(ownRegTimer); ownRegTimer = setTimeout(sendOwnReg, 1200); }
+async function sendOwnReg() {
+  clearTimeout(ownRegTimer);
+  if (!lookReady || !net.online || hub.url) return;   // still due: sent when the hub answers (cameBack), or when the reader next starts in reach of it
+  const root = config.root, sent = JSON.stringify(ownReg);
+  try {
+    const c = await api('/api/config', 'PUT', { ownLook: ownReg });
+    ownRegSent = sent;
+    if (root !== config.root) return;
+    config = ours(c);
+    store.set(configSlot(), config);
+    if (!Array.isArray(c.ownLook)) return;   // a hub from before the register: still due, for when it is a newer one
+    if (JSON.stringify(ownReg) === sent) store.set('ownRegDue', false); else sendOwnSoon();   // changed again meanwhile: that too
+    takeOwnReg(c.ownLook);
+  } catch { /* still due */ }
+}
+// The hub's register (the settings read at the start, again because hub.json changed, or its answer to ours): brought
+// together with this device's, shown if anything here changed, and sent back if this device holds what the hub has not.
+function takeOwnReg(theirs) {
+  if (hub.url) return;
+  const had = Array.isArray(theirs), merged = mergeReg(ownReg, had ? theirs : []);
+  if (!sameReg(merged, ownReg)) { ownReg = merged; store.set('ownReg', ownReg); regLists(); showOwnReg(); }
+  const more = had ? holdsMore(ownReg, theirs) : ownReg.length > 0;
+  if (more && JSON.stringify(ownReg) !== ownRegSent) { store.set('ownRegDue', true); sendOwnSoon(); }
+  else if (had && !more && store.get('ownRegDue')) store.set('ownRegDue', false);
+}
+// What the register says, shown: the colour and the switches as another device left them, the lists drawn again. Never
+// turns Your colour on by itself: a device in another theme stays in it.
+function showOwnReg() {
+  const h = cleanHex(colourOf(ownReg));
+  if (h && h !== ownHex) { store.set('ownColour', h); setOwn(h, false); }
+  const fx = (getReg(ownReg, 'fx') || '').match(OWN_FX);
+  if (fx && fx[0] !== ownFx()) {
+    for (const k of ['pop', 'glow']) setOwnHow(k, fx[1].split('-').includes(k), false);
+    setOwnHow('hue', fx[2] && +fx[2] < 360 ? cleanHue(fx[2]) : null, false);
+    setOwnHow('keep', fx[3] ? cleanSeed(fx[3]) : null, false);
+    store.set('ownPop', ownHow.pop); store.set('ownGlow', ownHow.glow); store.set('ownHue', ownHow.hue); store.set('ownDrapeSeed', ownHow.keep);
+    drapeFrame();
+  }
+  paintOwn();
+}
 let ownChosen = null;   // the Look's, while it is open: told when a colour is chosen there, so closing it keeps the theme
 let ownMemo = null;
 const ownMade = () => (ownMemo?.hex === ownHex && ownMemo.pop === ownHow.pop && !!ownMemo.glow === ownHow.glow && ownMemo.hue === ownHow.hue && ownMemo.ripple === ownHow.ripple ? ownMemo : (ownMemo = tintTheme(ownHex, ownHow)));
@@ -775,7 +852,7 @@ function paintOwn() {
   const fav = ownFavs.includes(ownHex);
   $('ownSave').setAttribute('aria-pressed', fav);
   $('ownSave').textContent = fav ? '★ favourite' : '☆ favourite';
-  $('ownSave').title = fav ? 'Take this colour out of the favourites' : 'Keep this colour among the favourites, on this device';
+  $('ownSave').title = fav ? 'Take this colour out of the favourites' : 'Keep this colour among the favourites, on every device';
   $('ownFavs').replaceChildren(...ownFavs.map((h) => {
     const line = el('span', 'ownFav'), use = el('button', 'ownUse'), drop = el('button', 'ownDrop', '×'), sw = el('i');
     line.setAttribute('role', 'listitem');
@@ -786,7 +863,7 @@ function paintOwn() {
     use.title = 'Use ' + h;
     use.onclick = () => setOwn(h);
     drop.title = drop.ariaLabel = 'Take ' + h + ' out of the favourites';
-    drop.onclick = () => { ownFavs = removeFavourite(ownFavs, h); store.set('ownFavs', ownFavs); paintOwn(); };
+    drop.onclick = () => { regPut(favKey(h), ''); paintOwn(); };   // out on every device (the register)
     line.append(use, drop);
     return line;
   }));
@@ -816,7 +893,7 @@ function setOwn(hex, keep = true) {
   const h = cleanHex(hex);
   if (!h) return;
   ownHex = h;
-  if (keep) store.set('ownColour', h);
+  if (keep) { store.set('ownColour', h); regPut('colour', h.slice(1)); }
   ownStyle();
   if (keep && !document.querySelector('[data-theme="custom"]')) setTheme('custom');
   else { applyContrast(); dressBooks(); }
@@ -837,7 +914,7 @@ $('ownHex').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.prev
 // and the ripples are in it). `keep` also when nothing changed: the end of a drag keeps what its steps showed.
 function setOwnHow(k, v, keep = true) {
   if (k === 'speed' && v !== ownHow.speed) drapeClock = { t0: drapeTime(), at: Date.now() };   // on from where it was, at the new speed
-  if (k === 'keep' && v !== null) { ownRipples = addRipple(ownRipples, v); store.set('ownRipples', ownRipples); }   // kept here or on another device: in the list
+  if (k === 'keep' && v !== null && !ownRipples.some((r) => r.seed === v)) regPut(rippleKey(v), String(Date.now()));   // kept here: in the list, on every device
   if (k === 'keep' && v !== null && v !== drapeSeed) { drapeSeed = v; drapeClock = { t0: 0, at: Date.now() }; drapeMemo = null; }   // a ripple kept elsewhere: shown here now
   if (ownHow[k] !== v) {
     ownHow[k] = v;
@@ -852,6 +929,7 @@ function setOwnHow(k, v, keep = true) {
   if (k === 'speed') { store.set('ownSpeed', ownHow.speed); return; }   // the same
   if (k === 'inner') { store.set('ownInner', ownHow.inner); return; }   // the same
   store.set('ownPop', ownHow.pop); store.set('ownGlow', ownHow.glow); store.set('ownHue', ownHow.hue); store.set('ownDrapeSeed', ownHow.keep);   // all: the others may have come from the hub
+  regPut('fx', ownFx());
   pushLook();
 }
 // One a frame while a drag or a slider goes, the last always.
@@ -915,7 +993,7 @@ $('ownNewCloth').onclick = () => { if (ownHow.keep !== null) setOwnHow('keep', n
 $('ownKeepCloth').onclick = () => setOwnHow('keep', ownHow.keep === drapeSeed ? null : drapeSeed);
 $('ownRipples').onchange = () => {
   const v = $('ownRipples').value;
-  if (v === 'forget') { ownRipples = removeRipple(ownRipples, ownHow.keep); store.set('ownRipples', ownRipples); paintOwn(); return; }   // out of the list; still in use until let go
+  if (v === 'forget') { regPut(rippleKey(ownHow.keep), ''); paintOwn(); return; }   // out of the list; still in use until let go
   const seed = cleanSeed(Number(v));   // the option's value is the seed in decimal (cleanSeed reads a string as base 36)
   if (seed !== null) setOwnHow('keep', seed); else paintOwn();
   drapeFrame();
@@ -923,7 +1001,7 @@ $('ownRipples').onchange = () => {
 $('ownPop').onclick = () => setOwnHow('pop', !ownHow.pop);
 $('ownGlow').onclick = () => setOwnHow('glow', !ownHow.glow);
 $('ownInner').onclick = () => setOwnHow('inner', !ownHow.inner);
-$('ownSave').onclick = () => { ownFavs = ownFavs.includes(ownHex) ? removeFavourite(ownFavs, ownHex) : addFavourite(ownFavs, ownHex); store.set('ownFavs', ownFavs); paintOwn(); };
+$('ownSave').onclick = () => { regPut(favKey(ownHex), ownFavs.includes(ownHex) ? '' : '1'); paintOwn(); };
 ownStyle();
 // The cloth over Your colour (js/tint.js, FOLDS): drawn on a canvas a twelfth of the page's size, ten times a second,
 // stretched over the page and smoothed by the browser (the folds are hundreds of px wide). Only while the reader's own
@@ -2555,6 +2633,7 @@ async function cameBack() {
   if (!net.online) return;
   if (store.get('thumbsOffDue:' + config.root)) sendThumbsOff();   // thumbnails hidden or brought back while out of reach
   if (store.get('folderPicsDue:' + config.root)) sendFolderPicks();   // a folder's picture chosen while out of reach
+  if (store.get('ownRegDue')) sendOwnReg();   // Your colour, a favourite or a ripple changed while out of reach
   if (store.get('autoKeepDue:' + config.root)) sendAutoKeep();
   for (const a of appDataDue()) appSend(a);   // what an app of the hub changed while out of reach (showHubApp)   // an auto-download turned on or off while out of reach
   wrLocal().then((w) => w.due && wrSend(), () => {});   // what Writings kept here while the hub was out of reach
@@ -28373,7 +28452,7 @@ async function applyChanges() {
   // made elsewhere may touch only the tags or the collections: neither redraws the pages. Redrawing them threw away
   // what was being done there, a drag along a timeline among them (REVIEW.md 74).
   const settings = others.includes('hub.json') && rest() !== was;
-  if (others.includes('hub.json')) { groupsChanged(); collectionsChanged(); sheetsChanged(); thumbsOffChanged(); folderPicksChanged(); autoKeepChanged(); alikeIdx = null; }
+  if (others.includes('hub.json')) { groupsChanged(); collectionsChanged(); sheetsChanged(); thumbsOffChanged(); folderPicksChanged(); autoKeepChanged(); takeOwnReg(config.ownLook); alikeIdx = null; }
   if (others.every((f) => f === 'hub.json') && !settings) return;
   await loadDocs();
   if (editing) return;
@@ -28422,7 +28501,7 @@ async function refreshHub({ quiet = false } = {}) {
     const rest = () => JSON.stringify({ ...config, tags: 0, groups: 0, collections: 0 }), was = rest();
     await loadConfig();
     const settings = rest() !== was;
-    groupsChanged(); collectionsChanged(); sheetsChanged(); thumbsOffChanged(); folderPicksChanged(); autoKeepChanged(); alikeIdx = null;
+    groupsChanged(); collectionsChanged(); sheetsChanged(); thumbsOffChanged(); folderPicksChanged(); autoKeepChanged(); takeOwnReg(config.ownLook); alikeIdx = null;
     const fromHub = await loadDocs();
     if (!fromHub || !net.online) return sayRefresh('⚠ The hub stopped answering part way. Showing what is kept on this device.', true);
     await loadNotes({ quiet: true });

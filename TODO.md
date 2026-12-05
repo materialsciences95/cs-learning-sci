@@ -31,6 +31,18 @@ Asked: "At the top should be the controls for whats on the device and syncing de
 - [ ] Seen on the iPhone.
 - [ ] A `test:offline` check of the settings' "Last connected" after a reload out of reach (done by hand here, Chromium, the process stopped).
 - [ ] Errors (no room, a refusal) drawn over the copies rather than under them.
+## Your colour, its favourites and its ripples on every device (5 December 2026, asked; `REVIEW.md` 263)
+
+Asked: "theme color/saved colors and saved ripples etc should save and sync across devices".
+
+- [x] The register (`hub/js/looksync.js`): `{ k, v, ts }` a key, the later kept, a removal an empty value; `test/looksync.mjs` in `quicktest`, `package.json`, CI; the module in the service worker's `SHELL`.
+- [x] The reader (`app.js`, "The register"): the colour (`setOwn`), the switches, the hue and the ripple in use (`setOwnHow`), a favourite added or taken out, a ripple kept or forgotten all go through `regPut`; kept on the device first, due until the hub answers (`sendOwnReg`; `cameBack`; `takeOwnReg` at the start, when `hub.json` changes and in `refreshHub`).
+- [x] The server: `"ownLook"` in `PUT /api/config` is merged with what is held, never replaced (`hub.cpp`; `server-cpp/API.md`; the contract's "own look: …").
+- [x] A device's own colours from before join (`regFrom`), stamped old.
+- [x] `npm run test:ownsync`: two devices, the hub's process stopped and started again.
+- [ ] Seen on the iPhone (not in any WebKit yet). Not built on Windows.
+- [ ] The hub needs a restart to keep the register; until then a device keeps its changes as due and sends them to the newer hub when it answers.
+- [ ] Open, the user's: should the theme in use (and high contrast, the typeface) follow from device to device too? Left each device's own.
 
 ## Music its own app; one Music card in the inbox (3 December 2026, asked; `REVIEW.md` 257)
 

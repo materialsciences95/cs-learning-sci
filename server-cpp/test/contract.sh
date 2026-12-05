@@ -476,6 +476,10 @@ run() { # run <port> <root> <log>: the request script
   # Thumbnails hidden: cleaned and bounded, the later of a target seen twice kept; an empty list takes the key away.
   req "set thumbs off"        body -X PUT "${J[@]}" -d '{"thumbsOff":[{"target":"a/1-doc.md","ts":5,"off":true},{"target":"b/","ts":2,"off":false},{"target":"a/1-doc.md","ts":3,"off":false},{"target":"bad\u0007","ts":1,"off":true},{"target":"x.mp3","off":"yes"},{"ts":1,"off":true},{"target":"c.md","off":true}]}' "$B/api/config"
   req "clear thumbs off"      body -X PUT "${J[@]}" -d '{"thumbsOff":[]}' "$B/api/config"
+  req "own look: set"         body -X PUT "${J[@]}" -d '{"ownLook":[{"k":"colour","v":"ffd6a5","ts":10},{"k":"fav:ffd6a5","v":"1","ts":10},{"k":"Bad Key","v":"x","ts":1},{"k":"fx","v":"a b","ts":1},{"k":"ripple:z","v":"1000","ts":-1}]}' "$B/api/config"
+  req "own look: merged"      body -X PUT "${J[@]}" -d '{"ownLook":[{"k":"colour","v":"000000","ts":5},{"k":"fav:ffd6a5","v":"","ts":20},{"k":"fx","v":"pop-h210-r9ix2k","ts":7},{"k":"ripple:9ix2k","v":"1764000000000","ts":7}]}' "$B/api/config"
+  req "own look: a tie"       body -X PUT "${J[@]}" -d '{"ownLook":[{"k":"colour","v":"aaaaaa","ts":10},{"k":"fx","v":"none","ts":7}]}' "$B/api/config"
+  req "own look: empty sent"  body -X PUT "${J[@]}" -d '{"ownLook":[]}' "$B/api/config"
   # A folder's picture chosen: cleaned and bounded (a folder ends in "/", a pick is "", "*" or a file inside it), the later
   # of a folder seen twice kept; an empty list takes the key away.
   req "set folder pics"       body -X PUT "${J[@]}" -d '{"folderPics":[{"folder":"a/","pick":"a/1-doc.md","ts":5},{"folder":"b/","pick":"*","ts":2},{"folder":"a/","pick":"","ts":3},{"folder":"c/","pick":"d/x.png","ts":1},{"folder":"c","pick":"","ts":1},{"folder":"e/","pick":"e/sub/","ts":1},{"folder":"bad\u0007/","pick":"","ts":1},{"folder":"f/","pick":7},{"folder":"g/","pick":""}]}' "$B/api/config"

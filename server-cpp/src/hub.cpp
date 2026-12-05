@@ -5893,6 +5893,58 @@ static http::Response answer(http::Request &req) {
       if (order.empty()) cJSON_Delete(clean);   // none: the key goes, as it was before any was hidden
       else cJSON_AddItemToObject(file.p, "thumbsOff", clean);
     }
+    // Your colour, the same on every device (5 December 2026, asked; hub/js/looksync.js, whose rules these are: keep them
+    // in step): a register, [{ "k", "v", "ts" }], a key (lower-case letters, digits, ':' and '-', 1 to 40), its value
+    // (letters, digits and '-', up to 40; empty: taken out, and kept so) and when it was last set. Unlike the lists
+    // above it is not replaced: what is sent is brought together with what is held, a key at a time, the later kept
+    // (the greater value at the same moment), so a device that was away overrules nothing changed since. Up to 300:
+    // past that the oldest removals go first, then the oldest of the rest. The key stays once sent, even empty, which
+    // is how a reader knows this hub keeps one. The server reads nothing in it beyond this.
+    const cJSON *own = cJSON_GetObjectItemCaseSensitive(body.p, "ownLook");
+    if (cJSON_IsArray(own)) {
+      struct Entry { string v; double ts; };
+      std::map<string, Entry> by;   // in the order of the keys, as the reader keeps them
+      auto key_ok = [](const string &t) { return !t.empty() && t.size() <= 40 && std::all_of(t.begin(), t.end(), [](unsigned char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == ':' || c == '-'; }); };
+      auto value_ok = [](const string &t) { return t.size() <= 40 && std::all_of(t.begin(), t.end(), [](unsigned char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-'; }); };
+      auto take = [&](const cJSON *list) {
+        const cJSON *o;
+        cJSON_ArrayForEach(o, list) {
+          const cJSON *k = cJSON_GetObjectItemCaseSensitive(o, "k"), *v = cJSON_GetObjectItemCaseSensitive(o, "v"), *ts = cJSON_GetObjectItemCaseSensitive(o, "ts");
+          if (!cJSON_IsString(k) || !k->valuestring || !cJSON_IsString(v) || !v->valuestring || !cJSON_IsNumber(ts)) continue;
+          const string key = k->valuestring, value = v->valuestring;
+          const double when = ts->valuedouble;
+          if (!key_ok(key) || !value_ok(value) || !std::isfinite(when) || when < 0) continue;
+          auto at = by.find(key);
+          if (at == by.end()) { if (by.size() >= 2000) continue; by[key] = {value, when}; }   // a budget for one request, before the cut below
+          else if (when > at->second.ts || (when == at->second.ts && value > at->second.v)) at->second = {value, when};
+        }
+      };
+      const cJSON *held = cJSON_GetObjectItemCaseSensitive(file.p, "ownLook");
+      if (cJSON_IsArray(held)) take(held);
+      take(own);
+      if (by.size() > 300) {
+        std::vector<std::map<string, Entry>::iterator> go;
+        for (auto it = by.begin(); it != by.end(); ++it) go.push_back(it);
+        std::stable_sort(go.begin(), go.end(), [](const auto &a, const auto &b) {
+          const bool ea = a->second.v.empty(), eb = b->second.v.empty();
+          if (ea != eb) return ea;
+          if (a->second.ts != b->second.ts) return a->second.ts < b->second.ts;
+          return a->first < b->first;
+        });
+        const size_t over = by.size() - 300;
+        for (size_t i = 0; i < over; i++) by.erase(go[i]);
+      }
+      cJSON *clean = cJSON_CreateArray();
+      for (const auto &e : by) {
+        cJSON *x = cJSON_CreateObject();
+        cJSON_AddStringToObject(x, "k", e.first.c_str());
+        cJSON_AddStringToObject(x, "v", e.second.v.c_str());
+        cJSON_AddNumberToObject(x, "ts", e.second.ts);
+        cJSON_AddItemToArray(clean, x);
+      }
+      cJSON_DeleteItemFromObjectCaseSensitive(file.p, "ownLook");
+      cJSON_AddItemToObject(file.p, "ownLook", clean);
+    }
     // A folder's picture, chosen (12 November 2026; TODO.md, "A folder's picture, chosen or shuffled"): the same on every
     // device. Each { "folder", "pick", "ts" }: the folder (its path ending in "/"), what stands for it ("" the picture
     // the reader finds, "*" a different one of its pictures each visit, else the path of a file in it), and when it was
