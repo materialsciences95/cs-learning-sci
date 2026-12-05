@@ -28,6 +28,15 @@ check(shortcutOf(ev('Space', meta, ' '), true) === null, '⌘Space alone is not 
   check(goneSays('close', false).includes('Alt+W') && keyLabel('ctrl+w', true) === '⌃W' && keyLabel('ctrl+w', false) === 'Ctrl+W', 'Ctrl+W written for each, Alt+W said where the browser keeps it'); }
 check(shortcutOf(ev('Backslash', alt, '«'), true) === 'otherSide' && shortcutOf(ev('KeyW', alt, '∑'), true) === 'closeTab' && shortcutOf(ev('KeyW', { ...alt, shiftKey: true }, '„'), true) === 'closeRight', '⌥\\ other side, ⌥W close, ⌥⇧W close the right');
 check(shortcutOf(ev('Slash', { shiftKey: true }, '?'), true) === 'help', '? the list');
+// ⌘⇧> and ⌘⇧< (5 December 2026, asked): by the keys' places with Shift; ⌘. and ⌘, as they were; ⌘9 what is on the device.
+check(shortcutOf(ev('Period', { ...meta, shiftKey: true }, '>'), true) === 'tabRight' && shortcutOf(ev('Comma', { ...meta, shiftKey: true }, '<'), true) === 'tabMain', '⌘⇧> the tab to the right, ⌘⇧< to the main pane');
+check(shortcutOf(ev('Period', meta, '.'), true) === 'readFull' && shortcutOf(ev('Comma', meta, ','), true) === 'settings', '⌘. and ⌘, are still the full screen and the settings');
+check(shortcutOf(ev('Period', { ...ctrl, shiftKey: true }, '>'), false) === 'tabRight' && shortcutOf(ev('Comma', { ...ctrl, shiftKey: true }, '<'), false) === 'tabMain' && shortcutOf(ev('Period', { ...ctrl, shiftKey: true }, '>'), false, true) === 'tabRight', 'Ctrl+Shift+> and Ctrl+Shift+< elsewhere, from a box too');
+check(shortcutOf(ev('Period', { ...alt, shiftKey: true }, '˘'), true) === null && shortcutOf(ev('Period', { ...meta, shiftKey: true, altKey: true }, '>'), true) === null, 'not with ⌥');
+check(keyLabel('mod+shift+.', true) === '⌘⇧>' && keyLabel('mod+shift+,', true) === '⌘⇧<' && keyLabel('mod+shift+.', false) === 'Ctrl+Shift+>' && keyLabel('mod+.', true) === '⌘.', 'written ⌘⇧> and ⌘⇧<, as asked');
+check(scopeOf('tabRight') === 'pane' && scopeOf('tabMain') === 'pane' && scopeOf('kept') === 'global', 'the two act on the pane in focus; what is on the device, anywhere');
+check(shortcutOf(ev('Digit9', meta), true) === 'kept' && shortcutOf(ev('Digit9', alt, 'ª'), true) === 'kept' && shortcutOf(ev('Digit9', ctrl), false) === 'kept' && shortcutOf(ev('Digit9', alt, 'ª'), true, true) === null, '⌘9 and ⌥9 what is on this device (⌥9 types in a box on a Mac)');
+check(/9/.test(goneSays('tab', true)) && /Ctrl\+9/.test(goneSays('tab', false)), 'and why ⌘9 may not reach the page in a browser\'s tab');
 check(shortcutOf(ev('KeyO', { ...meta, shiftKey: true }), true) === null && shortcutOf(ev('KeyO', { ...meta, altKey: true }), true) === null, 'a modifier not named is not the shortcut');
 
 // Elsewhere: Ctrl is the modifier.

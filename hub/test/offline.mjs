@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=lockaway,internallinks,chooser,scanned,edited,added,heldup,unreadable,kept,linked,pinned,sheets,collection,tags,nested,groups,inboxgroups,inboxmusic,seek,kinds,names,authors,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,word,plain,room,refresh runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
+// HUB_TEST_ONLY=lockaway,internallinks,chooser,scanned,edited,added,heldup,unreadable,kept,linked,pinned,sheets,collection,tags,nested,groups,inboxgroups,inboxmusic,seek,kinds,names,authors,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,word,plain,room,refresh,movekeys runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -4041,6 +4041,111 @@ async function qbarOff(name, userAgent) {
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
 
+// Moving a tab by the side named, and what is on the device (part "movekeys", 5 December 2026, asked: "shortcuts to
+// move the focused tab to the other side, maybe cmd shift < or >, also a shortcut to pull up whats on the device"): on
+// a computer with the server's process stopped, over what this device kept. Ctrl+Shift+> (⌘⇧> on a Mac) moves the tab
+// in front to the right pane, opening it; pressed again it says the tab is there and moves nothing; Ctrl+Shift+< brings
+// it back; Ctrl+, and Ctrl+. are still the settings and the page's full screen; Ctrl+9 opens "On this device" with the
+// kept copies listed, and again closes it; "?" lists all three.
+async function moveKeysOff(name) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  writeFileSync(join(ws, 'kept', 'move-one.md'), '# Move one\n\nThe document moved from side to side.\n');
+  await startHub();
+  const ctx = await browser.newContext({ viewport: { width: 1300, height: 860 }, deviceScaleFactor: 2, serviceWorkers: 'allow' });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary, #seek'), null, 20000); };
+  const shot = async (file) => { if (shots) await p.screenshot({ path: join(shots, file) }); };
+  const settle = (ms = 400) => p.waitForTimeout(ms);
+  const where = () => p.evaluate(() => { const ps = [...document.querySelectorAll('section.pane')]; return { panes: ps.length, active: ps.findIndex((x) => x.classList.contains('active')), tabs: ps.map((x) => [...x.querySelectorAll('.tab')].map((t) => (t.title || t.textContent).split('/').pop())) }; });
+  const has = (w, i) => (w.tabs[i] || []).some((t) => /move-one/.test(t));
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    await start('kept/move-one.md');
+    await until(() => document.querySelector('#panes .pane.active article h1'), null, 20000);
+    await p.evaluate(() => { for (const b of document.querySelectorAll('.tab .keepB')) if (b.getAttribute('aria-pressed') !== 'true') b.click(); });
+    await settle(1500);
+    await stopHub();
+
+    await start('kept/move-one.md');
+    await until(() => document.querySelector('#panes .pane.active article h1'), null, 20000);
+    await p.evaluate(() => document.activeElement?.blur());
+    await p.keyboard.press('Control+Shift+Comma');
+    await settle(300);
+    let w = await where();
+    check(w.panes === 1 && has(w, 0) && /in the main pane already/.test(await p.evaluate(() => document.body.innerText)), `Ctrl+Shift+< in the main pane says it is there already and moves nothing (${JSON.stringify(w)})`);
+    await p.keyboard.press('Control+Shift+Period');
+    await until(() => document.querySelectorAll('section.pane').length === 2, null, 10000);
+    await settle(600);
+    w = await where();
+    check(w.active === 1 && has(w, 1) && !has(w, 0) && w.tabs[0].length >= 1, `Ctrl+Shift+> moves the tab in front to a pane on the right, in focus there, the main pane left with a page (${JSON.stringify(w)})`);
+    check(await p.evaluate(() => !!document.querySelector('section.pane.active article h1')), '  and it is drawn there with the hub stopped');
+    const tip = await p.evaluate(() => document.querySelector('section.pane.active .split.toMain')?.title || '');
+    check(/Ctrl\+Shift\+</.test(tip), `  "← main" names its key (${tip})`);
+    await shot('move-keys-right-desktop.png');
+    await p.keyboard.press('Control+Shift+Period');
+    await settle(300);
+    w = await where();
+    check(w.panes === 2 && has(w, 1) && /on the right already/.test(await p.evaluate(() => document.body.innerText)), `pressed again on the right, it says so and nothing moves (${JSON.stringify(w)})`);
+    await p.keyboard.press('Control+Shift+Comma');
+    await until(() => document.querySelectorAll('section.pane').length === 1, null, 10000);
+    await settle(600);
+    w = await where();
+    check(w.panes === 1 && has(w, 0), `Ctrl+Shift+< brings it back to the main pane; its last tab gone, the right pane shuts (${JSON.stringify(w)})`);
+    // The main pane's only tab sent right: it joins the tabs there and the two sides are one pane, as "to the right →" does.
+    await p.keyboard.press('Control+Shift+Period');
+    await until(() => document.querySelectorAll('section.pane').length === 2, null, 10000);
+    await settle(600);
+    await p.keyboard.press('Alt+Shift+ArrowLeft');
+    await settle(200);
+    await p.keyboard.press('Control+Shift+Period');
+    await settle(800);
+    w = await where();
+    check(w.panes === 1 && w.tabs[0].length === 2, `the main pane's only tab sent right joins the tab there, one pane left, as the bar's button does (${JSON.stringify(w)})`);
+    // The unshifted keys are what they were.
+    await p.keyboard.press('Control+Comma');
+    await settle(300);
+    check(await p.evaluate(() => { const s = document.getElementById('settings'); return !!s && !s.hidden && s.getBoundingClientRect().height > 0; }), 'Ctrl+, is still the settings');
+    await p.keyboard.press('Control+Comma');
+    await settle(200);
+    await p.keyboard.press('Control+Period');
+    await settle(300);
+    check(await p.evaluate(() => document.body.classList.contains('bare')), 'Ctrl+. is still the page\'s full screen');
+    await p.keyboard.press('Control+Period');
+    await settle(300);
+    // What is on the device.
+    await p.evaluate(() => document.activeElement?.blur());
+    await p.keyboard.press('Control+9');
+    await until(() => document.querySelector('#gate h2')?.textContent === 'On this device', null, 10000);
+    await until(() => /move-one/.test(document.getElementById('gate').innerText) || document.querySelector('#gate details.keptFolder'), null, 15000);
+    const kept = await p.evaluate(() => { for (const d of document.querySelectorAll('#gate details')) d.open = true; return document.getElementById('gate').innerText; });
+    check(/move-one/.test(kept), `Ctrl+9 opens "On this device", the kept copy listed, with the hub stopped (${kept.slice(0, 200).replace(/\n/g, ' | ')})`);
+    await shot('on-this-device-key-desktop.png');
+    await p.keyboard.press('Control+9');
+    await settle(300);
+    check(await p.evaluate(() => document.getElementById('gate').hidden), 'Ctrl+9 again puts it away');
+    await p.keyboard.press('Alt+9');
+    await until(() => document.querySelector('#gate h2')?.textContent === 'On this device', null, 10000);
+    check(true, 'Alt+9 opens it too');
+    await p.keyboard.press('Escape');
+    await settle(300);
+    await p.evaluate(() => document.activeElement?.blur());
+    await p.keyboard.press('?');
+    await until(() => document.querySelector('.keysCard'));
+    const list = await p.evaluate(() => document.querySelector('.keysCard').innerText);
+    check(/Ctrl\+Shift\+>/.test(list) && /Ctrl\+Shift\+</.test(list) && /Ctrl\+9/.test(list) && /On this device/.test(list), '"?" lists Ctrl+Shift+>, Ctrl+Shift+< and Ctrl+9');
+    await p.evaluate(() => [...document.querySelectorAll('.keysCard td')].find((x) => /right pane \(opens/.test(x.textContent))?.scrollIntoView({ block: 'center' }));
+    await shot('move-keys-list-desktop.png');
+  } catch (e) { check(false, 'movekeys: ' + e.message.split('\n')[0] + ' ' + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
+
 // HUB_TEST_ONLY=scanned,edited (names below, by commas) runs only those.
 // Keyboard shortcuts (part "keys", 22 November 2026): on a computer, with the server's process stopped, over what this
 // device kept: the flyout's keys (its letters shown; → then Enter highlights in the next colour; A highlights and
@@ -5605,6 +5710,7 @@ try {
   if (runs('look')) await lookOff('[a highlight\'s look, a computer] ', null, false);
   if (runs('keys')) await keysOff('[keys] ');
   if (runs('focus')) await focusOff('[the pane in focus] ');
+  if (runs('movekeys')) await moveKeysOff('[moving a tab by key, on this device] ');
   if (runs('back')) await backOff('[back] ', null);
   if (runs('back')) await backOff('[back, as an iPhone] ', IPHONE);
   if (runs('quick')) await quickOff('[quick, a phone] ', null);
