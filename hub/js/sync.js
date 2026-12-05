@@ -24,7 +24,7 @@ const without = (c, ...keys) => { const o = { ...c }; for (const k of keys) dele
 export const sameCollection = (a, b) => same(without(a, 'rev'), without(b, 'rev'));
 
 // The fields taken whole: the later side's where one changed, the hub's where both did (and asked).
-export const WHOLE = ['name', 'parent', 'v', 'own', 'rule', 'except', 'show', 'notes', 'group', 'curated', 'order', 'hidden'];   // since step 7, a notes view's too
+export const WHOLE = ['name', 'parent', 'v', 'own', 'rule', 'except', 'show', 'notes', 'group', 'curated', 'order', 'hidden', 'fill'];   // since step 7, a notes view's too
 // A set brought together against what it was: put in on either side is in, taken out on either side is out. The hub's
 // order, then what is new here; an item in both is the hub's.
 export function set3(seen, mine, theirs, key) {

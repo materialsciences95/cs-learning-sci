@@ -442,7 +442,11 @@ run() { # run <port> <root> <log>: the request script
   # A reader of steps 3 to 6 (X-Hub-Reader under 6) sends the group with "v": 2 and without what step 7 added: kept as
   # stored. From the reader of step 7 on (6), a group sent without them has none.
   req "notes view: a reader before step 7 keeps it" body -X PUT "${J[@]}" -H 'X-Hub-Reader: 5' -d '{"base":1000000,"collections":[{"id":"s1","name":"Renamed by a reader of step 6","v":2,"tags":[],"items":[]}]}' "$B/api/config"
-  req "notes view: taken off by the reader that knows it" body -X PUT "${J[@]}" -H 'X-Hub-Reader: 6' -d '{"base":1000000,"collections":[{"id":"s1","name":"Items alone","v":2,"tags":[],"items":[]}]}' "$B/api/config"
+  # Arranged by hand (5 December 2026): a file picked for it ("path"), "fill": false (only what was picked), the layout
+  # "hand" and a notes rule's "memos" are kept; a reader before 7, which drops those, keeps a view arranged by hand as stored.
+  req "notes view: arranged by hand" body -X PUT "${J[@]}" -H 'X-Hub-Reader: 7' -d '{"base":1000000,"collections":[{"id":"s1","name":"Picked","v":2,"tags":[],"show":"notes","notes":{"memos":true},"group":"hand","curated":true,"fill":false,"order":[{"heading":"First"},{"id":"n1"},{"path":"Voice memos/one.m4a"},{"path":"bad\u0007"},{"path":""}],"hidden":[],"items":[]}]}' "$B/api/config"
+  req "notes view: a reader before picks keeps one arranged by hand" body -X PUT "${J[@]}" -H 'X-Hub-Reader: 6' -d '{"base":1000000,"collections":[{"id":"s1","name":"Renamed by a reader of step 7","v":2,"tags":[],"show":"notes","curated":true,"order":[{"id":"n1"}],"hidden":[],"items":[]}]}' "$B/api/config"
+  req "notes view: taken off by the reader that knows it" body -X PUT "${J[@]}" -H 'X-Hub-Reader: 7' -d '{"base":1000000,"collections":[{"id":"s1","name":"Items alone","v":2,"tags":[],"items":[]}]}' "$B/api/config"
   # Back to the collections set above, for what follows.
   req "collections as before" status-only -X PUT "${J[@]}" -d '{"base":1000000,"collections":[{"id":"c1","name":" Maths ","ts":3,"items":[{"target":"a/1-doc.md","ts":4},{"target":"b/"},{"target":"#t1"},{"target":"collection:c2"}]},{"id":"c2","name":"Inside","parent":"c1","items":[]},{"id":"c3","name":"Orphan","items":[]},{"id":"c4","name":"Self","items":[]},{"id":"c5","name":"Loop a","items":[]},{"id":"c6","name":"Loop b","parent":"c5","items":[]},{"id":"c8","name":"No items"}]}' "$B/api/config"
   # The collections one at a time (the sync dialog, ORGANIZATION.md, Section 10, 6½): each keeps the rev it was last
