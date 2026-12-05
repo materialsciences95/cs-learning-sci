@@ -449,7 +449,7 @@
      to edge (the bars, the tabs' line, the lines between rows) stay straight. */
   :where(.file, #tree summary, .hit, .tag, #toc a) { border-radius: var(--r-xs); }
   :where(select, textarea, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])) { border-radius: var(--r-ctl); }
-  :where(.kindTile, .tile, #found, #net, #privacy, #hubsBox, #libBox, .lockbox, .linkcard, .md pre, .recent, #dial, .syncSide, .problem) { border-radius: var(--r-ctl); }
+  :where(.kindTile, .tagTile, .tile, #found, #net, #privacy, #hubsBox, #libBox, .lockbox, .linkcard, .md pre, .recent, #dial, .syncSide, .problem) { border-radius: var(--r-ctl); }
   :where(.ask > div, #gate .card) { border-radius: var(--r-box); }
   /* Three kinds of button, and what the accent means (14 November 2026; REVIEW.md 132).
        secondary: the rule above, an outline in the line's colour and the ink's text. What most buttons are.
@@ -1747,10 +1747,10 @@
      viewability"; REVIEW.md 255). For a while the Kinds, the folders, the panels and their headings were 36rem at most
      and set in 2% (8 to 24 px): a page had two left edges, a tile ended where no card did, and on a wide pane a folder's
      page held its albums in two columns in the left 62% of its column. Do not cap or set in a group of its own. */
-  .kindTile { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 6px 10px; text-align: left; font: 600 var(--fs-sm, 14px) var(--head); color: var(--ink); }
-  .kindTile svg { flex: none; width: 22px; height: 22px; color: var(--accent); }
-  .kindTile b { flex: 1; min-width: 0; font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .kindTile small { flex: none; font: 400 var(--fs-xs, 12px) var(--head); color: var(--muted); }
+  :is(.kindTile, .tagTile) { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 6px 10px; text-align: left; font: 600 var(--fs-sm, 14px) var(--head); color: var(--ink); }
+  :is(.kindTile, .tagTile) svg { flex: none; width: 22px; height: 22px; color: var(--accent); }
+  :is(.kindTile, .tagTile) b { flex: 1; min-width: 0; font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  :is(.kindTile, .tagTile) small { flex: none; font: 400 var(--fs-xs, 12px) var(--head); color: var(--muted); }
   .kindTile.studioTile b { flex: none; }   /* the Studio's name stays whole; its words ("songs, ideas") give way first in a narrow tile */
   .kindTile.studioTile small { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .library h5 small { letter-spacing: 0; text-transform: none; }
@@ -1758,6 +1758,31 @@
   .library.home details.homeInbox > summary::after { content: none; }   /* it goes to its page: nothing opens out */
   .library .panels.kindIn { margin: 0 8px 8px; }
   .library .kindMore { margin: 0 8px 8px; }
+  /* The short home's Tags and Collections (5 December 2026, asked; REVIEW.md 264): each a section whose heading folds
+     it (homeSect); the tags tiles as the Kinds are, the collections the cards every page has, in rows; a tile or a card
+     pressed opens out under its row, the whole width (openUnder: `.under`; the grid packs the cards after it into
+     the row, so no hole is left beside it). */
+  details.homeSect > summary { display: flex; align-items: center; gap: 6px; min-height: 44px; cursor: pointer; list-style: none; }
+  details.homeSect > summary::-webkit-details-marker { display: none; }
+  details.homeSect > summary::before { content: '\25B8'; flex: none; width: 12px; color: var(--muted); font-size: var(--fs-xs); transition: transform .15s; }
+  details.homeSect[open] > summary::before { transform: rotate(90deg); }
+  details.homeSect > summary h5 { margin: 0; }
+  details.homeSect > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  details.homeSect[open] { margin-bottom: 8px; }
+  .homeTagFind { display: block; width: 100%; max-width: 20em; min-height: 36px; margin: 0 0 8px; padding: 4px 10px; font: var(--fs-sm, 14px) var(--head); }
+  .kindTiles.tagTiles, .thumbs.homeCollGrid { grid-auto-flow: dense; }
+  .tagTile[aria-expanded] small::after { content: ' \203A'; }
+  .tagTile[aria-expanded="true"], .homeCollGrid .thumb[aria-expanded="true"] { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+  .tagTile[aria-expanded="true"] small { color: inherit; }
+  .tagUnder.under, .homeCollGrid > details.under { grid-column: 1 / -1; margin: 0; }
+  .tagUnder { padding: 8px; border: 1px solid var(--rule); border-radius: var(--r-box); background: var(--shade); }
+  .tagUnder .tags { max-height: none; gap: 6px; }
+  .tagUnder .tag { min-height: 32px; }
+  .homeCollGrid .thumb.coll { cursor: pointer; }
+  .homeCollGrid .thumb.coll::after { content: '\203A'; position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--rule); border-radius: 50%; background: var(--paper); color: var(--muted); font: 600 16px/1 var(--head); transition: transform .15s; }
+  .homeCollGrid .thumb.coll[aria-expanded="true"]::after { transform: rotate(90deg); }
+  .library .homeSect .kindMore { margin: 8px 0 0; }
+  .library .homeSect p.sub { margin: 0; }
   .homeApps .tags { display: flex; flex-wrap: wrap; gap: 6px; }
   .homeApps .tag .appOut { display: inline; margin: 0 0 0 6px; color: var(--muted); text-decoration: none; }
   .homeFolders { clear: both; margin: 16px 0 8px; }
@@ -1922,7 +1947,18 @@
   .tag-open > .group-foot { padding-top: 4px; }
   /* the front page's Tags box does not scroll as a whole: its marks and its list each do */
   .latest.tagbox { max-height: none; overflow: visible; }
-  .latest.tagbox .tag-items { max-height: min(19rem, 40vh); margin-top: 4px; }
+  .latestRow > .latest.tagbox { column-span: all; }   /* the whole width, under the others: what opens in it moves no other box, and the others' folding does not move its marks sideways */
+  /* Nothing in it scrolls by itself (5 December 2026, asked; REVIEW.md 264): the marks wrap, a dozen and a half with
+     "more…" for the rest, and a tag's list is its first lines with "show more" (renderLatest). */
+  .latest.tagbox .chips { max-height: none; overflow: visible; }
+  .latest.tagbox .tag-items { max-height: none; overflow: visible; margin-top: 4px; }
+  .latest.tagbox .tagHead { display: flex; align-items: baseline; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--rule); }
+  .latest.tagbox .tagHead b { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; font: 600 13px/1.3 var(--head); }
+  .latest.tagbox .tagHead small { flex: none; color: var(--muted); }
+  .latest.tagbox .tagHead button { flex: none; margin-left: auto; }
+  .latest.tagbox .chips button[data-tag] { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .latest.tagbox .tick .said { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .homeSect [hidden] { display: none; }
   .nav-tags { min-width: 0; }
   .nav-tags > summary { cursor: pointer; padding: 4px 0; font: 13px/1.5 var(--head); }
   .tags[hidden] { display: none; }
@@ -2088,7 +2124,6 @@
   .tick.tagged .acts button { border: 0; padding: 0 4px; background: none; font-size: 13px; color: var(--muted); }
   .tick.tagged .acts .st.kept { color: var(--ok); }
   .tick.tagged .acts .sideB { color: var(--accent); }
-  .latest.collbox .tick .n { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }   /* how much is in each collection */
   /* where you were, at the top of the main front page's column */
   .latest[hidden] { display: none; }
   .whereRow { display: flex; gap: 8px; align-items: center; margin-top: 8px; }

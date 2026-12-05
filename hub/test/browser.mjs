@@ -1273,15 +1273,14 @@ const checks = [
     try {
       const p = await page(t);
       await home(p);
-      await until(p, () => document.querySelector('.latest.tagbox summary') && !document.querySelector('.latest.tagbox').hidden && document.querySelector('.latest:not(.tagbox):not(.where):not(.collbox) .tick'));
+      await until(p, () => document.querySelector('.latest.tagbox summary') && !document.querySelector('.latest.tagbox').hidden && document.querySelector('.latest:not(.tagbox):not(.where) .tick'));
       const boxes = () => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('.latest:not([hidden])')].map((b) => [b.classList.contains('tagbox') ? 'tags' : b.classList.contains('where') ? 'where' : b.classList.contains('collbox') ? 'colls' : 'recent', [b.querySelector('summary').textContent, b.querySelector('details').open]])));
       const first = await boxes();
-      const said = await p.evaluate(() => document.querySelector('.latest:not(.tagbox):not(.where):not(.collbox) .tick .said')?.textContent);
+      const said = await p.evaluate(() => document.querySelector('.latest:not(.tagbox):not(.where) .tick .said')?.textContent);
       check(t, /^Tags\d/.test(first.tags?.[0]) && first.tags[1] === false && first.recent?.[0].startsWith('Recent annotations') && first.recent[1] === true && (!first.where || first.where[1] === true),
         `the front page's boxes each fold under their name and count: the tags (in #fav's place) folded, the others open (${JSON.stringify(first)})`);
-      // The collections before the tags, open (24 November 2026, asked: "Collections should show more prominent and first on pages before tags").
-      const collBox = await p.evaluate(() => { const boxes = [...document.querySelectorAll('.latestRow > .latest')]; return { before: boxes.findIndex((b) => b.classList.contains('collbox')) < boxes.findIndex((b) => b.classList.contains('tagbox')), lines: [...document.querySelectorAll('.latest.collbox .tick[data-path^="collection:"]')].length, pics: document.querySelectorAll('.latest.collbox .tick .tthumb').length }; });
-      check(t, first.colls?.[1] === true && collBox.before && collBox.lines > 0 && collBox.pics === collBox.lines, `  the collections' box before the tags', open, a line with its picture for each (${JSON.stringify(collBox)})`);
+      // The collections' box over the title was taken out (5 December 2026, asked; REVIEW.md 264): the section under it shows them.
+      check(t, !first.colls && await p.evaluate(() => !document.querySelector('.latestRow .collbox')), '  no collections\' box over the title: the Collections section under it has them');
       check(t, said === 'Why it works Each choice is independent, see the rule', `a note's markdown is shown as plain words there ("${said}")`);
       await p.click('.latest.tagbox summary');
       await until(p, () => document.querySelector('.latest.tagbox .chips button'));
@@ -1289,7 +1288,7 @@ const checks = [
       await p.click('.latest.tagbox .chips button[data-tag="fav"]');
       await until(p, () => document.querySelector('.latest.tagbox .tick[data-target="discrete-math/lessons/4-relations.md"] .tthumb'));
       check(t, true, '  a mark pressed lists what is under it, with its picture');
-      await p.click('.latest:not(.tagbox):not(.where):not(.collbox) summary');
+      await p.click('.latest:not(.tagbox):not(.where) summary');
       await p.waitForTimeout(200);
       await p.reload();
       await until(p, () => document.querySelector('.latest.tagbox summary') && !document.querySelector('.latest.tagbox').hidden);
@@ -3579,8 +3578,13 @@ const checks = [
       await api('/api/config', 'PUT', { collections: [...cfg.collections, { id: 'c9', name: 'Spare', ts: 3, items: [{ target: 'discrete-math/' }, { target: 'linked-list.md' }, { target: '#review' }] }, { id: 'c10', name: 'Spare inside', parent: 'c9', ts: 3, items: [] }] });
       const front = cfg.front;
       await open(p, front);
-      await until(p, () => document.querySelector('.pane.active details.inboxFolder > summary[data-path="collection:c9/"]'));
-      await p.evaluate(() => { const d = document.querySelector('.pane.active summary[data-path="collection:c9/"]').parentElement; d.scrollIntoView(); if (!d.open) d.querySelector('summary .fwords').click(); });
+      // Since 5 December 2026 (REVIEW.md 264) the front page's collections are cards in rows; one pressed opens out under its row.
+      const c9 = '.pane.active .homeCollGrid .thumb.coll[data-path="collection:c9/"]';
+      await until(p, () => document.querySelector('.pane.active .homeCollGrid .thumb.coll'));
+      for (let i = 0; i < 5 && !(await p.evaluate((q) => !!document.querySelector(q), c9)); i++) await p.evaluate(() => document.querySelector('.pane.active .homeSect[data-sect="colls"] .kindMore')?.click());
+      await p.evaluate((q) => { const d = document.querySelector(q); d.scrollIntoView(); if (d.getAttribute('aria-expanded') !== 'true') d.click(); }, c9);
+      const opened = await p.evaluate((q) => { const d = document.querySelector(q), u = d.nextElementSibling, g = d.parentElement; return !!u && u.matches('details.under[open]') && u.querySelector('summary').dataset.path === 'collection:c9/' && Math.abs(u.getBoundingClientRect().width - g.getBoundingClientRect().width) < 2 && u.getBoundingClientRect().top >= d.getBoundingClientRect().bottom - 1; }, c9);
+      check(t, opened, 'the front page’s collections are cards; one pressed opens out under its row, the grid’s whole width');
       await until(p, () => document.querySelector('.pane.active details[data-in-coll="c9"] .thumb[data-item="discrete-math/"]'));
       const asked1 = await removeVia('.pane.active details[data-in-coll="c9"] .thumb[data-item="discrete-math/"]', 'Spare');
       for (let i = 0; i < 20 && (await items('c9')).items.some((x) => x.target === 'discrete-math/'); i++) await p.waitForTimeout(100);
@@ -4188,19 +4192,30 @@ const checks = [
       await open(p, (await api('/api/config')).front);
       await until(p, () => document.querySelector('.latest.tagbox summary'));
       if (!(await p.evaluate(() => document.querySelector('.latest.tagbox details')?.open))) await p.click('.latest.tagbox summary');
+      // Since 5 December 2026 (REVIEW.md 264) a press changes only the list under the marks: the marks stay a cloud, the
+      // one pressed where it was; 18 marks, then "more…"; a tag's first 8 lines, then "show more"; nothing scrolls by itself.
+      await until(p, () => document.querySelector('.latest.tagbox .chips .tagMoreMarks'));
+      const few = await p.evaluate(() => ({ n: document.querySelectorAll('.latest.tagbox .chips button[data-tag]').length, last: !!document.querySelector('.latest.tagbox .chips button[data-tag="zlong"]'), more: document.querySelector('.latest.tagbox .tagMoreMarks').textContent }));
+      check(t, few.n === 18 && !few.last && /^\d+ more…$/.test(few.more), `${name}: the front page’s Tags box shows 18 marks and "more…" for the rest (${JSON.stringify(few)})`);
+      await p.evaluate(() => document.querySelector('.latest.tagbox .tagMoreMarks').click());
       await until(p, () => document.querySelector('.latest.tagbox .chips button[data-tag="zlong"]'));
-      await p.evaluate(() => document.querySelector('.latest.tagbox .chips button[data-tag="zlong"]').click());
-      await until(p, () => document.querySelectorAll('.latest.tagbox .tag-items .tick').length >= 20);
+      const place = () => p.evaluate(() => { const r = document.querySelector('.latest.tagbox .chips button[data-tag="zlong"]').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top)].join(); });
+      const was = await place(), first = await p.evaluate(() => document.querySelector('.latest.tagbox .chips button'));
+      await p.evaluate(() => { window.__first = document.querySelector('.latest.tagbox .chips button'); document.querySelector('.latest.tagbox .chips button[data-tag="zlong"]').click(); });
+      await until(p, () => document.querySelectorAll('.latest.tagbox .tag-items .tick').length === 8);
       await p.waitForTimeout(150);
       const f = await p.evaluate(() => {
-        const box = document.querySelector('.latest.tagbox'), bar = box.querySelector('.chips.one-row'), mark = bar?.querySelector('[aria-pressed="true"]'), list = box.querySelector('.tag-items'), foot = box.querySelector('.listing > .foot');
+        const box = document.querySelector('.latest.tagbox'), bar = box.querySelector('.chips'), mark = bar?.querySelector('[aria-pressed="true"]'), list = box.querySelector('.tag-items'), foot = box.querySelector('.listing > .foot'), more = foot?.querySelector('.tagMoreLines');
         if (!bar || !mark || !list || !foot) return null;
-        const a = bar.getBoundingClientRect(), m = mark.getBoundingClientRect(), l = list.getBoundingClientRect();
-        return { lines: new Set([...bar.children].map((c) => Math.round(c.getBoundingClientRect().top))).size, seen: m.left >= a.left - 1 && m.right <= a.right + 1, scrolls: list.scrollHeight > list.clientHeight + 20, tall: l.height, limit: Math.min(19 * 16, innerHeight * 0.4) + 3, footUnder: foot.getBoundingClientRect().top >= l.bottom - 1, boxScrolls: box.scrollHeight > box.clientHeight + 1 && getComputedStyle(box).overflowY !== 'visible' };
+        const scrolls = (n) => n.scrollHeight > n.clientHeight + 1 && getComputedStyle(n).overflowY !== 'visible';
+        return { cloud: getComputedStyle(bar).flexWrap === 'wrap' && !bar.classList.contains('one-row'), same: window.__first === bar.querySelector('button'), head: box.querySelector('.tagHead b')?.textContent, lines: list.children.length, more: more?.textContent || '', footUnder: foot.getBoundingClientRect().top >= list.getBoundingClientRect().bottom - 1, scrolls: [box, bar, list].map(scrolls).join(), wide: document.documentElement.scrollWidth > innerWidth + 1 };
       });
-      check(t, f && f.lines === 1 && f.seen && f.scrolls && f.tall <= f.limit && f.footUnder && !f.boxScrolls, `${name}: the front page’s Tags box the same: one line of marks, the list scrolled by itself, the box not scrolled as a whole (${JSON.stringify(f)})`);
-      await p.evaluate(() => document.querySelector('.latest.tagbox .chips button[data-tag="zlong"]').click());
-      await until(p, () => !document.querySelector('.latest.tagbox .chips.one-row') && document.querySelector('.latest.tagbox .chips'));
+      check(t, f && f.cloud && f.same && (await place()) === was && f.head === '#zlong' && f.lines === 8 && /^show 8 more \(\d+ left\)$/.test(f.more) && f.footUnder && f.scrolls === 'false,false,false' && !f.wide, `${name}: a tag pressed there: the marks are not drawn again and the one pressed stays where it was, its first 8 lines under them, nothing scrolled by itself (${JSON.stringify(f)})`);
+      await p.evaluate(() => document.querySelector('.latest.tagbox .tagMoreLines').click());
+      await until(p, () => document.querySelectorAll('.latest.tagbox .tag-items .tick').length === 16);
+      check(t, (await place()) === was, `${name}: "show more" adds 8 lines, the marks where they were`);
+      await p.evaluate(() => document.querySelector('.latest.tagbox .tagHead button').click());
+      await until(p, () => !document.querySelector('.latest.tagbox .tag-items') && !document.querySelector('.latest.tagbox .chips [aria-pressed="true"]'));
       if (opts !== COMPUTER) continue;
       // The "Collections" line: a right click gives the reader's menu, not the browser's.
       await until(p, () => document.querySelector('#tree summary[data-colls]'));

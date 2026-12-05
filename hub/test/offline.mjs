@@ -2543,14 +2543,14 @@ async function kindsOff(name, userAgent) {
       const a = document.querySelector('.pane.active article');
       return { tiles: [...a.querySelectorAll('.kindTile:not(.studioTile)')].map((b) => [b.dataset.path, b.querySelector('b').textContent, Number(b.querySelector('small').textContent)]),
         inbox: a.querySelector('details.homeInbox .fwords')?.textContent || '', heads: [...a.querySelectorAll('.library h5')].map((h) => h.firstChild.textContent),
-        lately: [...a.querySelectorAll('.library.home details.inboxFolder:not(.homeInbox) > summary b')].map((b) => b.textContent), apps: [...a.querySelectorAll('.homeApps .tag')].map((b) => b.firstChild.textContent),
+        lately: [...a.querySelectorAll('.homeCollGrid .thumb.coll .nm')].map((b) => b.textContent), tagTiles: [...a.querySelectorAll('.tagTiles .tagTile')].map((b) => b.querySelector('b').textContent + ' ' + b.querySelector('small').textContent), apps: [...a.querySelectorAll('.homeApps .tag')].map((b) => b.firstChild.textContent),
         folders: a.querySelectorAll('summary[data-folder]').length, sw: a.querySelector('.homeFolders button')?.textContent || '', wide: document.documentElement.scrollWidth > innerWidth + 1 };
     });
     const count = Object.fromEntries(home.tiles.map(([path, , n]) => [path, n]));
     check(home.tiles.length >= 6 && home.tiles.every(([path, nm, n]) => /^kind:[a-z]+\/$/.test(path) && nm && n > 0) && count['kind:recording/'] === 1 && count['kind:clip/'] === 1 && count['kind:book/'] >= 1,
       `with the hub off, the front page has a tile for each Kind with what is in it (${home.tiles.map(([, nm, n]) => nm + ' ' + n).join(', ')})`);
-    check(/Inbox/.test(home.inbox) && home.heads.join() === 'Collections,Kinds,Apps,Books' && home.lately.join() === 'Added to now,Made long ago,Book pile' && home.apps.includes('Page capture') && home.apps.at(-1).startsWith('+ Add'),
-      `the inbox's line, then the collections last added to, the Kinds, the apps (${home.heads}; ${home.lately}; ${home.apps.length} apps)`);
+    check(/Inbox/.test(home.inbox) && home.heads.join() === 'Tags,Collections,Kinds,Apps,Books' && home.tagTiles.join() === 'Newer 2,older 2,Shelf +1' && home.lately.join() === 'Added to now,Made long ago,Book pile' && home.apps.includes('Page capture') && home.apps.at(-1).startsWith('+ Add'),
+      `the inbox's line, then the tags (a nested one under its first name) and the collections as cards, the last added to first, the Kinds, the apps (${home.heads}; ${home.tagTiles}; ${home.lately}; ${home.apps.length} apps)`);
     check(home.folders === 0 && /Folders, as before/.test(home.sw) && !home.wide, 'no folder is listed on it; "Folders, as before…" is one press away; nothing wider than the screen');
     await shot('home-server-off-phone.png');
     // The Books gallery at the foot (30 November 2026, asked): books, tags and collections in one grid, the last read
