@@ -1,7 +1,8 @@
 // The sheets' helpers (hub/js/sheets.js) on their own, in Node: what is a sheet and what is not, the merge of two
 // lists made apart, what a rule finds (each part, and all of them), a carried note shown once, and the three layouts.
 //   node test/sheets.mjs
-import { validSheets, validRule, merge, threads, matches, matching, grouped, ruleLine, newId, sheetPath, isSheetPath, sheetIdOf, ID, onClip, rowKey, rowDoc, showsNotes, holdsBy, notesRule, sheetToCollection } from '../js/sheets.js';
+import { validSheets, validRule, merge, threads, matches, matching, grouped, ruleLine, newId, sheetPath, isSheetPath, sheetIdOf, ID, onClip, rowKey, rowDoc, showsNotes, holdsBy, notesRule, sheetToCollection, arranged, cleanOrder, entryKey, inOrder, headingsOf, orderAdd, orderTake, orderMove, orderInto, orderRename, orderMoveGroup } from '../js/sheets.js';
+import { validCollections } from '../js/collections.js';
 
 let n = 0, bad = 0;
 const check = (ok, what) => { n++; if (!ok) { bad++; console.log('FAIL  ' + what); } };
@@ -120,6 +121,43 @@ check(ruleLine({ since: 5 }, names) === 'since 1 Nov' && ruleLine({ days: 1 }, n
   const before = matching(sheet, notes, { now, inWhere: inMaths }).map(rowKey), coll = sheetToCollection({ id: 'x', name: 'x', ...sheet }, { tagOf: () => 'maths' });
   const after = matching({ rule: notesRule(coll) }, notes, { now, inWhere: () => true, member: inMaths }).map(rowKey);
   check(same(before, after), `translated, it finds what the sheet found (${after})`);
+}
+
+// Handpicked (5 December 2026): what was picked is shown whatever the rule says; a sheet that only holds what was
+// picked finds nothing by its rule; a reply picked brings its note; a file picked is a clip (a memo one that plays);
+// one taken off by hand is hidden; and the order's own helpers.
+{
+  const file = (p) => (p === 'Voice memos/a.m4a' ? { path: p, title: 'a', ts: now - 3 * day, sound: true } : p === 'Clips/c.md' ? { path: p, title: 'c', ts: now - day } : null);
+  const ctx = { now, inWhere: () => true, file };
+  const only = matching({ rule: {}, fill: false, order: [{ id: 'n-h1' }, { path: 'Voice memos/a.m4a' }, { heading: 'G' }, { id: 'n-r2' }, { id: 'gone' }, { path: 'not/here.md' }] }, notes, ctx);
+  check(same(only.map(rowKey), ['n-q1', 'n-h1', 'clip:Voice memos/a.m4a']), `only what was picked, a reply bringing its note, what is gone left out, oldest first (${only.map(rowKey)})`);
+  check(only.find((r) => r.clip)?.clip.sound === true && only.find((r) => r.note?.id === 'n-q1').replies.length === 2, 'a picked memo is a clip that plays; a picked note has its replies');
+  const all = matching({ rule: {} }, notes, { now, inWhere: () => true }).length;
+  const both = matching({ rule: { types: ['important'] }, order: [{ id: 'n-q1' }, { path: 'Clips/c.md' }] }, notes, ctx);
+  check(both.some((r) => r.note?.id === 'n-h1') && both.some((r) => r.note?.id === 'n-q1' && r.picked) && both.some((r) => r.clip?.path === 'Clips/c.md') && both.length === 3, `a sheet that fills itself shows what its rule finds and what was picked, each once (${both.map(rowKey)})`);
+  check(matching({ rule: {}, hidden: ['n-h1'] }, notes, { now, inWhere: () => true }).length === all - 1 && matching({ rule: {}, hidden: ['n-h1'], order: [{ id: 'n-h1' }] }, notes, ctx).length === all, 'one taken off by hand is hidden; picked again it is shown');
+  const memos = matching({ rule: { memos: true, kinds: ['highlight'] } }, [], { now, inWhere: () => true, memos: [file('Voice memos/a.m4a')] });
+  check(memos.length === 1 && memos[0].clip.sound && !matching({ rule: {} }, [], { now, memos: [file('Voice memos/a.m4a')] }).length && same(validRule({ memos: true, clips: 1 }), { memos: true }) && /with voice memos/.test(ruleLine({ memos: true }, {})), 'a rule with memos finds the voice memos as clips; without it none; kept by validRule and said');
+  const onMemo = [{ id: 'm1', doc: 'Voice memos/a.m4a', text: 'said under it', ts: at(1) }];
+  const withReply = matching({ rule: {}, fill: false, order: [{ path: 'Voice memos/a.m4a' }] }, onMemo, ctx);
+  check(withReply.length === 1 && withReply[0].replies[0]?.id === 'm1', 'a note on a picked memo with no place is a reply under its row');
+  // The order.
+  const o = cleanOrder([{ id: 'a' }, { id: 'a' }, { heading: 'One' }, { path: 'p.m4a' }, { path: 'bad\u0007' }, { id: 'bad id!' }, { heading: '' }, null, { id: 'b' }, { heading: 'Two' }]);
+  check(same(o, [{ id: 'a' }, { heading: 'One' }, { path: 'p.m4a' }, { id: 'b' }, { heading: 'Two' }]), `the order cleaned: each item once, bad entries out (${JSON.stringify(o)})`);
+  check(entryKey({ path: 'p.m4a' }) === 'clip:p.m4a' && inOrder(o, 'clip:p.m4a') && !inOrder(o, 'One') && same(headingsOf(o), [{ at: 1, heading: 'One' }, { at: 4, heading: 'Two' }]), 'an entry\'s key is its row\'s; the groups and their places');
+  check(same(orderAdd(o, { id: 'c' }), [...o, { id: 'c' }]) && same(orderAdd(o, { id: 'c' }, 1), [{ id: 'a' }, { heading: 'One' }, { path: 'p.m4a' }, { id: 'b' }, { id: 'c' }, { heading: 'Two' }]) && same(orderAdd(o, { id: 'a' }, 4), o) && o.length === 5, 'added at the end, or at the end of a group; one there already is not added twice; the list given is left alone');
+  check(same(orderTake(o, 'b'), [{ id: 'a' }, { heading: 'One' }, { path: 'p.m4a' }, { heading: 'Two' }]), 'taken out');
+  check(same(orderMove(o, 'clip:p.m4a', -1), [{ id: 'a' }, { path: 'p.m4a' }, { heading: 'One' }, { id: 'b' }, { heading: 'Two' }]) && same(orderMove(o, 'a', -1), o) && same(orderMove(o, 'b', 1).map(entryKey), ['a', '', 'clip:p.m4a', '', 'b']), 'moved a place up or down, past a heading into the next group; at an end it stays');
+  check(same(orderInto(o, 'a', 4), [{ heading: 'One' }, { path: 'p.m4a' }, { id: 'b' }, { heading: 'Two' }, { id: 'a' }]) && same(orderInto(o, 'b', -1), [{ id: 'a' }, { id: 'b' }, { heading: 'One' }, { path: 'p.m4a' }, { heading: 'Two' }]), 'moved into a group, or out of every group');
+  check(same(orderRename(o, 1, ' Uno ')[1], { heading: 'Uno' }) && same(orderRename(o, 1, ''), [{ id: 'a' }, { path: 'p.m4a' }, { id: 'b' }, { heading: 'Two' }]) && same(orderRename(o, 0, 'x'), o), 'a group renamed; its heading taken away, what was under it staying');
+  check(same(orderMoveGroup(o, 4, -1), [{ id: 'a' }, { heading: 'Two' }, { heading: 'One' }, { path: 'p.m4a' }, { id: 'b' }]) && same(orderMoveGroup(o, 1, -1), o) && same(orderMoveGroup(o, 1, 1), orderMoveGroup(o, 4, -1)), 'a whole group moved up or down with what is under it');
+  const rows = [{ note: { id: 'a' } }, { note: { id: 'b' } }, { clip: { path: 'p.m4a' } }, { note: { id: 'z' } }];
+  const laid = arranged(rows, o);
+  check(same(laid.map((g) => [g.label, g.rows.map(rowKey), g.at ?? null, !!g.rest]), [['', ['a'], null, false], ['One', ['clip:p.m4a', 'b'], 1, false], ['Two', [], 4, false], ['Not arranged yet', ['z'], null, true]]), `arranged: before the first heading, each group (an empty one too), then what was not placed (${JSON.stringify(laid.map((g) => [g.label, g.rows.map(rowKey)]))})`);
+  check(same(arranged(rows.slice(0, 2), []).map((g) => [g.label, g.rows.length]), [['', 2]]) && same(arranged([], [{ heading: 'G' }]).map((g) => g.label), ['G']), 'arranged with no order: one run with no heading; with a group and nothing: the group');
+  // A collection keeps it.
+  const kept = validCollections([{ id: 'c1', name: 'S', v: 2, tags: [], items: [], show: 'notes', group: 'hand', curated: true, fill: false, order: [{ id: 'a' }, { path: 'Voice memos/a.m4a' }, { heading: 'G' }, { path: '' }], hidden: ['h', 'h'], notes: { memos: true } }, { id: 'c2', name: 'T', v: 2, tags: [], items: [], show: 'notes', fill: false, order: [{ id: 'a' }] }]);
+  check(same(kept[0].order, [{ id: 'a' }, { path: 'Voice memos/a.m4a' }, { heading: 'G' }]) && kept[0].fill === false && kept[0].group === 'hand' && same(kept[0].hidden, ['h']) && same(kept[0].notes, { memos: true }) && kept[1].fill === undefined && kept[1].order === undefined, `a collection keeps a picked file, "fill": false and the layout "hand" only when arranged by hand (${JSON.stringify(kept)})`);
 }
 
 console.log(bad ? `${bad} of ${n} FAILED` : `PASS: ${n} checks (sheets)`);

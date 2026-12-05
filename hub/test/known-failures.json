@@ -112,6 +112,20 @@
       "since": "2026-12-05",
       "seen": "a sound file beside a picture keeps the sign of its kind ({\"card\":false,\"sign\":false,\"img\":false}), as a computer and as an iPhone: the check looks for kept/quiet.wav's card on the inbox's page, where no song is since Music became its own app (REVIEW.md 257); fails run alone on the base (012665e) too",
       "where": "test/offline.mjs, after the timestamps' checks (the inbox's page)"
+    },
+    {
+      "suite": "browser",
+      "check": "shuffle and clear",
+      "since": "2026-12-05",
+      "seen": "locator.click: Timeout 30000ms exceeded, waiting for locator('#trackFly .item').filter({ hasText: 'Add last' }) (browser.mjs:3261); fails run alone on the base (012665e) too",
+      "where": "test/browser.mjs"
+    },
+    {
+      "suite": "offline",
+      "check": "way",
+      "since": "2026-12-05",
+      "seen": "[the way back] two pages on by their links: the way back over the title is 'Learner-servr › way', then a 20 s wait (as a computer and as an iPhone); fails run alone on the base (012665e) too",
+      "where": "test/offline.mjs, wayOff"
     }
   ]
 }

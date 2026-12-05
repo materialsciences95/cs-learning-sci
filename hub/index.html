@@ -1987,6 +1987,7 @@
   .linkcard.super iframe { display: block; width: 100%; height: 70vh; border: 0; border-top: 1px solid var(--rule); background: var(--paper); }
   .viewer iframe.cards { flex: 1; min-height: 0; width: 100%; border: 0; }
   .viewer iframe.hubApp { flex: 1; min-height: 0; width: 100%; border: 0; }   /* an app of the hub's (showHubApp) */
+  #work:has(> #panes .pane.active .sheetAnswer) > #composer { display: none; }   /* a sheet's row is being written in, in place: the one box, nothing floating over it (5 December 2026, asked) */
   #work:has(> #panes .pane.active iframe.hubApp[data-app="writings"]) > #composer { display: none; }   /* Writings is a blank page: no note box under it (22 November 2026, asked) */
   .viewer iframe.pdf { flex: 1; min-height: 0; }
   .viewer iframe.pdf.night { filter: invert(1) hue-rotate(180deg); }
@@ -2638,8 +2639,25 @@
   .sheetRow .sheetClipText p { margin: 0 0 4px; }
   .sheetRow .sheetClipText img { max-width: 100%; height: auto; }
   .sheetRow .sheetMore { margin: 4px 0 0 32px; }
-  .sheetRow .sheetAnswer { margin: 6px 0 0 32px; }
-  .sheetRow .sheetAnswer textarea { width: 100%; box-sizing: border-box; font: inherit; }
+  /* The box a row opens in place (5 December 2026): one line that grows, its button beside it, in the row's own column. */
+  .sheetRow .sheetAnswer { display: flex; align-items: flex-end; gap: 6px; margin: 6px 0 0 14px; }
+  .sheetRow .sheetAnswer textarea { flex: 1; min-width: 0; min-height: 36px; max-height: 320px; margin: 0; padding: 6px 8px; box-sizing: border-box; font: inherit; line-height: 1.4; resize: none; overflow-y: auto; }
+  .sheetRow .sheetAnswer button { flex: none; min-height: 36px; margin: 0; }
+  .sheetRow .meta .qlink { display: inline; margin: 0; font: inherit; }
+  .sheetRow .meta { display: flow-root; }
+  .sheetRow .sheetDots, .sheetGroup > h2 .sheetDots { min-width: 32px; min-height: 24px; margin: 0 0 0 4px; padding: 0 6px; font: 700 14px var(--head); line-height: 1; vertical-align: middle; }
+  .sheetRow .sheetDots { float: right; margin-top: -2px; }
+  .sheetGroup > h2 { display: flex; align-items: baseline; gap: 6px; }
+  .sheetGroup > h2 .sheetDots { margin-left: auto; }
+  .sheetGroup > h2[hidden] { display: none; }
+  .sheetGroup .sheetEmpty { margin: 6px 0 0; font: 13px/1.5 var(--head); color: var(--muted); }
+  .sheetRow.sheetMemo .sheetSound { display: block; width: calc(100% - 14px); max-width: 420px; height: 40px; margin: 0 0 6px 14px; }
+  .sheetRow .backLinks { margin: 4px 0 0 14px; }
+  .sheetAsk.sheetFind .sheetSugs, .sheetAsk.pickSheet .sheetSugs { max-height: 50vh; overflow-y: auto; margin: 6px 0; }
+  .sheetAsk .sheetSug:disabled { opacity: .6; }
+  .sheetAsk.sheetFind .sheetSug { flex-direction: column; align-items: flex-start; gap: 0; }
+  .sheetAsk .sheetSug small { flex: none; }
+  @media (pointer: coarse) { .sheetRow .sheetDots, .sheetGroup > h2 .sheetDots { min-width: 44px; min-height: 44px; } .sheetRow .sheetAnswer textarea, .sheetRow .sheetAnswer button { min-height: 44px; } .sheetRow .sheetAnswer textarea { font-size: 16px; } }
   .collShow { margin: 8px 0; }
   #gate .card.sheetAsk { width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; }
   .sheetAsk .sheetPart { margin: 12px 0 0; }

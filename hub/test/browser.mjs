@@ -3839,8 +3839,8 @@ const checks = [
     check(t, true, '“the notes it finds…” narrows it, and its page says the rule in a line');
     // A sheet made on another device reaches this one; one arranged by hand is under "Curated".
     await api('/api/config', 'PUT', { sheets: [...((await api('/api/config')).sheets || []), { id: 'sElse', name: 'From elsewhere', ts: Date.now(), rule: { words: 'other type', where: ['sheetdocs/'] }, group: 'doc' }, { id: 'sCur', name: 'By hand', ts: Date.now(), rule: {}, group: 'doc', curated: true, items: [], hidden: [] }] });
-    await until(p, () => document.querySelector('#tree .file[data-path="sheet:sElse/"]') && document.querySelector('#tree summary[data-name="Curated"] ~ .kids .file[data-path="sheet:sCur/"]'), null, 15000);
-    check(t, await p.evaluate(() => /1$/.test(document.querySelector('#tree .file[data-path="sheet:sElse/"]').textContent)), 'a sheet made on another device shows in the list without a reload, with its count; a curated one under “Curated”');
+    await until(p, () => document.querySelector('#tree .file[data-path="sheet:sElse/"]') && document.querySelector('#tree summary[data-name="Handpicked"] ~ .kids .file[data-path="sheet:sCur/"]'), null, 15000);
+    check(t, await p.evaluate(() => /1$/.test(document.querySelector('#tree .file[data-path="sheet:sElse/"]').textContent)), 'a sheet made on another device shows in the list without a reload, with its count; a curated one under “Handpicked”');
     // On a phone: the page inside the screen, a passage a full touch target, the dialog inside the screen.
     const m = await page(t, PHONE);
     await open(m, sp);
@@ -3934,7 +3934,8 @@ const checks = [
     for (let i = 0; i < 50 && !(mine = (notes = await api('/api/notes')).find((n) => n.text === 'written under the clip')); i++) await p.waitForTimeout(100);
     check(t, mine?.doc === which && !mine.replyTo && mine.via?.sheet === 'clipsheet' && !mine.quote, `a reply under a clip is a note on the clip, saying which page it was written on (${JSON.stringify(mine)})`);
     await until(p, (w) => [...document.querySelectorAll('.pane.active .sheetRow.sheetClip')].some((r) => r.dataset.clip === w && /written under the clip/.test(r.querySelector('.sheetReply')?.textContent || '')), which, 10000);
-    check(t, await p.evaluate(() => document.querySelectorAll('.pane.active .sheetRow').length === 60), '  shown under its clip, not as a row of its own');
+    // Since 5 December 2026 (REVIEW.md 261) the page drawn again keeps how far "show more" went: all 66, not one more.
+    check(t, await p.evaluate(() => document.querySelectorAll('.pane.active .sheetRow').length === 66), '  shown under its clip, not as a row of its own (and the rows shown before the reply are all still there)');
     // A reply under a highlight.
     await p.evaluate((id) => { const row = document.querySelector(`.pane.active .sheetRow[data-id="${id}"]`) || [...document.querySelectorAll('.pane.active .sheetRow')].find((r) => r.dataset.id === id); row.scrollIntoView(); [...row.querySelectorAll('.meta button')].find((b) => b.textContent === 'reply').click(); }, hl.id).catch(async () => { await p.evaluate(() => document.querySelector('.pane.active .kindMore')?.click()); });
     if (!(await p.$('.pane.active .sheetAnswer textarea'))) await p.evaluate((id) => { const row = [...document.querySelectorAll('.pane.active .sheetRow')].find((r) => r.dataset.id === id); [...row.querySelectorAll('.meta button')].find((b) => b.textContent === 'reply').click(); }, hl.id);

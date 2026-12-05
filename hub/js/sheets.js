@@ -16,6 +16,7 @@
 export const ID = /^[A-Za-z0-9_-]{1,40}$/;
 export const KINDS = ['note', 'highlight'];   // with something written, or a bare highlight
 export const GROUPS = ['doc', 'type', 'date'];
+export const LAYOUTS = [...GROUPS, 'hand'];   // a collection's notes view may also be laid out as arranged (its `order`)
 
 const texts = (list, ok, most = 50) => (Array.isArray(list) ? [...new Set(list.filter((x) => typeof x === 'string' && x && ok(x)))].slice(0, most) : []);
 
@@ -30,6 +31,7 @@ export function validRule(rule) {
   else if (Number.isFinite(r.since) && r.since >= 0) out.since = r.since;
   if (typeof r.words === 'string' && r.words.trim()) out.words = r.words.trim().slice(0, 200);
   if (r.clips === true) out.clips = true;   // Focus Aid's clips shown as passages (ORGANIZATION.md, step 7)
+  if (r.memos === true) out.memos = true;   // voice memos shown as passages that play (5 December 2026)
   return out;
 }
 // The list as the hub or this device kept it, with anything that is not a sheet left out; null if it is no list.
@@ -112,18 +114,120 @@ export const onClip = (n, isClip) => !!n && !n.replyTo && !n.quote && !n.anchor 
 // file's, `words` its title and, where `ctx.clipText(path)` has it (the text on this device), its text. The notes on
 // a clip that are replies to it (`onClip`) are under its row and not rows of their own while the rule finds it.
 // `ctx.member(doc)`, where given, is the place it must be in as well (a collection's notes view: what it holds).
+//
+// Handpicked (5 December 2026, asked: "Need to be able to handpick to add to sheets"): `sheet.order` ([{ id } | { path }
+// | { heading }], the user's own order) names notes and files put on the sheet one at a time, whatever the rule says:
+// a note by its id (a reply brings the note it answers), a file by its path, a clip or a voice memo, as the page says
+// through `ctx.file(path)` ({ path, title, ts, sound? } or null when it is not here or is locked). `sheet.fill === false`
+// is a sheet that holds only what was picked: its rule finds nothing. `sheet.hidden` (note ids) are found by the rule
+// and taken off the sheet by hand. With `rule.memos` and `ctx.memos` (the voice memos there are, as `ctx.clips`), each
+// memo the rule finds is a row too, a clip that plays (`sound: true`).
 export function matching(sheet, notes, ctx) {
-  const rule = sheet.rule || {}, member = ctx.member || (() => true);
-  const clips = rule.clips && Array.isArray(ctx.clips) ? ctx.clips.filter((c) => member(c.path) && clipMatches(rule, c, ctx)) : [];
-  const shown = new Set(clips.map((c) => c.path)), isShown = (doc) => shown.has(doc);
+  const rule = sheet.rule || {}, member = ctx.member || (() => true), fills = sheet.fill !== false;
+  const order = Array.isArray(sheet.order) ? sheet.order : [], hidden = new Set(Array.isArray(sheet.hidden) ? sheet.hidden : []);
+  const files = new Map();
+  if (fills) for (const [on, list] of [[rule.clips, ctx.clips], [rule.memos, ctx.memos]]) {
+    if (on && Array.isArray(list)) for (const c of list) if (member(c.path) && clipMatches(rule, c, ctx)) files.set(c.path, c);
+  }
+  for (const x of order) if (x.path && !files.has(x.path)) { const f = ctx.file?.(x.path); if (f) files.set(x.path, f); }
+  const isShown = (doc) => files.has(doc);
   const { tops, under } = threads(notes);
   const onShown = new Map();
   for (const n of tops) if (onClip(n, isShown)) (onShown.get(n.doc) || onShown.set(n.doc, []).get(n.doc)).push(n, ...(under.get(n.id) || []));
-  const found = tops.filter((n) => !onClip(n, isShown) && member(n.doc) && matches(rule, n, under.get(n.id) || [], ctx));
+  const found = fills ? tops.filter((n) => !hidden.has(n.id) && !onClip(n, isShown) && member(n.doc) && matches(rule, n, under.get(n.id) || [], ctx)) : [];
   const carried = new Set(found.map((n) => n.from?.id).filter(Boolean));
   const rows = found.filter((n) => !carried.has(n.id)).map((n) => ({ note: n, replies: under.get(n.id) || [] }));
-  for (const c of clips) rows.push({ clip: c, replies: (onShown.get(c.path) || []).sort((x, y) => when(x) - when(y)) });
+  if (order.some((x) => x.id)) {
+    const byId = new Map(notes.map((n) => [n.id, n])), have = new Set(rows.map((r) => r.note.id));
+    for (const x of order) {
+      let n = x.id && byId.get(x.id);
+      for (let i = 0; n?.replyTo && byId.has(n.replyTo) && i < 50; i++) n = byId.get(n.replyTo);
+      if (!n || have.has(n.id) || onClip(n, isShown)) continue;
+      have.add(n.id);
+      rows.push({ note: n, replies: under.get(n.id) || [], picked: true });
+    }
+  }
+  for (const c of files.values()) rows.push({ clip: c, replies: (onShown.get(c.path) || []).sort((x, y) => when(x) - when(y)) });
   return byTime(rows, rowTime);
+}
+
+// ---- a sheet's own order: what was picked, and its groups -----------------------------------------------------------
+// `order` is a list of entries, { id } (a note's), { path } (a clip's or a voice memo's file) or { heading } (a group's
+// name: what follows it, up to the next heading, is in that group). These make a new list each time; none changes the
+// one given. An entry's key is its row's (rowKey).
+export const HEADING_MOST = 200, PATH_MOST = 1000;
+const bytes = (t) => new TextEncoder().encode(t).length;
+const plain = (t) => typeof t === 'string' && !!t && !/[\u0000-\u001f\u007f]/.test(t);
+export const cleanEntry = (x) => (x && typeof x.id === 'string' && ID.test(x.id) ? { id: x.id }
+  : x && plain(x.path) && bytes(x.path) <= PATH_MOST ? { path: x.path }
+  : x && plain(x.heading) && bytes(x.heading) <= HEADING_MOST ? { heading: x.heading } : null);
+export const cleanOrder = (list) => {
+  const seen = new Set();
+  return (Array.isArray(list) ? list : []).map(cleanEntry).filter((x) => { if (!x) return false; if (x.heading != null) return true; const k = entryKey(x); if (seen.has(k)) return false; seen.add(k); return true; });
+};
+export const entryKey = (x) => (x?.id ? x.id : x?.path ? 'clip:' + x.path : '');
+export const inOrder = (order, key) => (order || []).some((x) => entryKey(x) === key);
+// The groups there are: [{ at, heading }], `at` the heading's place in the order.
+export const headingsOf = (order) => (order || []).map((x, at) => (x.heading != null ? { at, heading: x.heading } : null)).filter(Boolean);
+// One more picked: at the end of the group whose heading is at `under` (a place in the order), else at the very end.
+// Already there: the same list.
+export function orderAdd(order, entry, under = -1) {
+  const e = cleanEntry(entry), list = [...(order || [])];
+  if (!e) return list;
+  if (e.heading == null && inOrder(list, entryKey(e))) return list;
+  let at = list.length;
+  if (e.heading == null && under >= 0 && list[under]?.heading != null) { at = under + 1; while (at < list.length && list[at].heading == null) at++; }
+  list.splice(at, 0, e);
+  return list;
+}
+export const orderTake = (order, key) => (order || []).filter((x) => x.heading != null || entryKey(x) !== key);
+// An item one place up (-1) or down (+1): past a heading it changes group. At an end: the same list.
+export function orderMove(order, key, dir) {
+  const list = [...(order || [])], at = list.findIndex((x) => x.heading == null && entryKey(x) === key), to = at + (dir < 0 ? -1 : 1);
+  if (at < 0 || to < 0 || to >= list.length) return list;
+  [list[at], list[to]] = [list[to], list[at]];
+  return list;
+}
+// An item into another group: to the end of the one whose heading is at `under`; -1: before the first heading.
+export function orderInto(order, key, under) {
+  const e = (order || []).find((x) => x.heading == null && entryKey(x) === key);
+  if (!e) return [...(order || [])];
+  const head = under >= 0 ? order[under] : null, rest = orderTake(order, key);
+  if (!head) { const first = rest.findIndex((x) => x.heading != null); rest.splice(first < 0 ? rest.length : first, 0, e); return rest; }
+  return orderAdd(rest, e, rest.indexOf(head));
+}
+// A group renamed (`at`: its heading's place), or its heading taken away: what was under it joins the group before.
+export function orderRename(order, at, name) {
+  const list = [...(order || [])], e = cleanEntry({ heading: String(name || '').trim() });
+  if (list[at]?.heading == null) return list;
+  if (e) list[at] = e; else list.splice(at, 1);
+  return list;
+}
+// A whole group, its heading and what is under it, one group up or down.
+export function orderMoveGroup(order, at, dir) {
+  const list = [...(order || [])];
+  if (list[at]?.heading == null) return list;
+  const starts = list.map((x, i) => (x.heading != null ? i : -1)).filter((i) => i >= 0), k = starts.indexOf(at), other = k + (dir < 0 ? -1 : 1);
+  if (other < 0 || other >= starts.length) return list;
+  const [a, b] = [Math.min(k, other), Math.max(k, other)], end = (j) => (j + 1 < starts.length ? starts[j + 1] : list.length);
+  return [...list.slice(0, starts[a]), ...list.slice(starts[b], end(b)), ...list.slice(starts[a], starts[b]), ...list.slice(end(b))];
+}
+// The rows laid out as arranged: [{ key, label, rows, at?, rest? }]: what stands before the first heading (label ''),
+// then each group in order (empty ones too: they are there to be filled), last what the rule found that was not placed
+// by hand (`rest`). `at`: the heading's place in the order.
+export function arranged(rows, order, restLabel = 'Not arranged yet') {
+  const byKey = new Map(rows.map((r) => [rowKey(r), r])), used = new Set(), out = [];
+  let cur = { key: 'top', label: '', rows: [] };
+  out.push(cur);
+  (order || []).forEach((x, at) => {
+    if (x.heading != null) { cur = { key: 'h' + at, label: x.heading, at, rows: [] }; out.push(cur); return; }
+    const k = entryKey(x), r = byKey.get(k);
+    if (r && !used.has(k)) { used.add(k); cur.rows.push(r); }
+  });
+  const rest = rows.filter((r) => !used.has(rowKey(r)));
+  if (!out[0].rows.length && (out.length > 1 || rest.length)) out.shift();
+  if (rest.length) out.push({ key: 'rest', label: out.length ? restLabel : '', rows: rest, rest: true });
+  return out;
 }
 // Oldest first, each time worked out once (20,000 notes: a date read twice per comparison was most of the work).
 const byTime = (list, time) => list.map((x, i) => [time(x), i, x]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((t) => t[2]);
@@ -178,6 +282,7 @@ export function ruleLine(rule, ctx) {
   else if (rule.since) parts.push('since ' + ctx.dateLabel(rule.since));
   if (rule.words) parts.push(`“${rule.words}”`);
   if (rule.clips) parts.push('with clips');
+  if (rule.memos) parts.push('with voice memos');
   return parts.length ? parts.join(' · ') : 'every highlight and note';
 }
 

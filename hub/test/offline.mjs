@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=lockaway,internallinks,chooser,scanned,edited,added,heldup,unreadable,kept,linked,pinned,sheets,collection,tags,nested,groups,inboxgroups,inboxmusic,seek,kinds,names,authors,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,word,plain,room,refresh,movekeys runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
+// HUB_TEST_ONLY=lockaway,internallinks,chooser,scanned,edited,added,heldup,unreadable,kept,linked,pinned,sheets,handpicked,collection,tags,nested,groups,inboxgroups,inboxmusic,seek,kinds,names,authors,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,word,plain,room,refresh,movekeys runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -1486,6 +1486,140 @@ async function sheetsOff(name, userAgent) {
   } catch (e) { check(false, 'sheets with the hub off: ' + e.message.split('\n')[0]); }
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
+  writeFileSync(join(ws, 'notes', 'notes.json'), '[]\n');
+}
+// A handpicked sheet with the hub's process stopped (5 December 2026): a note picked from its menu into a new sheet and
+// a voice memo picked on the sheet's page; kept, then, the hub stopped, the sheet opens from this device with both, the
+// memo plays from its kept copy where it is, a reply and a note are written in place (the note box at the foot put
+// away meanwhile), a group is made and the memo moved under it; all of it kept here and on the hub once it answers.
+async function handpickedOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  await startHub();
+  const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  const A = 'README.md', MEMO = 'Voice memos/An idea said aloud.wav';
+  mkdirSync(join(ws, 'Voice memos'), { recursive: true });
+  writeFileSync(join(ws, 'Voice memos', 'An idea said aloud.wav'), silence(2));
+  const onA = await json('/api/notes', 'POST', { doc: A, quote: 'A series of self-contained, runnable C lessons.', text: '' });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  const press = (sel) => p.evaluate((sel) => document.querySelector(sel).click(), sel);
+  const menuLine = (re) => p.evaluate((re) => [...document.querySelectorAll('#itemMenu button')].find((b) => new RegExp(re).test(b.textContent)).click(), re);
+  const mine = () => p.evaluate(async () => { const { store } = await import('/local.js'); const root = store.get('hub:config')?.root; return (store.get('collections:' + root) || []).find((c) => c.name === 'Picked off'); });
+  const shot = async (file) => { if (shots) await p.screenshot({ path: join(shots, file) }); };
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    // A note's menu: "Add to a sheet…", a new sheet by its name.
+    await start(A);
+    await until((id) => document.querySelector(`#notes .note[data-id="${id}"]`), onA.id, 20000);
+    await p.evaluate((id) => document.querySelector(`#notes .note[data-id="${id}"]`).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 300 })), onA.id);
+    await until(() => !document.getElementById('itemMenu').hidden);
+    await menuLine('^Add to a sheet');
+    await until(() => document.querySelector('#gate .card.pickSheet input'));
+    await p.fill('#gate .card.pickSheet input', 'Picked off');
+    await press('#gate .card.pickSheet button.main');
+    await until(() => document.getElementById('gate').hidden);
+    const made = await mine();
+    check(made && made.show === 'notes' && made.curated === true && made.fill === false && made.group === 'hand' && JSON.stringify(made.order) === JSON.stringify([{ id: onA.id }]), `a note's menu puts it on a new handpicked sheet: a collection that shows notes, only what was picked (${JSON.stringify(made)})`);
+    const SHEET = 'collection:' + made.id + '/';
+    await start(SHEET);
+    await until((id) => document.querySelector(`#panes article.sheetPage .sheetRow[data-id="${id}"]`), onA.id, 20000);
+    // "+ add…" on its page finds the voice memo; it is a row that plays.
+    await press('#panes .sheetBar .sheetAdd');
+    await until(() => document.querySelector('#gate .card.sheetFind .sheetSug'));
+    await p.fill('#gate .card.sheetFind input', 'idea said');
+    await until(() => document.querySelectorAll('#gate .card.sheetFind .sheetSug').length === 1);
+    await press('#gate .card.sheetFind .sheetSug');
+    await until(() => document.querySelector('#gate .card.sheetFind .sheetSug')?.disabled);
+    await press('#gate .x');
+    await until(() => document.querySelector('#panes .sheetRow.sheetMemo audio'));
+    check(true, '“+ add…” on the sheet finds a voice memo by its name and puts it on the sheet as a clip with a player');
+    await until(() => document.querySelector('#panes .sheetKeep button'));
+    await press('#panes .sheetKeep button');
+    await until(() => /Every document it draws from is on this device \(2\)/.test(document.querySelector('#panes .sheetKeep')?.textContent || ''), null, 60000);
+    let onHub = null;
+    for (let i = 0; i < 80 && !onHub; i++) { await p.waitForTimeout(250); onHub = ((await fetch(base + '/api/config').then((r) => r.json())).collections || []).find((c) => c.name === 'Picked off' && (c.order || []).some((x) => x.path)); }
+    check(onHub && onHub.fill === false && JSON.stringify(onHub.order) === JSON.stringify([{ id: onA.id }, { path: MEMO }]), `the hub keeps the sheet with what was picked, the memo by its path (${JSON.stringify(onHub?.order)})`);
+
+    // The hub's process stopped.
+    await stopHub();
+    await start(SHEET);
+    await until(() => document.querySelectorAll('#panes article.sheetPage .sheetRow').length === 2, null, 20000);
+    const played = await p.evaluate(async () => {
+      const a = document.querySelector('#panes .sheetRow.sheetMemo audio');
+      for (let i = 0; i < 100 && !a.src; i++) await new Promise((ok) => setTimeout(ok, 100));
+      a.preload = 'auto'; a.muted = true;
+      const ready = new Promise((ok) => { a.addEventListener('loadedmetadata', () => ok(true), { once: true }); a.addEventListener('error', () => ok(false), { once: true }); setTimeout(() => ok(false), 8000); });
+      a.load();
+      const ok = a.readyState >= 1 || await ready;
+      return { ok, from: a.src.slice(0, 5), seconds: Math.round(a.duration || 0) };
+    });
+    check(played.ok && played.from === 'blob:' && played.seconds === 2, `with the hub off the sheet opens from this device and the memo plays where it is, from its kept copy (${JSON.stringify(played)})`);
+    // A reply written in place: the note box at the foot is put away while the row's box is open, and back after.
+    await press(`#panes .sheetRow[data-id="${onA.id}"] .rowReply`);
+    await until(() => document.activeElement?.closest?.('.sheetAnswer'));
+    await p.keyboard.type('A reply written with the hub off');
+    const typing = await p.evaluate(() => ({ foot: getComputedStyle(document.getElementById('composer')).display, box: (() => { const r = document.querySelector('#panes .sheetAnswer').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })(), lines: document.querySelector('#panes .sheetAnswer textarea').rows }));
+    await shot('handpicked-reply-server-off-phone.png');
+    await press('#panes .sheetAnswer button.main');
+    await until(() => [...document.querySelectorAll('#panes .sheetReply')].some((d) => /A reply written with the hub off/.test(d.textContent)));
+    const after = await p.evaluate(() => ({ foot: getComputedStyle(document.getElementById('composer')).display, box: !!document.querySelector('#panes .sheetAnswer') }));
+    check(typing.foot === 'none' && typing.box && typing.lines === 1 && after.foot !== 'none' && !after.box, `a reply is written in the row, in sight, the note box at the foot put away meanwhile and back once sent (${JSON.stringify({ typing, after })})`);
+    // The note itself, written where the highlight is shown; a draft closed is kept and said.
+    await press(`#panes .sheetRow[data-id="${onA.id}"] .meta .qlink:not(.rowReply)`);
+    await until(() => document.activeElement?.closest?.('.sheetAnswer'));
+    await p.keyboard.type('Its note, added on the sheet');
+    await p.keyboard.press('Escape');
+    await press(`#panes .sheetRow[data-id="${onA.id}"] .rowReply`);
+    await p.keyboard.type('half a reply');
+    await p.keyboard.press('Escape');
+    const draft = await p.evaluate((id) => document.querySelector(`#panes .sheetRow[data-id="${id}"] .rowReply`).textContent, onA.id);
+    await press(`#panes .sheetRow[data-id="${onA.id}"] .meta .qlink:not(.rowReply)`);
+    const back = await p.evaluate(() => document.querySelector('#panes .sheetAnswer textarea').value);
+    await p.keyboard.press('Control+Enter');
+    await until(() => /Its note, added on the sheet/.test(document.querySelector('#panes .sheetRow .sheetText')?.textContent || ''));
+    check(draft === 'reply (draft)' && back === 'Its note, added on the sheet', `a box closed with words in it keeps them as a draft (“${draft}”, “${back}”), and the note is written where the highlight is shown`);
+    // A group, and the memo moved under it.
+    await press('#panes .sheetBar .sheetGroupAdd');
+    await until(() => document.querySelector('#gate input'));
+    await p.fill('#gate input', 'Said aloud');
+    await press('#gate button.main');
+    await until(() => document.querySelector('#panes .sheetGroup[data-group] h2'));
+    await press('#panes .sheetRow.sheetMemo .sheetDots');
+    await until(() => !document.getElementById('itemMenu').hidden);
+    await menuLine('^Move to a group');
+    await until(() => document.querySelector('#gate .sheetSug'));
+    await p.evaluate(() => [...document.querySelectorAll('#gate .sheetSug')].find((b) => /Said aloud/.test(b.textContent)).click());
+    await until(() => document.querySelector('#panes .sheetGroup[data-group] .sheetRow.sheetMemo'));
+    await shot('handpicked-arranged-server-off-phone.png');
+    const laid = await p.evaluate(() => [...document.querySelectorAll('#panes .sheetGroup')].map((g) => [g.querySelector('h2').hidden ? '' : g.querySelector('h2').firstChild.textContent, g.querySelectorAll('.sheetRow').length]));
+    check(JSON.stringify(laid) === JSON.stringify([['', 1], ['Said aloud', 1]]), `a group made with the hub off, the memo moved under it (${JSON.stringify(laid)})`);
+    // Left and opened again, still off: all of it is on this device.
+    await start(SHEET);
+    await until(() => document.querySelector('#panes .sheetGroup[data-group] .sheetRow.sheetMemo') && [...document.querySelectorAll('#panes .sheetReply')].some((d) => /A reply written with the hub off/.test(d.textContent)), null, 20000);
+    check(true, 'opened again with the hub still off: the group, the reply and the note are kept on this device');
+    // The hub back: the sheet as arranged, and the reply, are on it.
+    await startHub();
+    await start(SHEET);
+    let c = null, said = [];
+    for (let i = 0; i < 120 && !(c && said.length === 2); i++) {
+      await p.waitForTimeout(250);
+      c = ((await fetch(base + '/api/config').then((r) => r.json())).collections || []).find((x) => x.name === 'Picked off' && (x.order || []).some((e) => e.heading));
+      said = (await fetch(base + '/api/notes').then((r) => r.json())).filter((n) => /A reply written with the hub off|Its note, added on the sheet/.test(n.text || ''));
+    }
+    check(c && JSON.stringify(c.order) === JSON.stringify([{ id: onA.id }, { heading: 'Said aloud' }, { path: MEMO }]) && said.length === 2 && said.some((n) => n.replyTo === onA.id && n.via?.sheet === made.id), `once the hub is back it has the sheet as arranged and what was written (${JSON.stringify(c?.order)}, ${said.length} notes)`);
+    const cfg = await fetch(base + '/api/config').then((r) => r.json());
+    await json('/api/config', 'PUT', { base: cfg.rev, collections: (cfg.collections || []).filter((x) => x.name !== 'Picked off') });   // as it was
+  } catch (e) { check(false, 'a handpicked sheet with the hub off: ' + e.message.split('\n')[0]); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+  rmSync(join(ws, 'Voice memos'), { recursive: true, force: true });
   writeFileSync(join(ws, 'notes', 'notes.json'), '[]\n');
 }
 // A collection's page with the hub off (14 November 2026): one grid of what is in it, the trail over its title, and as
@@ -5651,6 +5785,8 @@ try {
   if (runs('pinned')) await pinned('[front page kept, as an iPhone] ', IPHONE);
   if (runs('sheets')) await sheetsOff('[sheets] ', null);
   if (runs('sheets')) await sheetsOff('[sheets, as an iPhone] ', IPHONE);
+  if (runs('handpicked')) await handpickedOff('[handpicked] ', null);
+  if (runs('handpicked')) await handpickedOff('[handpicked, as an iPhone] ', IPHONE);
   if (runs('collection')) await collectionOff('[collection] ', null);
   if (runs('collection')) await collectionOff('[collection, as an iPhone] ', IPHONE);
   if (runs('tags')) await tagOrderOff('[tags in order] ', null);

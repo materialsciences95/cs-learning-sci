@@ -42,7 +42,7 @@ import { tintCss, tintTheme, cleanHex, cleanHue, cleanRipple, RIPPLE_PHONE, clea
 import { mergeReg, cleanReg, sameReg, holdsMore, getReg, setReg, favKey, rippleKey, colourOf, favsOf, ripplesOf, regFrom } from './js/looksync.js';
 import { CLIPS_DIR, TYPED_CLIPS_DIR } from './js/kinds.js';
 import { attachTagSuggest, suggestTags } from './js/tagsuggest.js';
-import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf, rowKey, rowDoc, showsNotes, holdsBy, notesRule, sheetToCollection } from './js/sheets.js';
+import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf, rowKey, rowDoc, showsNotes, holdsBy, notesRule, sheetToCollection, arranged as sheetArranged, cleanOrder, entryKey, inOrder, headingsOf, orderAdd, orderTake, orderMove, orderInto, orderRename, orderMoveGroup } from './js/sheets.js';
 
 // The document engine (marginalia-engine), from the path of the version installed: its manifest names the version
 // (sw.js keeps both), so this page never pairs one version's files with another's. Its text anchors and its highlights
@@ -124,7 +124,7 @@ const unreachable = (opts) => Object.assign(new Error('The server is not reachab
 // kept by the hub with the device, so the Move over page can say which devices have not started on it yet. 5: tags that
 // nest, collections as groups of tags, locks on tags and collections, the Move over record. 6 (step 7): a group's notes
 // view (show, notes, group, curated, order, hidden); the hub keeps those as stored for a reader before 6, which drops them.
-const READER_V = 6;
+const READER_V = 7;
 async function call(url, opts = {}) {
   // Known to be out of reach: nothing waits on it. Only the regular look for
   // the server (`probe`) goes out, and everything resumes when that succeeds.
@@ -18286,6 +18286,7 @@ function itemActions(it) {
     }
     { const t = pinTarget(it), on = itemPinned(t); put(on ? 'Unpin from the top of the list' : 'Pin to the top of the list', () => setPinned('pinItems', t, !on)); }
     put('Add to a collection…', () => chooseCollection([target(it.path)], (c) => openDoc(collPath(c.id))));
+    if (it.kind === 'file' && sheetPickable(it.path) && !gateOf(it.path)) put('Add to a sheet…', () => askPickSheet([{ path: it.path }]));   // a voice memo or a clip, shown there as a clip (5 December 2026)
     put('Tag…', () => askTag({ label: refLabel(it.kind === 'book' ? givenName(it.path) : isMedia(it.path) ? showName(it.path) : titleOf(docOf(it.path)) || it.path), target: target(it.path) }));
     if (it.kind === 'file' && typedClip(it.path) && !gateOf(it.path)) put('Edit…', () => openClip({ path: it.path }));   // a clip typed in the hub: its words, in the box that wrote it
     if ((it.kind === 'file' || (it.kind === 'book' && !it.page)) && !isPending(it.path) && !gateOf(it.path)) put('Details…', () => askDetails([it.path]));
@@ -18371,6 +18372,7 @@ function itemActions(it) {
     put('Tag…', () => askTag({ label: noteLabel(n), target: `${target(n.doc)}#note:${n.id}` }));
     if (!isStamp(n) && !n.replyTo) put('Send to Writings…', () => wrSendTo(n));   // with its replies, into a piece, under a heading (wrSendTo)
     put('Add to a collection…', () => chooseCollection([`${target(n.doc)}#note:${n.id}`], (c) => { if (it.el?.closest('#stampFly')) sayHere(`Put in “${c.name}”.`); else openDoc(collPath(c.id)); }));
+    if (!gateOf(n.doc)) put('Add to a sheet…', () => askPickSheet([{ id: n.id }]));   // handpicked (5 December 2026): the passage itself, with what is written on it
     if (isStamp(n)) put('Delete timestamp', () => noteOp({ kind: 'del', id: n.id }), true);
   }
   return out;
@@ -24452,7 +24454,7 @@ function sheetRows(sheet, member = null, memoKey = '') {
     // What else it reads: the places its `where` stands for now (a tag's items change with the tags), the hour for a
     // time ("the last 7 days"), and, for words looked for in clips, how many clips' texts this device has read.
     const where = whereOf(sheet.rule), r = sheet.rule;
-    const key = [notesTick, notes.length, JSON.stringify(r), r.days ? Math.floor(Date.now() / 3600000) : '', r.clips && r.words ? clipTextsTick : ''].join('|'), had = rowsMemo.get(memoKey), locks = lockMark();
+    const key = [notesTick, notes.length, JSON.stringify([r, sheet.order, sheet.hidden, sheet.fill]), r.days ? Math.floor(Date.now() / 3600000) : '', r.clips && r.words ? clipTextsTick : ''].join('|'), had = rowsMemo.get(memoKey), locks = lockMark();
     if (had && had.key === key && had.docs === docs && sameSet(had.members, member?.set) && sameSet(had.where, where) && had.locks === locks && locks !== null) return had.rows;
     const rows = sheetRows(sheet, member);
     rowsMemo.set(memoKey, { key, docs, members: member?.set, where, locks: lockMark(), rows });
@@ -24462,6 +24464,8 @@ function sheetRows(sheet, member = null, memoKey = '') {
   const where = whereOf(sheet.rule);
   const ctx = { now: Date.now(), inWhere: (doc) => where.has(doc) || [...where].some((p) => bookSet.has(p) && inBook(p, doc)) };
   if (member) ctx.member = member;
+  if (sheet.rule.memos) ctx.memos = memoList();
+  if (sheet.order?.length) ctx.file = pickedFile;
   if (sheet.rule.clips) {
     ctx.clips = clipList();
     ctx.clipText = (p) => clipWords.get(p) ?? null;   // its words alone: no front matter, no pictures
@@ -24506,18 +24510,28 @@ const clipList = () => docs.filter((d) => isClip(d.path) && /\.md$/i.test(d.path
 // A clip: one of Focus Aid's, or one typed in the Studio's Ideas (Clips/; 24 November 2026, asked: "Clips are built to
 // have replies etc, link to items and apps, etc, and grow incrementally into becoming real"): the same rows in a
 // sheet's clips, the same "reply" under each.
+// The voice memos there are, as clips that play (5 December 2026, asked: "voice memos should show inline with highlights
+// as clips on sheets"), and a file picked for a sheet by hand (its `order`'s { path }): a sound file a clip that plays,
+// a markdown file a clip of text; nothing for one that is not here, or is locked.
+const isMemo = (p) => typeof p === 'string' && p.startsWith(MEMO_DIR + '/') && isAudio(p);
+const fileRowOf = (d) => ({ path: d.path, title: isAudio(d.path) ? showName(d.path) : titleOf(d) || showName(d.path), ts: (d.changed || 0) * 1000, ...(isAudio(d.path) ? { sound: true } : {}) });
+const memoList = () => docs.filter((d) => isMemo(d.path) && !gateOf(d.path)).map(fileRowOf);
+const pickedFile = (path) => { const d = docOf(path); return d && !gateOf(path) && (isAudio(path) || /\.md$/i.test(path)) ? fileRowOf(d) : null; };
+const sheetPickable = (path) => isMemo(path) || (isClip(path) && /\.md$/i.test(path));   // what a file's menu offers a sheet
 const isClip = (p) => typeof p === 'string' && (p.startsWith(CLIPS_DIR) || (p.startsWith(TYPED_CLIPS_DIR) && /\.md$/i.test(p)));
 // The notes a collection shows (step 7): its notes rule (a sheet's, js/sheets.js notesRule) over what it holds, or, when
 // it holds nothing by its tags, its rule, what was kept or its items, over every document.
 function notesRows(id) {
   const c = collById(id);
   if (!c || c.locked || gateOf(collPath(id))) return [];   // locked: sent shut, holding nothing it could be matched over
-  if (!holdsBy(c)) return sheetRows({ rule: notesRule(c) }, null, 'c:' + id);
+  if (!holdsBy(c)) return sheetRows(sheetOf(c), null, 'c:' + id);
   const m = groupIn(id).members, books = [...m].filter((p) => bookSet.has(p));
   const member = (doc) => m.has(doc) || books.some((b) => inBook(b, doc));
   member.set = m;
-  return sheetRows({ rule: notesRule(c) }, member, 'c:' + id);
+  return sheetRows(sheetOf(c), member, 'c:' + id);
 }
+// A collection's notes view as a sheet (js/sheets.js, matching): its rule, and what was arranged by hand.
+const sheetOf = (c) => ({ rule: notesRule(c), ...(c.curated ? { order: c.order || [], hidden: c.hidden || [], ...(c.fill === false ? { fill: false } : {}) } : {}) });
 // A page of notes, the sheet's or the collection's: what it is called, finds and how it is laid out, and how to change that.
 function noteSource(kind, id) {
   if (kind === 'sheet') {
@@ -24525,7 +24539,9 @@ function noteSource(kind, id) {
     return s && { kind, id, name: s.name, rule: s.rule, group: s.group, rows: () => sheetRows(s, null, 's:' + id), setGroup: (v) => changeSheet(id, { group: v }), via: id };
   }
   const c = collById(id);
-  return c && { kind, id, name: c.name, rule: notesRule(c), group: c.group || 'doc', rows: () => notesRows(id), setGroup: (v) => { c.group = v === 'doc' ? undefined : v; if (!c.group) delete c.group; saveCollections(); }, via: id };
+  return c && { kind, id, name: c.name, rule: notesRule(c), group: c.group || 'doc', rows: () => notesRows(id), via: id,
+    setGroup: (v) => { if (v === 'hand' && !c.curated) Object.assign(c, { curated: true, order: [], hidden: [] }); c.group = v === 'doc' ? undefined : v; if (!c.group) delete c.group; saveCollections(); },
+    hand: !c.locked && c.v === 2, only: !!c.curated && c.fill === false, order: c.curated ? c.order || [] : [] };
 }
 const sheetNames = {
   typeName: (id) => types().find((t) => t.id === id)?.name || id,
@@ -24678,21 +24694,48 @@ function askSheet(id = null, from = null, coll = null) {
     const drawClips = () => clipsB.setAttribute('aria-pressed', String(!!rule.clips));
     clipsB.onclick = () => { if (rule.clips) delete rule.clips; else rule.clips = true; drawClips(); count(); };
     drawClips();
-    clipsRow.append(clipsB);
-    clipsWrap.append(el('h5', '', 'Clips'), clipsRow);
+    // Voice memos as clips that play (5 December 2026): off unless asked, as the clips are.
+    const memosB = el('button', 'tag', 'include voice memos');
+    memosB.type = 'button';
+    memosB.title = 'Show each voice memo it finds among the passages, to play where it is: counted as a bare highlight';
+    const drawMemos = () => memosB.setAttribute('aria-pressed', String(!!rule.memos));
+    memosB.onclick = () => { if (rule.memos) delete rule.memos; else rule.memos = true; drawMemos(); count(); };
+    drawMemos();
+    clipsRow.append(clipsB, memosB);
+    clipsWrap.append(el('h5', '', 'Clips and voice memos'), clipsRow);
+    // Handpicked (5 December 2026): a sheet that holds only what is added to it, its rule finding nothing; ticked, the
+    // rule's parts are put away. A legacy sheet (hub.json's "sheets") has no such choice: it is made a collection first.
+    const onlyRow = el('label', 'checkRow'), onlyBox = el('input'), ruleParts = el('div', 'sheetParts');
+    onlyBox.type = 'checkbox';
+    onlyBox.checked = coll ? !!s.curated && s.fill === false : false;
+    onlyRow.title = 'It holds only what you add to it: “+ add…” on its page, or “Add to a sheet…” in the menu of a highlight, a note, a voice memo or a clip';
+    onlyRow.append(onlyBox, ' handpicked: only what I add to it');
+    const paintOnly = () => { ruleParts.hidden = onlyBox.checked; found.hidden = onlyBox.checked; };
+    onlyBox.onchange = paintOnly;
     go.onclick = () => {
       if (!name.value.trim()) { name.focus(); return; }
       closeGate();
-      if (coll) { const r = validRule(rule); delete r.where; s.name = name.value.trim().slice(0, 100); if (Object.keys(r).length) s.notes = r; else delete s.notes; saveCollections(); }
+      if (coll) {
+        const r = validRule(rule);
+        delete r.where;
+        s.name = name.value.trim().slice(0, 100);
+        if (Object.keys(r).length) s.notes = r; else delete s.notes;
+        if (onlyBox.checked) Object.assign(s, { curated: true, fill: false, order: s.curated ? s.order || [] : [], hidden: s.curated ? s.hidden || [] : [] });
+        else delete s.fill;
+        saveCollections();
+      }
       else if (s) changeSheet(id, { name: name.value, rule });
-      else openDoc(collPath(makeSheet(name.value, rule).id));
+      else openDoc(collPath((onlyBox.checked ? makePickSheet(name.value) : makeSheet(name.value, rule)).id));
     };
     onEnter(name, () => go.click());
     onEnter(words, () => go.click());
     card.append(nameWrap);
-    if (types().length) card.append(chips('Highlight types', rule.types, types().map((t) => [t.id, t.name, t.color])));
+    if (!id) card.append(onlyRow);
+    if (types().length) ruleParts.append(chips('Highlight types', rule.types, types().map((t) => [t.id, t.name, t.color])));
     const whereNow = el('p', 'sub', holdsBy(s) ? 'Where: what it holds (its tags and rules).' : 'Where: everywhere (it holds nothing by a tag or a rule yet).');
-    card.append(chips('Kinds', rule.kinds, [['note', 'with a note'], ['highlight', 'bare highlights']]), coll ? whereNow : whereWrap, whenWrap, wordsWrap, clipsWrap, found, go);
+    ruleParts.append(chips('Kinds', rule.kinds, [['note', 'with a note'], ['highlight', 'bare highlights']]), coll ? whereNow : whereWrap, whenWrap, wordsWrap, clipsWrap);
+    card.append(ruleParts, found, go);
+    paintOnly();
     drawWhere();
     count();
   }, true);
@@ -24706,6 +24749,7 @@ function askSheet(id = null, from = null, coll = null) {
 // answers a note: a sheet only shows what the user made (CLAUDE.md, "Notes"). A press on the words goes to them in
 // their document (followLink: the way back comes here again). Rows are drawn sixty at a time.
 const SHEET_ROWS_AT_ONCE = CARDS_AT_ONCE;
+const sheetRoom = new Map();   // how many rows a sheet's page shows, by pane and sheet, for the visit
 function sheetBody(article, pane, id) {
   const src = noteSource('sheet', id);
   if (src) return notesView(article, pane, src);
@@ -24716,19 +24760,36 @@ function sheetBody(article, pane, id) {
 function notesView(article, pane, src) {
   const rows = src.rows(), all = rows.flatMap((r) => [...(r.note ? [r.note] : []), ...r.replies]);
   article.classList.add('sheetPage');
-  article.append(el('p', 'sub sheetRule', sheetRuleLine(src.rule, sheetNames) + (src.kind === 'collection' ? ' · among what it holds' : '')));
+  article.append(el('p', 'sub sheetRule', src.only ? 'handpicked: only what was added to it' : sheetRuleLine(src.rule, sheetNames) + (src.kind === 'collection' ? ' · among what it holds' : '') + (src.order?.some((x) => x.heading == null) ? ' · and what was added by hand' : '')));
   const bar = el('div', 'listBar sheetBar'), lay = el('div', 'viewAs');
   lay.setAttribute('role', 'group');
   lay.setAttribute('aria-label', 'Laid out by');
-  for (const [v, t] of [['doc', 'by document'], ['type', 'by type'], ['date', 'by date']]) {
+  for (const [v, t] of [...(src.hand ? [['hand', 'arranged']] : []), ['doc', 'by document'], ['type', 'by type'], ['date', 'by date']]) {
     const b = el('button', '', t);
     b.type = 'button';
     b.dataset.lay = v;
+    if (v === 'hand') b.title = 'In your own order, in groups you name';
     b.setAttribute('aria-pressed', src.group === v);
     b.onclick = () => { if (src.group !== v) src.setGroup(v); };
     lay.append(b);
   }
   bar.append(lay, el('small', 'sub sheetCount', `${rows.length} ${rows.length === 1 ? 'passage' : 'passages'}`));
+  // Handpicking (5 December 2026): "+ add…" finds a highlight, a note, a voice memo or a clip to put on it; arranged,
+  // "+ group" names a group to move them under.
+  if (src.hand) {
+    const add = el('button', 'sheetAdd', '+ add…');
+    add.type = 'button';
+    add.title = 'Find a highlight, a note, a voice memo or a clip and put it on this sheet';
+    add.onclick = () => askAddToSheet(src.id);
+    bar.append(add);
+    if (src.group === 'hand') {
+      const grp = el('button', 'sheetGroupAdd', '+ group');
+      grp.type = 'button';
+      grp.title = 'A group with a name of yours, to move passages under';
+      grp.onclick = () => askGroupName('A new group', '', (name) => sheetEdit(src.id, (c) => { c.order = orderAdd(c.order, { heading: name }); }));
+      bar.append(grp);
+    }
+  }
   if (all.length) {
     const out = el('select', 'exportNotes');
     out.title = 'Save what this page shows, oldest first, with the colour legend on top';
@@ -24752,22 +24813,42 @@ function notesView(article, pane, src) {
     article.append(line);
   }
   if (src.rule.clips && src.rule.words && !net.online) article.append(el('p', 'sub', 'The hub is out of reach: the words are looked for in the text of the clips on this device, and in every clip’s title.'));
-  if (!rows.length) { article.append(el('p', 'sub', src.kind === 'sheet' ? 'Nothing found yet. It fills itself as highlights and notes are made; “change what it finds…” below widens it.' : 'No highlight or note on what it holds yet. It fills itself as they are made; “the notes it finds…” below widens it.')); return; }
+  const hiddenN = src.kind === 'collection' ? (collById(src.id)?.curated && collById(src.id).hidden?.length) || 0 : 0;
+  if (hiddenN) {
+    const line = el('p', 'sub sheetKeep', `${hiddenN} taken off this sheet by hand. `), back = el('button', 'qlink', 'put them back');
+    back.onclick = () => sheetEdit(src.id, (c) => { c.hidden = []; });
+    line.append(back);
+    article.append(line);
+  }
+  if (!rows.length && src.only && !headingsOf(src.order).length) { article.append(el('p', 'sub', 'Nothing on it yet. “+ add…” above finds a highlight, a note, a voice memo or a clip; “Add to a sheet…” in a note’s or a memo’s menu puts it here from where it is.')); return; }
+  if (!rows.length && !headingsOf(src.order).length) { article.append(el('p', 'sub', src.kind === 'sheet' ? 'Nothing found yet. It fills itself as highlights and notes are made; “change what it finds…” below widens it.' : 'No highlight or note on what it holds yet. It fills itself as they are made; “the notes it finds…” below widens it.')); return; }
   const docTitle = (p) => { const d = docOf(p); return d ? (isBinary(p) || isMedia(p) ? showName(p) : titleOf(d) || showName(p)) : p.split('/').pop() + ' (not on the hub now)'; };
   const ctx = { docOrder: docs.map((d) => d.path), docTitle, types: types().map((t) => t.id), typeName: sheetNames.typeName,
     dayLabel: (ms) => new Date(ms).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' }) };
   const go = (n, e) => followLink(n.id, { side: !!e && (e.metaKey || e.ctrlKey || e.altKey) });
   const near = clipWatcher();
-  let room = SHEET_ROWS_AT_ONCE, drawn = 0;
+  // How many are drawn is the page's for the visit: a reply or a move draws the page again, and it must not shrink.
+  const roomKey = pane + '|' + src.via;
+  let room = Math.max(SHEET_ROWS_AT_ONCE, sheetRoom.get(roomKey) || 0), drawn = 0;
   const host = el('div', 'sheetRows');
+  const byHand = src.group === 'hand' && src.hand;
   const draw = () => {
     host.replaceChildren();
     drawn = 0;
-    for (const g of sheetGrouped(rows, src.group, ctx)) {
+    for (const g of byHand ? sheetArranged(rows, src.order) : sheetGrouped(rows, src.group, ctx)) {
       if (drawn >= room) break;
       const sec = el('section', 'sheetGroup'), head = el('h2', '', g.label);
+      if (byHand && !g.label) head.hidden = true;
       head.append(el('small', '', ' · ' + g.rows.length));
-      if (src.group === 'doc' && docOf(g.key)) {
+      if (byHand && g.at != null) {   // a group of the user's: its menu (rename, add, move, take the heading away)
+        sec.dataset.group = String(g.at);
+        const more = el('button', 'quiet sheetDots', '⋯');
+        more.type = 'button';
+        more.title = 'This group: rename it, add to it, move it';
+        more.setAttribute('aria-label', `The group “${g.label}”: rename it, add to it, move it`);
+        more.onclick = (e) => { e.stopPropagation(); const r = more.getBoundingClientRect(); showMenu(sheetGroupActs(src, g.at, g.label), r.left, r.bottom + 4, r.top); menuSource(more); };
+        head.append(more);
+      } else if (src.group === 'doc' && docOf(g.key)) {
         head.classList.add('goes');
         head.tabIndex = 0;
         head.setAttribute('role', 'link');
@@ -24776,17 +24857,19 @@ function notesView(article, pane, src) {
         head.onkeydown = (e) => { if (e.key === 'Enter') openDoc(g.key, { pane }); };
       } else if (src.group === 'type' && g.key) head.style.borderLeft = `10px solid ${typeOf(g.key).color}`;
       sec.append(head);
+      if (byHand && g.at != null && !g.rows.length) sec.append(el('p', 'sub sheetEmpty', 'Nothing in this group yet: “Move to a group…” in a passage’s ⋯, or “Add to this group…” in this one’s.'));
       for (const r of g.rows) {
         if (drawn >= room) break;
         drawn++;
         sec.append(r.clip ? clipRow(r, src, near, docTitle) : noteRow(r, src, go, docTitle));
       }
+      if (byHand && g.rest && g.label) sec.classList.add('sheetRest');
       host.append(sec);
     }
     if (drawn < rows.length) {
       const more = el('button', 'qlink kindMore', `show ${Math.min(SHEET_ROWS_AT_ONCE, rows.length - drawn)} more (${rows.length - drawn} left)`);
       more.type = 'button';
-      more.onclick = () => { room += SHEET_ROWS_AT_ONCE; draw(); };
+      more.onclick = () => { room += SHEET_ROWS_AT_ONCE; sheetRoom.set(roomKey, room); draw(); };
       host.append(more);
     }
   };
@@ -24807,6 +24890,8 @@ function noteRow({ note: n, replies }, src, go, docTitle) {
     row.append(q);
   }
   if (n.text) { const t = noteText(n.text, { at: n.id, chain: [n.id] }); t.classList.add('sheetText'); row.append(t); }
+  const from = backLine(n);   // the notes that link to it, as the notes panel shows them
+  if (from) row.append(from);
   sheetReplies(row, replies);
   const meta = el('div', 'meta');
   meta.append(new Date(n.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }));
@@ -24817,7 +24902,16 @@ function noteRow({ note: n, replies }, src, go, docTitle) {
   if (isClip(n.doc) && !there) meta.append(' · its clip is not here');
   if (reach && !n.quote && !timed(n)) { const b = el('button', 'qlink', 'go to it'); b.onclick = (e) => go(n, e); meta.append(' · ', b); }
   if (there && !reach) meta.append(' · not on this device');
-  meta.append(' · ', replyButton(row, { doc: n.doc, replyTo: n.id, heading: n.heading, headingText: n.headingText }, src));
+  const reply = replyButton(row, { doc: n.doc, replyTo: n.id, heading: n.heading, headingText: n.headingText }, src);
+  if (!n.text && !isStamp(n)) {   // a bare highlight: its note written where it is shown
+    const write = el('button', 'qlink', 'add a note');
+    write.type = 'button';
+    write.onclick = () => editInRow(row, n, src);
+    meta.append(' · ', write);
+  }
+  if (boxesOpen.has(src.via + '|edit:' + n.id)) queueMicrotask(() => { if (row.querySelector('.meta')) editInRow(row, n, src, true); });   // drawn again while it was being written
+  meta.append(' · ', reply);
+  meta.prepend(rowDots(row, { note: n, replies }, src, { open: reach ? () => go(n) : null, reply: () => reply.click(), edit: () => editInRow(row, n, src) }));
   row.append(meta);
   return row;
 }
@@ -24839,18 +24933,30 @@ function clipRow({ clip: c, replies }, src, near, docTitle) {
   row.dataset.clip = c.path;
   const head = el('button', 'quote', c.title);
   head.type = 'button';
-  head.title = there ? 'Open this clip' : 'This clip is not on the hub now';
-  head.disabled = !there || (!net.online && !kept.has(c.path));
+  const reach = there && (net.online || onDevice(c.path) || isPending(c.path));
+  head.title = !there ? (c.sound ? 'This voice memo is not on the hub now' : 'This clip is not on the hub now') : c.sound ? 'Open this voice memo in the player' : 'Open this clip';
+  head.disabled = !reach;
   head.onclick = (e) => openDoc(c.path, { side: e.metaKey || e.ctrlKey || e.altKey });
-  const body = el('div', 'sheetClipText');
-  body.append(el('small', 'sub', '…'));
-  row.append(head, body);
-  near(row, c.path, body);
+  row.append(head);
+  if (c.sound) {
+    // A voice memo (5 December 2026): played where it is, as one written into a note is (notePicture): the file's own
+    // bytes, nothing fetched until it is played, from this device's copy when it is kept or still waiting to be sent.
+    row.classList.add('sheetMemo');
+    if (reach) { const sound = notePicture(encPath(c.path), c.title); sound.classList.add('sheetSound'); row.append(sound); }
+    else row.append(el('small', 'sub sheetClipText', there ? 'Not on this device: it plays once the hub answers, or once it is kept here.' : 'Not on the hub now.'));
+  } else {
+    const body = el('div', 'sheetClipText');
+    body.append(el('small', 'sub', '…'));
+    row.append(body);
+    near(row, c.path, body);
+  }
   sheetReplies(row, replies);
   const meta = el('div', 'meta');
-  meta.append('clip · ', new Date(c.ts || Date.now()).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }));
-  if (src.group !== 'doc') meta.append(' · ', docTitle(c.path));
-  meta.append(' · ', replyButton(row, { doc: c.path }, src));
+  meta.append(c.sound ? 'voice memo · ' : 'clip · ', new Date(c.ts || Date.now()).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }));
+  if (src.group !== 'doc' && !c.sound) meta.append(' · ', docTitle(c.path));
+  const reply = replyButton(row, { doc: c.path }, src);
+  meta.append(' · ', reply);
+  meta.prepend(rowDots(row, { clip: c, replies }, src, { open: reach ? () => openDoc(c.path) : null, reply: () => reply.click() }));
   row.append(meta);
   return row;
 }
@@ -24899,47 +25005,260 @@ function clipWatcher() {
 // with the page it was written on (`via`), kept on this device at once and sent through the outbox.
 // What is being written in a reply box, kept while the page is drawn again (a note made elsewhere, the list changed):
 // by the page and the row, so the box opens again with its words, and its focus where it had it.
-const replyDrafts = new Map();
+const replyDrafts = new Map(), boxesOpen = new Set();
 let replyFocus = '';
-function replyButton(row, to, src) {
-  const b = el('button', 'qlink', 'reply'), key = src.via + '|' + (to.replyTo || 'clip:' + to.doc);
-  b.type = 'button';
-  const open = (words = '', focus = true, again = false) => {
-    if (row.querySelector('.sheetAnswer')) { row.querySelector('.sheetAnswer textarea').focus(); return; }
-    const box = el('div', 'sheetAnswer'), text = el('textarea'), send = el('button', 'main', 'Reply'), shut = el('button', 'quiet', 'Cancel');
-    text.rows = 3;
-    text.value = words;
-    text.setAttribute('aria-label', 'Your reply');
-    send.type = shut.type = 'button';
-    const done = () => { replyDrafts.delete(key); if (replyFocus === key) replyFocus = ''; box.remove(); };
-    shut.onclick = done;
-    send.onclick = async () => {
-      const t = text.value.trim();
-      if (!t) { text.focus(); return; }
-      if (gateOf(to.doc)) return;   // locked meanwhile: nothing written there
-      send.disabled = true;
-      const n = makeNote({ ...to, text: t, via: { sheet: src.via } });
-      if (!n.replyTo) delete n.replyTo;
-      done();
-      await noteOp({ kind: 'add', note: n });
-    };
-    replyDrafts.set(key, words);
-    text.addEventListener('input', () => replyDrafts.set(key, text.value));
-    text.addEventListener('focus', () => { replyFocus = key; });
-    text.addEventListener('blur', () => { if (replyFocus === key && box.isConnected) setTimeout(() => { if (document.activeElement !== text && box.isConnected) replyFocus = ''; }); });
-    text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send.click(); } });   // a line break is Enter alone
-    const acts = el('div', 'syncActs');
-    acts.append(send, shut);
-    box.append(text, acts);
-    row.querySelector('.meta')?.before(box);
-    if (focus) text.focus({ preventScroll: again });
+// The one box a row opens, in place, for a reply or for the note itself (5 December 2026, asked: "the reply and opening
+// text box should be less janky on phone and desktop, easier, just inline and on the page"): one line that grows with
+// what is typed, its button beside it, where the row's own words end; nothing opens over the page and nothing else
+// moves but what is under it. Enter is a new line and Ctrl/⌘+Enter sends, as in the note box, with its markdown keys.
+// Closed (× or Escape) with words in it, they are kept for the visit and the row says "draft": nothing typed is lost.
+// `send(text)`: what a press of its button does with the words; the box is closed first.
+function rowBox(row, key, { label, act, words = '', focus = true, again = false, send }) {
+  const had = row.querySelector('.sheetAnswer');
+  if (had) { if (had.dataset.key === key) { had.querySelector('textarea').focus(); return; } had._shut(); }
+  const box = el('div', 'sheetAnswer'), text = el('textarea'), go = el('button', 'main', act), shut = el('button', 'quiet', '×');
+  box.dataset.key = key;
+  text.rows = 1;
+  text.value = words;
+  text.placeholder = label;
+  text.setAttribute('aria-label', label);
+  text.enterKeyHint = 'enter';
+  go.type = shut.type = 'button';
+  go.title = act + ' (Ctrl+Enter, ⌘+Enter on a Mac)';
+  shut.title = 'Close. What is written is kept as a draft while the hub is open.';
+  shut.setAttribute('aria-label', 'Close this box');
+  const fit = () => { text.style.height = 'auto'; text.style.height = Math.min(text.scrollHeight + 2, 320) + 'px'; };
+  const close = (keep) => {
+    boxesOpen.delete(key);
+    if (!keep || !text.value.trim()) replyDrafts.delete(key); else replyDrafts.set(key, text.value);
+    if (replyFocus === key) replyFocus = '';
+    box.remove();
+    row._paintDraft?.();
+    barHook?.();   // the note box is back (index.html: it is put away while a row's box is open), a phone's bar with it
   };
+  box._shut = () => close(true);
+  shut.onclick = () => close(true);
+  go.onclick = () => { const t = text.value.trim(); if (!t) { text.focus(); return; } close(false); send(t); };
+  boxesOpen.add(key);
+  replyDrafts.set(key, words);
+  text.addEventListener('input', () => { replyDrafts.set(key, text.value); fit(); });
+  text.addEventListener('focus', () => { replyFocus = key; });
+  text.addEventListener('blur', () => { if (replyFocus === key && box.isConnected) setTimeout(() => { if (document.activeElement !== text && box.isConnected) replyFocus = ''; }); });
+  text.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); go.click(); }   // a line break is Enter alone
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); row.querySelector('.meta .rowReply')?.focus({ preventScroll: true }); }
+  });
+  markdownKeys(text);
+  box.append(text, go, shut);
+  row.querySelector('.meta')?.before(box);
+  barHook?.();   // the note box at the foot is put away while this one is open: one box to write in, and nothing over it
+  fit();
+  if (focus) { text.focus({ preventScroll: true }); text.setSelectionRange(text.value.length, text.value.length); if (!again) box.scrollIntoView({ block: 'nearest' }); }
+}
+// "reply": the box under the passage; what is written is a note answering it (or, under a clip or a voice memo, a note
+// on its file), with the page it was written on (`via`), kept on this device at once and sent through the outbox.
+// What is being written is kept while the page is drawn again (a note made elsewhere, the list changed): by the page
+// and the row, so the box opens again with its words, and its focus where it had it.
+function replyButton(row, to, src) {
+  const b = el('button', 'qlink rowReply', 'reply'), key = src.via + '|' + (to.replyTo || 'clip:' + to.doc);
+  b.type = 'button';
+  row._paintDraft = () => { b.textContent = replyDrafts.get(key)?.trim() && !boxesOpen.has(key) ? 'reply (draft)' : 'reply'; };
+  const open = (focus = true, again = false) => rowBox(row, key, { label: 'Write a reply', act: 'Reply', words: replyDrafts.get(key) || '', focus, again, send: (t) => {
+    if (gateOf(to.doc)) return;   // locked meanwhile: nothing written there
+    const n = makeNote({ ...to, text: t, via: { sheet: src.via } });
+    if (!n.replyTo) delete n.replyTo;
+    noteOp({ kind: 'add', note: n });
+  } });
   b.onclick = () => open();
-  if (replyDrafts.has(key)) {   // drawn again while a reply was being written: open it again as it was
+  row._paintDraft();
+  if (boxesOpen.has(key)) {   // drawn again while a reply was being written: open it again as it was
     const had = replyFocus === key;
-    queueMicrotask(() => { if (row.querySelector('.meta')) open(replyDrafts.get(key), had, true); });
+    queueMicrotask(() => { if (row.querySelector('.meta')) open(had, true); });
   }
   return b;
+}
+// The note itself written or changed where it is shown: the same box, filled with its words ("Write a note on it" for
+// a bare highlight). Saved as any edit of a note is (noteOp `set`).
+function editInRow(row, n, src, again = false) {
+  const key = src.via + '|edit:' + n.id;
+  rowBox(row, key, { label: n.text ? 'The note' : 'Write a note on this passage', act: 'Save', words: replyDrafts.get(key) ?? n.text ?? '', focus: !again || replyFocus === key, again, send: (t) => {
+    if (gateOf(n.doc) || !notes.some((x) => x.id === n.id)) return;
+    noteOp({ kind: 'set', id: n.id, fields: { text: t } });
+  } });
+}
+
+// ---- a sheet arranged by hand: what was picked for it, and its groups (5 December 2026) ------------------------------
+// Asked: "Need to be able to handpick to add to sheets … and allow linking/backlinking and/or grouping within sheets".
+// A sheet is a collection that shows its notes; picked for it by hand are entries of its `order` (js/sheets.js: a
+// note's id, a clip's or a voice memo's path, a group's heading), kept with the collection on the hub and so the same
+// on every device. Every change goes through sheetEdit: the collection changed here first, kept on this device and
+// sent when the hub answers, as any change to a collection is (saveCollections).
+function sheetEdit(id, change) {
+  const c = collById(id);
+  if (!c || c.locked || c.v !== 2 || gateOf(collPath(id))) return false;
+  if (!c.curated) Object.assign(c, { curated: true, order: [], hidden: [] });
+  change(c);
+  c.order = cleanOrder(c.order);
+  c.hidden = [...new Set(c.hidden || [])];
+  saveCollections();
+  return true;
+}
+const rootNoteId = (id) => { const byId = new Map(notes.map((n) => [n.id, n])); let n = byId.get(id); for (let i = 0; n?.replyTo && byId.has(n.replyTo) && i < 50; i++) n = byId.get(n.replyTo); return n?.id || id; };
+// Put on a sheet: each entry ({ id } | { path }) at the end of the group whose heading is at `under`, else at its end.
+// Says how many were not on it already. One taken off before (hidden) is shown again.
+function sheetPick(id, entries, under = -1) {
+  let added = 0;
+  const shown = new Set(notesRows(id).map(rowKey));
+  sheetEdit(id, (c) => {
+    for (const e of entries) {
+      if (!shown.has(entryKey(e)) || c.hidden.includes(e.id)) added++;
+      c.order = orderAdd(c.order, e, under);
+    }
+    c.hidden = c.hidden.filter((h) => !entries.some((e) => e.id === h));
+    c.ts = Date.now();
+  });
+  return added;
+}
+// A new sheet that holds only what is picked for it.
+function makePickSheet(name) {
+  const c = { id: newCollectionId(), name: name.trim().slice(0, 100), ts: Date.now(), v: 2, tags: [], items: [], show: 'notes', group: 'hand', curated: true, fill: false, order: [], hidden: [] };
+  collections = [...collections, c];
+  saveCollections();
+  return c;
+}
+// The sheets something can be picked for: the collections that show their notes, not locked; the last added to first.
+const pickSheets = () => collections.filter((c) => c.v === 2 && c.show === 'notes' && !c.locked && !gateOf(collPath(c.id))).sort((a, b) => (b.ts || 0) - (a.ts || 0));
+// "Add to a sheet…", from the menu of a highlight, a note, a voice memo or a clip, and of a row of another sheet: a
+// sheet there is in one press (then its group, when it has groups), or a new one by name.
+function askPickSheet(entries) {
+  entries = entries.map((e) => (e.id ? { id: rootNoteId(e.id) } : e));
+  showGate('Add to a sheet', (card) => {
+    card.classList.add('sheetAsk', 'pickSheet');
+    const put = (c, under = -1) => {
+      const n = sheetPick(c.id, entries, under), at = collPath(c.id);
+      closeGate();
+      if (activeDoc() !== at) clipTell(n ? `Added to “${c.name}”.` : `Already on “${c.name}”.`, 'open it', () => openDoc(at));
+    };
+    const list = el('div', 'sheetSugs');
+    for (const c of pickSheets()) {
+      const on = new Set(notesRows(c.id).map(rowKey)), all = entries.every((e) => on.has(entryKey(e))), b = el('button', 'sheetSug', c.name);
+      b.type = 'button';
+      b.append(el('small', '', all ? 'already on it' : c.curated && c.fill === false ? 'handpicked' : 'fills itself'));
+      b.disabled = all;
+      b.onclick = () => {
+        const heads = headingsOf(c.curated ? c.order : []);
+        if (!heads.length) return put(c);
+        const groups = el('div', 'sheetSugs'), none = el('button', 'sheetSug', 'No group');
+        none.type = 'button';
+        none.onclick = () => put(c);
+        groups.append(none, ...heads.map((h) => { const g = el('button', 'sheetSug', h.heading); g.type = 'button'; g.onclick = () => put(c, h.at); return g; }));
+        list.replaceWith(el('h5', '', `In “${c.name}”, under`), groups);
+        newWrap.remove(); make.remove();
+        groups.querySelector('button').focus();
+      };
+      list.append(b);
+    }
+    const [newWrap, name] = field(list.children.length ? 'Or a new sheet, by its name' : 'A new sheet, by its name'), make = el('button', 'main', 'Make it and add');
+    name.maxLength = 100;
+    make.onclick = () => { if (!name.value.trim()) { name.focus(); return; } put(makePickSheet(name.value)); };
+    onEnter(name, () => make.click());
+    card.append(list, newWrap, make);
+  }, true);
+}
+// "+ add…" on a sheet's own page: every highlight, note, voice memo and clip this device knows, the newest first,
+// narrowed by words; a press puts one on the sheet (under the group at `under`), the dialog staying for the next.
+function askAddToSheet(id, under = -1) {
+  const c = collById(id);
+  if (!c) return;
+  showGate(`Add to “${c.name}”`, (card) => {
+    card.classList.add('sheetAsk', 'sheetFind');
+    const box = el('input'), list = el('div', 'sheetSugs'), said = el('p', 'sub sheetFound');
+    box.type = 'search';
+    box.placeholder = 'Find a highlight, a note, a voice memo or a clip';
+    box.setAttribute('aria-label', box.placeholder);
+    box.autocomplete = 'off';
+    const every = [...sheetRows({ rule: { clips: true, memos: true } }, null, 'pick:all')].reverse();
+    const words = (r) => (r.clip ? [r.clip.title, r.clip.sound ? 'voice memo' : 'clip'] : [r.note.quote, r.note.text, r.note.headingText, docName(r.note.doc), ...r.replies.map((x) => x.text)]).join(' ').toLowerCase();
+    const draw = () => {
+      const on = new Set(notesRows(id).map(rowKey)), q = box.value.toLowerCase().split(/\s+/).filter(Boolean);
+      const found = q.length ? every.filter((r) => { const w = words(r); return q.every((x) => w.includes(x)); }) : every;
+      list.replaceChildren(...found.slice(0, 40).map((r) => {
+        const n = r.note, label = (n ? n.text || n.quote || (timed(n) ? atLabel(n.media) : 'a highlight') : r.clip.title).replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\s+/g, ' ').slice(0, 90), b = el('button', 'sheetSug', label);
+        b.type = 'button';
+        const there = on.has(rowKey(r));
+        b.append(el('small', '', there ? 'on this sheet' : n ? `${n.text ? 'note' : timed(n) ? 'moment' : 'highlight'} · ${docName(n.doc)}` : r.clip.sound ? 'voice memo' : 'clip'));
+        b.disabled = there;
+        b.onclick = () => { sheetPick(id, [n ? { id: n.id } : { path: r.clip.path }], under); draw(); box.focus(); };
+        return b;
+      }));
+      said.textContent = !every.length ? 'No highlight, note, voice memo or clip on this device yet.' : !found.length ? 'Nothing found by those words.' : found.length > 40 ? `The first 40 of ${found.length}: more words narrow it.` : '';
+    };
+    box.oninput = draw;
+    card.append(box, said, list);
+    draw();
+  }, true);
+}
+// A group's name, asked in a dialog (a new group, or one renamed).
+function askGroupName(title, was, then) {
+  showGate(title, (card) => {
+    const [wrap, name] = field('Its name'), go = el('button', 'main', was ? 'Rename' : 'Add the group');
+    name.value = was;
+    name.maxLength = 60;
+    go.onclick = () => { const v = name.value.trim(); if (!v) { name.focus(); return; } closeGate(); then(v); };
+    onEnter(name, () => go.click());
+    card.append(wrap, go);
+  }, true);
+}
+// A group's menu, on an arranged sheet (`at`: its heading's place in the order).
+function sheetGroupActs(src, at, label) {
+  const edit = (fn) => () => sheetEdit(src.id, (c) => { c.order = fn(c.order); });
+  const heads = headingsOf(src.order), k = heads.findIndex((h) => h.at === at);
+  return [
+    ['Add to this group…', () => askAddToSheet(src.id, at)],
+    ['Rename…', () => askGroupName(`Rename “${label}”`, label, (name) => edit((o) => orderRename(o, at, name))())],
+    ['Move the group up', k > 0 ? edit((o) => orderMoveGroup(o, at, -1)) : null],
+    ['Move the group down', k >= 0 && k < heads.length - 1 ? edit((o) => orderMoveGroup(o, at, 1)) : null],
+    ['Take the heading away (what is under it stays)', edit((o) => orderRename(o, at, ''))],
+  ];
+}
+// A passage's ⋯ on a sheet: what the line under it does (go to it, reply), the note written where it is, a link to
+// another passage, another sheet, and, on a sheet arranged by hand, its place and its group; last, off this sheet.
+function rowDots(row, r, src, fns) {
+  const b = el('button', 'quiet sheetDots', '⋯');
+  b.type = 'button';
+  b.title = 'More: write on it, link it, add it to a sheet' + (src.hand ? ', move it, take it off this sheet' : '');
+  b.setAttribute('aria-label', b.title);
+  b.onclick = (e) => { e.stopPropagation(); const at = b.getBoundingClientRect(); showMenu(sheetRowActs(row, r, src, fns), at.left, at.bottom + 4, at.top); menuSource(b); };
+  return b;
+}
+function sheetRowActs(row, r, src, fns) {
+  const n = r.note, key = rowKey(r), entry = n ? { id: n.id } : { path: r.clip.path }, acts = [];
+  if (fns.open) acts.push([OPEN, fns.open]);
+  acts.push(['Reply', fns.reply]);
+  if (n && !isStamp(n)) acts.push([n.text ? 'Edit the note' : 'Write a note on it', fns.edit]);
+  if (n) acts.push(['Link to another passage…', () => askLink({ into: n.id, by: row })]);
+  acts.push([src.hand ? 'Add to another sheet…' : 'Add to a sheet…', () => askPickSheet([entry])]);
+  if (!src.hand) return acts;
+  const edit = (fn) => () => sheetEdit(src.id, fn), order = src.order, picked = inOrder(order, key), heads = headingsOf(order);
+  if (src.group === 'hand') {
+    const items = order.filter((x) => x.heading == null), i = items.findIndex((x) => entryKey(x) === key), at = order.findIndex((x) => x.heading == null && entryKey(x) === key);
+    if (picked) acts.push(['Move up', at > 0 ? edit((c) => { c.order = orderMove(c.order, key, -1); }) : null], ['Move down', at < order.length - 1 && (i < items.length - 1 || order.slice(at + 1).some((x) => x.heading != null)) ? edit((c) => { c.order = orderMove(c.order, key, 1); }) : null]);
+    else acts.push(['Place it by hand', edit((c) => { c.order = orderAdd(c.order, entry); })]);
+    if (heads.length) acts.push(['Move to a group…', () => showGate('Move to a group', (card) => {
+      card.classList.add('sheetAsk');
+      const list = el('div', 'sheetSugs');
+      const to = (under) => { closeGate(); sheetEdit(src.id, (c) => { c.order = inOrder(c.order, key) ? orderInto(c.order, key, under) : orderAdd(c.order, entry, under); }); };
+      const none = el('button', 'sheetSug', 'No group');
+      none.type = 'button';
+      none.onclick = () => to(-1);
+      list.append(none, ...heads.map((h) => { const g = el('button', 'sheetSug', h.heading); g.type = 'button'; g.onclick = () => to(h.at); return g; }));
+      card.append(list);
+    }, true)]);
+  }
+  // Off this sheet: what was picked is let go of; what its rule finds is hidden from it (a note; "put them back" over the page).
+  const found = !src.only && (!picked || !!n);
+  if (picked || n) acts.push(['Take off this sheet', edit((c) => { c.order = orderTake(c.order, key); if (n && found && c.fill !== false) c.hidden = [...c.hidden, n.id]; })]);
+  return acts;
 }
 // What is done to a sheet, under its page.
 function sheetActs(id) {
@@ -25011,7 +25330,7 @@ function drawSheets(section) {
   const live = all.filter((s) => !s.curated), curated = all.filter((s) => s.curated);
   if (!all.length) { const none = el('button', 'qlink', 'Highlights and notes from anywhere, on one page. Make the first…'); none.onclick = () => askSheet(); kids.append(none); }
   if (live.length) kind('live', 'Live', 'Filled by a rule: each shows whatever its rule finds now', live);
-  if (curated.length) kind('curated', 'Curated', 'Arranged by hand', curated);
+  if (curated.length) kind('curated', 'Handpicked', 'Arranged by hand: what was added to them, in groups', curated);
   if (sheets.length) {
     const line = el('button', 'qlink', `move ${sheets.length === 1 ? 'the sheet' : `the ${sheets.length} sheets`} into collections…`);
     line.title = 'Each becomes the note view of a collection, its id kept, finding the same notes; nothing about a note changes';
@@ -26899,7 +27218,7 @@ function askLink(ask) {
   if (phone.matches) away();   // the note box in sight, the picker over it
   paintIdle();
   if (ask.into) wrLocal().catch(() => {});   // the pieces, read for the Writings tab
-  (ask.into ? notePicker : picker).open(composerEl);
+  (ask.into ? notePicker : picker).open(ask.by?.isConnected ? ask.by : composerEl);   // `by`: a sheet's row, where the link was asked for
 }
 // Documents, for the picker: this document's headings, then documents (those opened lately first), then folders.
 function documentRows(query) {
@@ -26930,6 +27249,7 @@ async function writeLink(ask, token) {
     renderNotes();
     await loadNotes({ quiet: true });
     notesEl.querySelector(`.note[data-id="${CSS.escape(n.id)}"]`)?.scrollIntoView({ block: 'nearest' });
+    paintIdle();   // the note box as it was: the link was asked for elsewhere (the notes, a sheet's row)
     return;
   }
   const put = putLink(input.value, ask.at ?? input.value.length, ask.len || 0, token);

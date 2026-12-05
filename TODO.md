@@ -56,6 +56,21 @@ Asked: "On home page, under learner server, Collections should be collapsible, a
 - [ ] Seen on the iPhone or any WebKit.
 - [x] The Collections box over the title taken out (asked: "yes remove"): the section under the title shows them.
 
+## Sheets handpicked, voice memos on them, written in place, links and groups (5 December 2026, asked; `REVIEW.md` 261)
+
+Asked: "Need to be able to handpick to add to sheets - voice memos should show inline with highlights as clips on sheets, and the reply and opening text box should be less janky on phone and desktop, easier, just inline and on the page, and allow linking/backlinking and/or grouping within sheets". Built on the plan's step 2 ("Curated", below), on a sheet that is a collection showing its notes (step 7).
+
+- [x] Handpicked: a collection's `order` names notes (`{ id }`) and now files (`{ path }`: a voice memo or a typed clip); `"fill": false` holds only what was picked (`matching` in `hub/js/sheets.js`; `cleanOrder`, `orderAdd`, `orderTake`, `orderMove`, `orderInto`, `orderRename`, `orderMoveGroup`, `arranged`). "Add to a sheet…" in a note's, a highlight's, a memo's and a clip's menu (`askPickSheet`), "+ add…" on the page (`askAddToSheet`), "handpicked: only what I add to it" in the new sheet's dialog (`askSheet`, `makePickSheet`); every change through `sheetEdit` → `saveCollections`.
+- [x] Voice memos as clips that play: picked, or by a rule's `"memos": true` (`memoList`, `pickedFile`; `clipRow`'s `sound`), the player `notePicture`'s.
+- [x] Writing in place: one box in the row for a reply or the note itself (`rowBox`, `replyButton`, `editInRow`), the note box at the foot put away meanwhile (`index.html`, `#work:has(… .sheetAnswer) > #composer`), drafts kept for the visit (`replyDrafts`, `boxesOpen`), how many rows are shown kept for the visit (`sheetRoom`).
+- [x] Links: "Link to another passage…" in a row's ⋯ (`askLink` with `by`, the picker at the row), "↩ linked from" under a row (`backLine`).
+- [x] Groups: the layout "arranged" (`"group": "hand"`), "+ group", a group's ⋯ (`sheetGroupActs`), a row's ⋯ (`rowDots`, `sheetRowActs`: move up, down, to a group, take off).
+- [x] Server: `{ path }`, `fill`, `hand`, `memos` kept; a reader under 7 keeps an arranged view as stored (`READER_PICKS`); `server-cpp/API.md`; contract.
+- [x] Checks: `test:sheets`, `make test` (both profiles), `test:offline` part `handpicked` (server stopped, phone, Chromium and an iPhone's user agent).
+- [ ] Seen on the iPhone and in WebKit (the memo's player in a row, the keyboard over the row's box).
+- [ ] Dragging a passage to its place, beside up / down / "Move to a group…".
+- [ ] A sheet's groups in its export (`exportNotes` still writes the passages oldest first, without the groups).
+
 ## Music its own app; one Music card in the inbox (3 December 2026, asked; `REVIEW.md` 257)
 
 Asked: "Make music its own App, reinforce that, and don't show all every song I add to the hub in the inbox, just show a music card, to link to the music app and indicate its been updated, that's all. I want mostly other file types to show in inbox".
