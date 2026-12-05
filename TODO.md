@@ -1,4 +1,4 @@
-## Your colour, its favourites and its ripples on every device (5 December 2026, asked; `REVIEW.md` 258)
+## Your colour, its favourites and its ripples on every device (5 December 2026, asked; `REVIEW.md` 263)
 
 Asked: "theme color/saved colors and saved ripples etc should save and sync across devices".
 
