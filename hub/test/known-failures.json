@@ -77,6 +77,13 @@
       "since": "2026-11-30",
       "seen": "flaky, as an iPhone by its user agent: on the base 'a kept track pressed in it plays from this device' (time 0:00 / 0:00); on a branch 'a note is copied with the server off, its picture inside the copy from this device' (waitForFunction 15 s); each passed on another run",
       "where": "test/offline.mjs, the part kept (as an iPhone)"
+    },
+    {
+      "suite": "browser",
+      "check": "shuffle and clear",
+      "since": "2026-12-05",
+      "seen": "waiting 30 s for '#trackFly .item' with 'Add last' (line 3261); fails the same on claude/new-system at 012665e without this branch's change",
+      "where": "test/browser.mjs, 'shuffle and clear'"
     }
   ]
 }

@@ -16799,7 +16799,6 @@ function drawKinds(section) {
     kids.append(add);
   });
 }
-const COLLS_LATELY = 6;   // collections on the short home, first ("Collections")
 // The main front page under its own top (21 November 2026, asked: "maybe a short home - I still like the front page
 // general concept - really just the top, I hardly ever scroll down and use the rest of the page - inbox is still
 // useful also"). What the front page says of itself is cut after its first lines, with "more" for the rest; then the
@@ -16858,14 +16857,12 @@ function shortHome(article, pane) {
     det.classList.add('homeInbox');
     box.append(panels([det]));
   }
-  // The collections, the one last added to first, before the Kinds (24 November 2026, asked: "Collections should show
-  // more prominent and first on pages before tags"; they were under the Kinds, as "Lately").
-  const lately = collsByLatest(collections).slice(0, COLLS_LATELY);
-  if (lately.length) {
-    const h = el('h5', 'homeColls', 'Collections');
-    if (collections.length > lately.length) h.append(el('small', '', ` · the ${lately.length} last added to, of ${collections.length}`));
-    box.append(h, sizeSlider(' auto'), panels(lately.map((c) => collectionPanel(pane, c))));   // the slider: for the cards inside a panel opened
-  }
+  // The tags, then the collections, each a section that folds (5 December 2026, asked: "Collections should be
+  // collapsible, actually should be cards grid, not long wide cards stacked, but cards like other items, still
+  // expandable. Also tags above that also collapsible, easy to navigate"; REVIEW.md 259). Until then the collections
+  // were six wide lines one under another, and the tags were not here at all.
+  homeTags(box, pane);
+  homeColls(box, pane);
   // The Kinds: a tile each, to its page.
   const by = kindItems(), kinds = ITEM_KINDS.filter((k) => by.get(k.id).length);
   if (kinds.length) {
@@ -16930,6 +16927,153 @@ function shortHome(article, pane) {
   homeBooks(article, pane);   // the Books gallery, last on the short home (30 November 2026, asked)
   article.append(foot);
   if (state.homeFolders) { addLibrary(article, pane, 'rest'); appendAlike(article, pane); appendBrowse(article, pane, '', frontTile('')); }
+}
+// ---- the short home's Tags and Collections (5 December 2026, asked; REVIEW.md 259) -------------------------------
+// A section of the short home that folds: its heading is the line that folds it, and whether it is shut is kept on
+// this device (`state.homeShut`). What is in it is drawn when it is first open.
+function homeSect(key, label, says, fill) {
+  const det = el('details', 'homeSect'), sum = el('summary'), h = el('h5', '', label);
+  if (says) h.append(el('small', '', says));
+  sum.append(h);
+  det.append(sum);
+  det.dataset.sect = key;
+  const shut = () => !!(state.homeShut || {})[key];
+  let drawn = false;
+  const draw = () => { if (!drawn) { drawn = true; fill(det); } };
+  det.open = !shut();
+  if (det.open) draw();
+  det.ontoggle = () => { if (det.open) draw(); if (det.open === !shut()) return; state.homeShut = { ...(state.homeShut || {}), [key]: !det.open }; save(); };
+  return det;
+}
+// What a card or a tile of a grid opens out to, where it is: a panel the whole width of the grid, under the row the
+// card is in (the grid packs the cards after it into that row: `grid-auto-flow: dense`). One at a time to a card.
+function openUnder(card, panel) {
+  panel.classList.add('under');
+  card.setAttribute('aria-expanded', 'true');
+  card.after(panel);
+}
+function shutUnder(card) {
+  card.setAttribute('aria-expanded', 'false');
+  if (card.nextElementSibling?.classList.contains('under')) card.nextElementSibling.remove();
+}
+const HOME_TAGS = 12, HOME_COLLS = 12;   // tiles and cards shown before "show more"
+let homeTagsRoom = HOME_TAGS, homeCollsRoom = HOME_COLLS, homeTagOpen = '';   // while the reader is open
+// The tags: a tile for each tag at the top (a nested tag is under its first name), #fav first, then from the one last
+// added to; a tile goes to the tag's page, and one with tags under it opens out to them where it is. Past a dozen, a
+// box to find one by a part of its name (every tag, nested ones too) and "show more". Those only Focus Aid's clips
+// give are left to the file list and the search, as there.
+function homeTags(box, pane) {
+  const { general, clips } = tagSplit(tagsShown());
+  if (!general.length) return;
+  const every = byLatestAdded(general), fav = every.find((t) => t.tag === FAV), list = [...(fav ? [fav] : []), ...every.filter((t) => t !== fav)];
+  const roots = new Map();   // the first name, in lower case -> { name, own, kids }
+  for (const t of list) {
+    const name = tagLevels(t.tag)[0], key = name.toLowerCase(), r = roots.get(key) || { name, own: null, kids: [] };
+    if (t.tag.toLowerCase() === key) { r.own = t; r.name = t.tag; } else r.kids.push(t);
+    roots.set(key, r);
+  }
+  const says = ` · ${list.length}, latest first${clips.length ? ` · ${clips.length} more from Focus Aid’s clips, in the file list` : ''}`;
+  box.append(homeSect('tags', 'Tags', says, (det) => {
+    const find = el('input', 'homeTagFind'), tiles = el('div', 'kindTiles tagTiles'), more = el('button', 'qlink kindMore'), none = el('p', 'sub', 'No tag has that in its name.');
+    find.type = 'search';
+    find.placeholder = 'Find a tag…';
+    find.setAttribute('aria-label', 'Find a tag by a part of its name');
+    more.type = 'button';
+    const tile = (tag, name, n, under) => {
+      const b = el('button', 'tagTile');
+      b.type = 'button';
+      b.dataset.chip = tag;
+      b.dataset.path = tagPath(tag);
+      b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">${HASH_SIGN}</svg>`;
+      b.append(el('b', '', name), el('small', '', under ? `${n ? n + ' ' : ''}+${under}` : String(n)));
+      b.title = `#${tag}: ${countOf(n, 'thing')}${under ? `, ${countOf(under, 'tag')} under it` : ''}`;
+      return b;
+    };
+    const go = (tag, e) => openDoc(tagPath(tag), { pane, side: aside(e) });
+    const kidsPanel = (r) => {
+      const p = el('div', 'tagUnder'), row = el('div', 'tags');
+      if (r.own) { const b = el('button', 'tag', `#${r.name} · its own page`); b.type = 'button'; b.dataset.chip = r.own.tag; b.onclick = (e) => go(r.own.tag, e); row.append(b); }
+      for (const t of r.kids) {
+        const b = el('button', 'tag', '#' + t.tag.slice(r.name.length + 1));
+        b.type = 'button';
+        b.dataset.chip = t.tag;
+        b.title = `#${t.tag}: ${countOf(tagCount(t), 'thing')}`;
+        b.append(el('small', '', ' ' + tagCount(t)));
+        b.onclick = (e) => go(t.tag, e);
+        row.append(b);
+      }
+      p.append(row);
+      return p;
+    };
+    const draw = () => {
+      const q = find.value.trim().replace(/^#/, '');
+      tiles.replaceChildren();
+      if (q) {   // every tag whose name has it, nested ones by their whole name
+        const hits = list.filter((t) => tagMatches(t.tag, q));
+        for (const t of hits) { const b = tile(t.tag, t.tag, tagCount(t), 0); b.onclick = (e) => go(t.tag, e); tiles.append(b); }
+        none.hidden = hits.length > 0;
+        more.hidden = true;
+        return;
+      }
+      none.hidden = true;
+      const all = [...roots.values()];
+      for (const r of all.slice(0, homeTagsRoom)) {
+        const b = tile(r.own ? r.own.tag : r.name, r.name, r.own ? tagCount(r.own) : 0, r.kids.length);
+        if (!r.kids.length) b.onclick = (e) => go(r.own.tag, e);
+        else {
+          const key = r.name.toLowerCase();
+          b.setAttribute('aria-expanded', 'false');
+          b.onclick = () => { const was = homeTagOpen === key; for (const o of tiles.querySelectorAll('[aria-expanded="true"]')) shutUnder(o); homeTagOpen = was ? '' : key; if (!was) openUnder(b, kidsPanel(r)); };
+        }
+        tiles.append(b);
+        if (r.kids.length && homeTagOpen === r.name.toLowerCase()) openUnder(b, kidsPanel(r));
+      }
+      const left = all.length - homeTagsRoom;
+      more.hidden = left <= 0;
+      if (left > 0) more.textContent = `show ${Math.min(HOME_TAGS, left)} more (${left} left)`;
+    };
+    find.oninput = draw;
+    more.onclick = () => { homeTagsRoom += HOME_TAGS; draw(); };
+    if (list.length > HOME_TAGS) det.append(find);
+    det.append(tiles, none, more);
+    draw();
+  }));
+}
+// The collections: a grid of the cards every page has (collectionCards), the one last added to first; a card pressed
+// opens out where it is, under its row, to what is in it (collectionPanel: its line says which it is, "open" goes to
+// its page and it shuts there too), and the card's menu begins with "Open" as everywhere.
+function homeColls(box, pane) {
+  const list = collsByLatest(collections);
+  if (!list.length) return;
+  box.append(homeSect('colls', 'Collections', ` · ${list.length}, latest first`, (det) => {
+    const grid = el('div', 'thumbs shelf homeCollGrid'), more = el('button', 'qlink kindMore');
+    more.type = 'button';
+    const panelOf = (card, c) => {
+      const p = collectionPanel(pane, c);   // open already: homeOpen has it
+      p.addEventListener('toggle', () => { if (!p.open) shutUnder(card); });
+      return p;
+    };
+    const draw = () => {
+      const shown = list.slice(0, Math.max(homeCollsRoom, 1 + list.findLastIndex((c) => homeOpen.has('collection:' + c.id))));   // one open is never left out
+      grid.replaceChildren();
+      collectionCards(pane, shown, grid);
+      [...grid.children].forEach((card, i) => {
+        const c = shown[i], key = 'collection:' + c.id;
+        card.setAttribute('aria-expanded', 'false');
+        card.title += ' · press to see what is in it here';
+        const toggle = () => { if (card.getAttribute('aria-expanded') === 'true') { homeOpen.delete(key); shutUnder(card); } else { homeOpen.add(key); openUnder(card, panelOf(card, c)); } };
+        card.onclick = toggle;
+        card.onkeydown = (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === card) { e.preventDefault(); toggle(); } };
+        if (homeOpen.has(key)) openUnder(card, panelOf(card, c));
+      });
+      const left = list.length - shown.length;
+      more.hidden = left <= 0;
+      if (left > 0) more.textContent = `show ${Math.min(HOME_COLLS, left)} more (${left} left)`;
+    };
+    more.onclick = () => { homeCollsRoom += HOME_COLLS; draw(); };
+    det.append(sizeSlider(' auto'), grid, more);   // the slider: for these cards and those inside one opened
+    draw();
+  }));
 }
 // The Books gallery at the foot of the short home (30 November 2026, asked: "On main page add a Book kind gallery, cards
 // in order of latest read/accessed, tags and collections get cards in the same grid as individual books"; "Books
@@ -17915,7 +18059,7 @@ const fileSize = (n) => (n < 1024 ? n + ' B' : n < 1 << 20 ? Math.max(1, Math.ro
 // or card pointed at, the context menu on a computer, or a long press on a touch screen. What each action does is the
 // reader's own (keepCopy, dropCopy, keepFolder, dropFolder, chooseCollection, startPick, openDoc, openOut), so the
 // buttons that were there before do the same as the menu.
-const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.tagbox .tick[data-target], .latest.collbox .tick[data-path], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree summary[data-colls], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], table.files tr[data-folder], table.files tr[data-chip], .thumb[data-chip], details.inboxFolder > summary[data-chip], #found .hit[data-path], #seekNow .hit[data-path], .clipLines .clipRow[data-path], #notes .note[data-id], #stampFly .sline[data-id], .tab[title], .tag[data-chip]';
+const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.tagbox .tick[data-target], .latest.collbox .tick[data-path], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree summary[data-colls], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], table.files tr[data-folder], table.files tr[data-chip], .thumb[data-chip], details.inboxFolder > summary[data-chip], #found .hit[data-path], #seekNow .hit[data-path], .tagTile[data-chip], .clipLines .clipRow[data-path], #notes .note[data-id], #stampFly .sline[data-id], .tab[title], .tag[data-chip]';
 // What an element on the page stands for: { kind: 'file' | 'book' | 'folder' | 'collection' | 'note', path | id }.
 function itemOf(node) {
   const e = node.closest?.(ITEM_TARGETS);
@@ -28058,6 +28202,8 @@ function chooseFrontPics() {
     paint();
   }, true);
 }
+const FRONT_TAGS = 18, FRONT_TAG_LINES = 8;   // the front page's Tags box: marks before "more…", lines of a tag before "show more"
+let frontTagsWhole = false;   // every mark shown, while the reader is open
 const LATEST_OPEN = { where: true, recent: true, colls: true, tags: false };
 function latestBox(box, id, label, count, rows) {
   const open = { ...LATEST_OPEN, ...(state.latestOpen || {}) }[id];
@@ -28114,50 +28260,90 @@ function renderLatest() {
   // Beside them, the tags (asked: in the place #fav had): every tag a mark, #fav first, then from the tag last added to
   // (tagLatest; 19 November 2026, asked, as in the file list); pressing one lists what is under it (its picture, its
   // name, keep and →), pressing it again puts the list away. The mark open is kept.
+  // Since 5 December 2026 (asked: "The quick tag viewer at the top of the home page should also be easier to view, its
+  // janky rn"; REVIEW.md 259) a press changes nothing but the list under the marks. Before, the whole box was drawn
+  // again and the marks went from a cloud to one line scrolled sideways, so the mark pressed left the finger (84 px up
+  // on a phone), a long name took the whole line and hid the others, and the box held three things that scrolled: the
+  // marks, the list, and the page round them. Now the marks stay where they are, a dozen and a half with "more" for
+  // the rest, a long name cut in its middle (whole in its title and over the list); the list is its first lines with
+  // "show more", and nothing in the box scrolls by itself.
   for (const box of document.querySelectorAll('.latest.tagbox')) {
     const every = byLatestAdded(tagsShown());
     box.hidden = !every.length;
     if (!every.length) continue;
     const fav = every.find((x) => x.tag === FAV), marks = [...(fav ? [fav] : []), ...every.filter((x) => x !== fav)];
     const chips = el('div', 'chips'), listing = el('div', 'listing');
-    const open = marks.find((x) => x.tag === state.frontTag) ? state.frontTag : null;
-    for (const t of marks) {
-      const c = el('button', '', '#' + t.tag);
-      c.type = 'button';
-      c.dataset.tag = t.tag;
-      c.setAttribute('aria-pressed', t.tag === open);
-      c.append(el('small', '', ' ' + tagCount(t)));
-      c.onclick = () => { forgetTagScrolls('front'); state.frontTag = t.tag === open ? null : t.tag; save(); renderLatest(); };
-      chips.append(c);
-    }
-    const t = marks.find((x) => x.tag === open);
-    if (t) {
-      const g = t.group || t, items = el('div', 'tag-items'), pressed = [...chips.children].find((c) => c.dataset.tag === open);
-      // As in the file list (holdTagScroll): the marks on one line, the list under them scrolled by itself, its foot under it.
-      chips.classList.add('one-row');
-      holdTagScroll(chips, `front|marks|${g.tag}`, 'scrollLeft', () => showMark(chips, pressed));
+    if (!marks.find((x) => x.tag === state.frontTag)) state.frontTag = null;
+    let lines = FRONT_TAG_LINES;
+    const short = (name) => (name.length > 30 ? name.slice(0, 13) + '…' + name.slice(-14) : name);
+    const fillList = () => {
+      const t = marks.find((x) => x.tag === state.frontTag);
+      listing.replaceChildren();
+      if (!t) return;
+      const g = t.group || t, items = el('div', 'tag-items'), head = el('div', 'tagHead'), shut = el('button', 'qlink', '×');
+      head.append(el('b', '', '#' + g.tag), el('small', '', countOf(tagCount(t), 'thing')), shut);
+      shut.type = 'button';
+      shut.title = 'Put this list away';
+      shut.setAttribute('aria-label', shut.title);
+      shut.onclick = () => press(t.tag);
       items.setAttribute('role', 'group');
       items.setAttribute('aria-label', `What is under #${g.tag}`);
-      holdTagScroll(items, `front|items|${g.tag}`, 'scrollTop');
       const row = (item, label, tag) => {
         const r = el('div', 'tick tagged'), acts = el('span', 'acts');
         r.tabIndex = 0;
         r.setAttribute('role', 'button');
         Object.assign(r.dataset, { target: item.target, label: item.label || '' }, tag ? { tag } : {});
-        acts.append(...tagLineButtons(item, renderLatest));
+        acts.append(...tagLineButtons(item, fillList));
         r.append(targetThumb(item.target), el('div', 'said', label), acts);
         r.onclick = (e) => openRef(item.target, e.metaKey || e.ctrlKey || e.altKey);
         return r;
       };
       const shown = [...g.items].reverse().filter((item) => { try { return !gateOf(decodeURIComponent(item.target.split('#')[0])); } catch { return true; } });
-      items.append(...shown.map((item) => row(item, shownLabel(item), g.tag)), ...(t.files || []).map((p) => row({ target: encPath(p) }, titleOf(docOf(p)))));
+      const all = [...shown.map((item) => () => row(item, shownLabel(item) || titleOf(docOf(targetPath(item.target))) || item.target, g.tag)), ...(t.files || []).map((p) => () => row({ target: encPath(p) }, titleOf(docOf(p))))];
+      items.append(...all.slice(0, lines).map((make) => make()));
+      listing.append(head);
       if (items.children.length) listing.append(items);
-      const page = el('button', 'qlink', `#${g.tag}'s page`), more = tagAddBtn(g.tag, 'qlink', '+ add…');
+      const page = el('button', 'qlink', `#${g.tag}'s page`), add = tagAddBtn(g.tag, 'qlink', '+ add…'), foot = el('div', 'foot');
       page.onclick = () => openDoc(tagPath(g.tag));
-      const foot = el('div', 'foot');
-      foot.append(page, ' ', more);
+      if (all.length > lines) {
+        const more = el('button', 'qlink tagMoreLines', `show ${Math.min(FRONT_TAG_LINES, all.length - lines)} more (${all.length - lines} left)`);
+        more.type = 'button';
+        more.onclick = () => { lines += FRONT_TAG_LINES; fillList(); };
+        foot.append(more, ' ');
+      }
+      foot.append(page, ' ', add);
       listing.append(foot);
-    }
+    };
+    const press = (tag) => {
+      state.frontTag = tag === state.frontTag ? null : tag;
+      lines = FRONT_TAG_LINES;
+      save();
+      for (const c of chips.querySelectorAll('button[data-tag]')) c.setAttribute('aria-pressed', c.dataset.tag === state.frontTag);
+      fillList();
+    };
+    const drawMarks = () => {
+      const at = marks.findIndex((x) => x.tag === state.frontTag), room = frontTagsWhole ? marks.length : Math.max(FRONT_TAGS, at + 1);   // the one open is never left out
+      chips.replaceChildren();
+      for (const t of marks.slice(0, room)) {
+        const c = el('button', '', '#' + short(t.tag));
+        c.type = 'button';
+        c.dataset.tag = t.tag;
+        c.title = `#${t.tag} · ${countOf(tagCount(t), 'thing')}`;
+        c.setAttribute('aria-pressed', t.tag === state.frontTag);
+        c.append(el('small', '', ' ' + tagCount(t)));
+        c.onclick = () => press(t.tag);
+        chips.append(c);
+      }
+      if (marks.length > FRONT_TAGS) {
+        const more = el('button', 'qlink tagMoreMarks', frontTagsWhole ? 'fewer' : `${marks.length - room} more…`);
+        more.type = 'button';
+        more.setAttribute('aria-expanded', frontTagsWhole);
+        more.onclick = () => { frontTagsWhole = !frontTagsWhole; drawMarks(); };
+        if (frontTagsWhole || marks.length > room) chips.append(more);
+      }
+    };
+    drawMarks();
+    fillList();
     latestBox(box, 'tags', 'Tags', marks.length, [chips, listing]);
   }
 }

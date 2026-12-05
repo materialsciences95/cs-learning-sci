@@ -1,3 +1,15 @@
+## The short home's Tags and Collections fold; the Tags box holds still (5 December 2026, asked; `REVIEW.md` 259)
+
+Asked: "On home page, under learner server, Collections should be collapsible, actually should be cards grid, not long wide cards stacked, but cards like other items, still expandable. Also tags above that also collapsible, easy to navigate. The quick tag viewer at the top of the home page should also be easier to view, its janky rn. investigate". What was found is in `REVIEW.md` 259.
+
+- [x] The front page's Tags box (`renderLatest`): a press changes only the list under the marks; 18 marks then "more…"; a long name cut in its middle; a tag's first 8 lines then "show more"; nothing in it scrolls by itself; the tag's whole name and × over its list.
+- [x] "Tags" over "Collections" under the title, each folded by its heading, kept on the device (`homeSect`, `state.homeShut`).
+- [x] Tags as tiles by first name, nested ones opened under their row, "Find a tag…" and "show more" past 12 (`homeTags`).
+- [x] Collections as the cards every page has, in rows; a card opens out under its row to what the panel showed (`homeColls`, `openUnder`, `collectionPanel`).
+- [x] Checks: `test:offline` part `kinds`, the browser suite's "a tag’s list scrolls by itself", `test:scale`; seen with the hub's process stopped at a phone's size and a computer's (pictures: `docs/ux-context/home-tags-collections/`).
+- [ ] Seen on the iPhone or any WebKit.
+- [ ] Open, the user's to say: the Collections box at the top of the front page repeats the section under the title, and scrolls inside the page; take it out, or keep it closed until pressed.
+
 ## Music its own app; one Music card in the inbox (3 December 2026, asked; `REVIEW.md` 257)
 
 Asked: "Make music its own App, reinforce that, and don't show all every song I add to the hub in the inbox, just show a music card, to link to the music app and indicate its been updated, that's all. I want mostly other file types to show in inbox".
