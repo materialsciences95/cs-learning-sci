@@ -101,6 +101,8 @@ jobs:
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/keys.mjs
       - name: Your colour (hub/js/tint.js), a theme from one colour, every token at its bar on every colour the paper moves through
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/tint.mjs
+      - name: Your colour on every device (hub/js/looksync.js), the register two devices bring together
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/looksync.mjs
       - name: Tags (hub/js/tags.js), nested names and the records that carry a rename or a removal across
         run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON hub/test/tags.mjs
       - name: Tags offered as one types (hub/js/tagsuggest.js), matched folded, the best first
@@ -125,6 +127,8 @@ jobs:
         run: node hub/test/scale.mjs
       - name: The bar at the foot of a phone's document (seatLow in hub/app.js, body.barLow)
         run: node hub/test/phonebar.mjs
+      - name: What is held at a bar's end covers what scrolls under it (the tab bar's ends, the phone's note box)
+        run: node hub/test/held.mjs
       - name: Controls where they belong (refresh, crossfade, the phone's bar and its tabs, full screen off by default)
         run: node hub/test/controls.mjs
       - name: Margins on a page of things (the Music page, the inbox, home), a computer's and a phone's own

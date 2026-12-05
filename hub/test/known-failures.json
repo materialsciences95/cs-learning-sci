@@ -2,6 +2,34 @@
   "about": "Checks that fail on claude/new-system before any change, so a thread does not look into them again. test:changed reports them as 'known' and does not count them. Add one only after running it on the base (CLAUDE.md, 'Checks: only what a change needs'); whoever fixes one takes it out. suite: browser (check = its name), offline (check = the part), playback, versions, clips or apps (check = the suite).",
   "known": [
     {
+      "suite": "browser",
+      "check": "full storage",
+      "since": "2026-12-05",
+      "seen": "'a note made with the small store full survives a reload and is sent' fails when run after storage, starts, file list and search to get around (and so in the whole suite), on the base (012665e) too, twice of twice; passes run alone",
+      "where": "test/browser.mjs"
+    },
+    {
+      "suite": "browser",
+      "check": "way up",
+      "since": "2026-12-05",
+      "seen": "'list: over a document's title, the folders it is in, adding no words to it' fails in the whole suite on the base (012665e) too; passes run alone",
+      "where": "test/browser.mjs"
+    },
+    {
+      "suite": "browser",
+      "check": "HEIC photos added",
+      "since": "2026-12-05",
+      "seen": "fails in the whole suite on the base (012665e) too; passes run alone",
+      "where": "test/browser.mjs"
+    },
+    {
+      "suite": "browser",
+      "check": "shuffle and clear",
+      "since": "2026-12-05",
+      "seen": "locator.click: Timeout 30000ms exceeded, waiting for #trackFly .item with 'Add last'; fails run alone on the base (012665e) too",
+      "where": "test/browser.mjs, line 3261"
+    },
+    {
       "suite": "offline",
       "check": "chooser",
       "since": "2026-12-02",
@@ -77,6 +105,20 @@
       "since": "2026-11-30",
       "seen": "flaky, as an iPhone by its user agent: on the base 'a kept track pressed in it plays from this device' (time 0:00 / 0:00); on a branch 'a note is copied with the server off, its picture inside the copy from this device' (waitForFunction 15 s); each passed on another run",
       "where": "test/offline.mjs, the part kept (as an iPhone)"
+    },
+    {
+      "suite": "offline",
+      "check": "kept",
+      "since": "2026-12-05",
+      "seen": "a sound file beside a picture keeps the sign of its kind ({\"card\":false,\"sign\":false,\"img\":false}), as a computer and as an iPhone: the check looks for kept/quiet.wav's card on the inbox's page, where no song is since Music became its own app (REVIEW.md 257); fails run alone on the base (012665e) too",
+      "where": "test/offline.mjs, after the timestamps' checks (the inbox's page)"
+    },
+    {
+      "suite": "offline",
+      "check": "way",
+      "since": "2026-12-05",
+      "seen": "[the way back] two pages on by their links: the way back over the title, its last step where back goes (Learner-servr › way; Back to Beta …); then 'back pressed: one step shorter' and a 20 s wait (as a computer and as an iPhone); fails run alone on the base (012665e) too: the line over a title is the page's place (parentSteps), not the back trail the part expects",
+      "where": "test/offline.mjs, wayOff"
     }
   ]
 }

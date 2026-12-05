@@ -442,7 +442,11 @@ run() { # run <port> <root> <log>: the request script
   # A reader of steps 3 to 6 (X-Hub-Reader under 6) sends the group with "v": 2 and without what step 7 added: kept as
   # stored. From the reader of step 7 on (6), a group sent without them has none.
   req "notes view: a reader before step 7 keeps it" body -X PUT "${J[@]}" -H 'X-Hub-Reader: 5' -d '{"base":1000000,"collections":[{"id":"s1","name":"Renamed by a reader of step 6","v":2,"tags":[],"items":[]}]}' "$B/api/config"
-  req "notes view: taken off by the reader that knows it" body -X PUT "${J[@]}" -H 'X-Hub-Reader: 6' -d '{"base":1000000,"collections":[{"id":"s1","name":"Items alone","v":2,"tags":[],"items":[]}]}' "$B/api/config"
+  # Arranged by hand (5 December 2026): a file picked for it ("path"), "fill": false (only what was picked), the layout
+  # "hand" and a notes rule's "memos" are kept; a reader before 7, which drops those, keeps a view arranged by hand as stored.
+  req "notes view: arranged by hand" body -X PUT "${J[@]}" -H 'X-Hub-Reader: 7' -d '{"base":1000000,"collections":[{"id":"s1","name":"Picked","v":2,"tags":[],"show":"notes","notes":{"memos":true},"group":"hand","curated":true,"fill":false,"order":[{"heading":"First"},{"id":"n1"},{"path":"Voice memos/one.m4a"},{"path":"bad\u0007"},{"path":""}],"hidden":[],"items":[]}]}' "$B/api/config"
+  req "notes view: a reader before picks keeps one arranged by hand" body -X PUT "${J[@]}" -H 'X-Hub-Reader: 6' -d '{"base":1000000,"collections":[{"id":"s1","name":"Renamed by a reader of step 7","v":2,"tags":[],"show":"notes","curated":true,"order":[{"id":"n1"}],"hidden":[],"items":[]}]}' "$B/api/config"
+  req "notes view: taken off by the reader that knows it" body -X PUT "${J[@]}" -H 'X-Hub-Reader: 7' -d '{"base":1000000,"collections":[{"id":"s1","name":"Items alone","v":2,"tags":[],"items":[]}]}' "$B/api/config"
   # Back to the collections set above, for what follows.
   req "collections as before" status-only -X PUT "${J[@]}" -d '{"base":1000000,"collections":[{"id":"c1","name":" Maths ","ts":3,"items":[{"target":"a/1-doc.md","ts":4},{"target":"b/"},{"target":"#t1"},{"target":"collection:c2"}]},{"id":"c2","name":"Inside","parent":"c1","items":[]},{"id":"c3","name":"Orphan","items":[]},{"id":"c4","name":"Self","items":[]},{"id":"c5","name":"Loop a","items":[]},{"id":"c6","name":"Loop b","parent":"c5","items":[]},{"id":"c8","name":"No items"}]}' "$B/api/config"
   # The collections one at a time (the sync dialog, ORGANIZATION.md, Section 10, 6½): each keeps the rev it was last
@@ -476,6 +480,10 @@ run() { # run <port> <root> <log>: the request script
   # Thumbnails hidden: cleaned and bounded, the later of a target seen twice kept; an empty list takes the key away.
   req "set thumbs off"        body -X PUT "${J[@]}" -d '{"thumbsOff":[{"target":"a/1-doc.md","ts":5,"off":true},{"target":"b/","ts":2,"off":false},{"target":"a/1-doc.md","ts":3,"off":false},{"target":"bad\u0007","ts":1,"off":true},{"target":"x.mp3","off":"yes"},{"ts":1,"off":true},{"target":"c.md","off":true}]}' "$B/api/config"
   req "clear thumbs off"      body -X PUT "${J[@]}" -d '{"thumbsOff":[]}' "$B/api/config"
+  req "own look: set"         body -X PUT "${J[@]}" -d '{"ownLook":[{"k":"colour","v":"ffd6a5","ts":10},{"k":"fav:ffd6a5","v":"1","ts":10},{"k":"Bad Key","v":"x","ts":1},{"k":"fx","v":"a b","ts":1},{"k":"ripple:z","v":"1000","ts":-1}]}' "$B/api/config"
+  req "own look: merged"      body -X PUT "${J[@]}" -d '{"ownLook":[{"k":"colour","v":"000000","ts":5},{"k":"fav:ffd6a5","v":"","ts":20},{"k":"fx","v":"pop-h210-r9ix2k","ts":7},{"k":"ripple:9ix2k","v":"1764000000000","ts":7}]}' "$B/api/config"
+  req "own look: a tie"       body -X PUT "${J[@]}" -d '{"ownLook":[{"k":"colour","v":"aaaaaa","ts":10},{"k":"fx","v":"none","ts":7}]}' "$B/api/config"
+  req "own look: empty sent"  body -X PUT "${J[@]}" -d '{"ownLook":[]}' "$B/api/config"
   # A folder's picture chosen: cleaned and bounded (a folder ends in "/", a pick is "", "*" or a file inside it), the later
   # of a folder seen twice kept; an empty list takes the key away.
   req "set folder pics"       body -X PUT "${J[@]}" -d '{"folderPics":[{"folder":"a/","pick":"a/1-doc.md","ts":5},{"folder":"b/","pick":"*","ts":2},{"folder":"a/","pick":"","ts":3},{"folder":"c/","pick":"d/x.png","ts":1},{"folder":"c","pick":"","ts":1},{"folder":"e/","pick":"e/sub/","ts":1},{"folder":"bad\u0007/","pick":"","ts":1},{"folder":"f/","pick":7},{"folder":"g/","pick":""}]}' "$B/api/config"

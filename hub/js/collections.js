@@ -23,7 +23,7 @@
 // This file knows nothing of the page: what a target leads to is the caller's to say (`expand`), so these can be
 // checked in Node (test/collections.mjs) and used by the reader (app.js) alike.
 
-import { validRule as noteRule } from './sheets.js';
+import { validRule as noteRule, cleanOrder } from './sheets.js';
 import { validRule, isEmpty, allHold, caughtBy } from './rules.js';
 import { cleanName } from './tags.js';
 
@@ -60,11 +60,14 @@ function groupFields(c) {
   const notes = noteRule(c.notes);
   delete notes.where;
   if (Object.keys(notes).length) out.notes = notes;
-  if (c.group === 'type' || c.group === 'date') out.group = c.group;
+  if (c.group === 'type' || c.group === 'date' || c.group === 'hand') out.group = c.group;
+  // Arranged by hand (5 December 2026): `order` also names files picked for it ({ path }: a clip, a voice memo), and
+  // `fill: false` is one that holds only what was picked (js/sheets.js, matching).
   if (c.curated === true) {
     out.curated = true;
-    out.order = (Array.isArray(c.order) ? c.order : []).map((x) => (x && typeof x.id === 'string' && ID.test(x.id) ? { id: x.id } : x && typeof x.heading === 'string' && x.heading ? { heading: x.heading } : null)).filter(Boolean);
+    out.order = cleanOrder(c.order);
     out.hidden = Array.isArray(c.hidden) ? [...new Set(c.hidden.filter((x) => typeof x === 'string' && ID.test(x)))] : [];
+    if (c.fill === false) out.fill = false;
   }
   return out;
 }

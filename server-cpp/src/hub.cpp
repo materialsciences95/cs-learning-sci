@@ -1434,6 +1434,7 @@ static cJSON *clean_rule(const cJSON *rule, bool notes) {
   }
   if (!notes && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(rule, "untagged"))) cJSON_AddBoolToObject(r, "untagged", true);
   if (notes && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(rule, "clips"))) cJSON_AddBoolToObject(r, "clips", true);   // Focus Aid's clips shown as passages (step 7)
+  if (notes && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(rule, "memos"))) cJSON_AddBoolToObject(r, "memos", true);   // voice memos shown as passages that play (5 December 2026)
   const cJSON *days = cJSON_GetObjectItemCaseSensitive(rule, "days"), *since = cJSON_GetObjectItemCaseSensitive(rule, "since"), *words = cJSON_GetObjectItemCaseSensitive(rule, "words");
   if (cJSON_IsNumber(days) && days->valuedouble >= 1 && days->valuedouble <= 36500) cJSON_AddNumberToObject(r, "days", static_cast<double>(static_cast<long>(days->valuedouble)));
   else if (cJSON_IsNumber(since) && since->valuedouble >= 0) cJSON_AddNumberToObject(r, "since", since->valuedouble);
@@ -4395,6 +4396,7 @@ static int reader_of(const http::Request &req) {
   return std::stoi(rv);
 }
 static constexpr int READER_NOTES = 6;   // the first reader that writes a group's notes view (ORGANIZATION.md, step 7)
+static constexpr int READER_PICKS = 7;   // the first that arranges one by hand: files in its "order", "fill", the layout "hand" (5 December 2026)
 static cJSON *clean_collection(const cJSON *c, const std::map<string, const cJSON *> &stored_groups, int &all_items, int reader = READER_NOTES) {
   const cJSON *id = cJSON_GetObjectItemCaseSensitive(c, "id"), *name = cJSON_GetObjectItemCaseSensitive(c, "name"), *parent = cJSON_GetObjectItemCaseSensitive(c, "parent");
   const cJSON *ts = cJSON_GetObjectItemCaseSensitive(c, "ts"), *items = cJSON_GetObjectItemCaseSensitive(c, "items");
@@ -4441,21 +4443,29 @@ static cJSON *clean_collection(const cJSON *c, const std::map<string, const cJSO
     // notes), "group" ("type" or "date"; left out for by document), and a sheet's hand arrangement, "curated" with
     // "order" ([{ "id" } | { "heading" }]) and "hidden" (note ids), counted with the items.
     // From a reader that does not know them (before 6), as the hub has them for this group, if it has it.
-    const cJSON *nv = reader < READER_NOTES && sg != stored_groups.end() && from == c ? sg->second : from;
+    // From a reader before 7, a view the hub has as arranged by hand is kept as stored too: that reader drops the files
+    // picked for it, "fill" and the layout "hand" when it writes the group back (5 December 2026).
+    const bool has_stored = sg != stored_groups.end() && from == c;
+    const bool by_hand = has_stored && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(sg->second, "curated"));
+    const cJSON *nv = has_stored && (reader < READER_NOTES || (reader < READER_PICKS && by_hand)) ? sg->second : from;
     const string show = str_of(nv, "show"), lay = str_of(nv, "group");
     if (show == "notes" || show == "both") cJSON_AddStringToObject(o, "show", show.c_str());
     cJSON *nr = clean_rule(cJSON_GetObjectItemCaseSensitive(nv, "notes"), true);
     if (cJSON_GetArraySize(nr)) cJSON_AddItemToObject(o, "notes", nr); else cJSON_Delete(nr);
-    if (lay == "type" || lay == "date") cJSON_AddStringToObject(o, "group", lay.c_str());
+    if (lay == "type" || lay == "date" || lay == "hand") cJSON_AddStringToObject(o, "group", lay.c_str());
     if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(nv, "curated"))) {
       cJSON_AddBoolToObject(o, "curated", true);
       cJSON *order = cJSON_CreateArray(), *hidden = cJSON_CreateArray();
       const cJSON *x;
       cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(nv, "order")) {
-        const cJSON *nid = cJSON_GetObjectItemCaseSensitive(x, "id"), *head = cJSON_GetObjectItemCaseSensitive(x, "heading");
-        if (all_items >= COLL_ITEMS_ALL || (!coll_id(nid) && !coll_plain(head, 200))) continue;
+        // A note's id, a file's path (a clip or a voice memo picked for it: text, never opened or checked here), or a
+        // group's heading: the first of them it has.
+        const cJSON *nid = cJSON_GetObjectItemCaseSensitive(x, "id"), *path = cJSON_GetObjectItemCaseSensitive(x, "path"), *head = cJSON_GetObjectItemCaseSensitive(x, "heading");
+        if (all_items >= COLL_ITEMS_ALL || (!coll_id(nid) && !coll_plain(path, 1000) && !coll_plain(head, 200))) continue;
         cJSON *y = cJSON_CreateObject();
-        if (coll_id(nid)) cJSON_AddStringToObject(y, "id", nid->valuestring); else cJSON_AddStringToObject(y, "heading", head->valuestring);
+        if (coll_id(nid)) cJSON_AddStringToObject(y, "id", nid->valuestring);
+        else if (coll_plain(path, 1000)) cJSON_AddStringToObject(y, "path", path->valuestring);
+        else cJSON_AddStringToObject(y, "heading", head->valuestring);
         cJSON_AddItemToArray(order, y);
         all_items++;
       }
@@ -4467,6 +4477,7 @@ static cJSON *clean_collection(const cJSON *c, const std::map<string, const cJSO
       }
       cJSON_AddItemToObject(o, "order", order);
       cJSON_AddItemToObject(o, "hidden", hidden);
+      if (cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(nv, "fill"))) cJSON_AddBoolToObject(o, "fill", false);   // only what was picked
     }
   }
   const cJSON *it;
@@ -5892,6 +5903,58 @@ static http::Response answer(http::Request &req) {
       cJSON_DeleteItemFromObjectCaseSensitive(file.p, "thumbsOff");
       if (order.empty()) cJSON_Delete(clean);   // none: the key goes, as it was before any was hidden
       else cJSON_AddItemToObject(file.p, "thumbsOff", clean);
+    }
+    // Your colour, the same on every device (5 December 2026, asked; hub/js/looksync.js, whose rules these are: keep them
+    // in step): a register, [{ "k", "v", "ts" }], a key (lower-case letters, digits, ':' and '-', 1 to 40), its value
+    // (letters, digits and '-', up to 40; empty: taken out, and kept so) and when it was last set. Unlike the lists
+    // above it is not replaced: what is sent is brought together with what is held, a key at a time, the later kept
+    // (the greater value at the same moment), so a device that was away overrules nothing changed since. Up to 300:
+    // past that the oldest removals go first, then the oldest of the rest. The key stays once sent, even empty, which
+    // is how a reader knows this hub keeps one. The server reads nothing in it beyond this.
+    const cJSON *own = cJSON_GetObjectItemCaseSensitive(body.p, "ownLook");
+    if (cJSON_IsArray(own)) {
+      struct Entry { string v; double ts; };
+      std::map<string, Entry> by;   // in the order of the keys, as the reader keeps them
+      auto key_ok = [](const string &t) { return !t.empty() && t.size() <= 40 && std::all_of(t.begin(), t.end(), [](unsigned char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == ':' || c == '-'; }); };
+      auto value_ok = [](const string &t) { return t.size() <= 40 && std::all_of(t.begin(), t.end(), [](unsigned char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-'; }); };
+      auto take = [&](const cJSON *list) {
+        const cJSON *o;
+        cJSON_ArrayForEach(o, list) {
+          const cJSON *k = cJSON_GetObjectItemCaseSensitive(o, "k"), *v = cJSON_GetObjectItemCaseSensitive(o, "v"), *ts = cJSON_GetObjectItemCaseSensitive(o, "ts");
+          if (!cJSON_IsString(k) || !k->valuestring || !cJSON_IsString(v) || !v->valuestring || !cJSON_IsNumber(ts)) continue;
+          const string key = k->valuestring, value = v->valuestring;
+          const double when = ts->valuedouble;
+          if (!key_ok(key) || !value_ok(value) || !std::isfinite(when) || when < 0) continue;
+          auto at = by.find(key);
+          if (at == by.end()) { if (by.size() >= 2000) continue; by[key] = {value, when}; }   // a budget for one request, before the cut below
+          else if (when > at->second.ts || (when == at->second.ts && value > at->second.v)) at->second = {value, when};
+        }
+      };
+      const cJSON *held = cJSON_GetObjectItemCaseSensitive(file.p, "ownLook");
+      if (cJSON_IsArray(held)) take(held);
+      take(own);
+      if (by.size() > 300) {
+        std::vector<std::map<string, Entry>::iterator> go;
+        for (auto it = by.begin(); it != by.end(); ++it) go.push_back(it);
+        std::stable_sort(go.begin(), go.end(), [](const auto &a, const auto &b) {
+          const bool ea = a->second.v.empty(), eb = b->second.v.empty();
+          if (ea != eb) return ea;
+          if (a->second.ts != b->second.ts) return a->second.ts < b->second.ts;
+          return a->first < b->first;
+        });
+        const size_t over = by.size() - 300;
+        for (size_t i = 0; i < over; i++) by.erase(go[i]);
+      }
+      cJSON *clean = cJSON_CreateArray();
+      for (const auto &e : by) {
+        cJSON *x = cJSON_CreateObject();
+        cJSON_AddStringToObject(x, "k", e.first.c_str());
+        cJSON_AddStringToObject(x, "v", e.second.v.c_str());
+        cJSON_AddNumberToObject(x, "ts", e.second.ts);
+        cJSON_AddItemToArray(clean, x);
+      }
+      cJSON_DeleteItemFromObjectCaseSensitive(file.p, "ownLook");
+      cJSON_AddItemToObject(file.p, "ownLook", clean);
     }
     // A folder's picture, chosen (12 November 2026; TODO.md, "A folder's picture, chosen or shuffled"): the same on every
     // device. Each { "folder", "pick", "ts" }: the folder (its path ending in "/"), what stands for it ("" the picture

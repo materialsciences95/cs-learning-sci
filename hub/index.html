@@ -449,7 +449,7 @@
      to edge (the bars, the tabs' line, the lines between rows) stay straight. */
   :where(.file, #tree summary, .hit, .tag, #toc a) { border-radius: var(--r-xs); }
   :where(select, textarea, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])) { border-radius: var(--r-ctl); }
-  :where(.kindTile, .tile, #found, #net, #privacy, #hubsBox, .lockbox, .linkcard, .md pre, .recent, #dial, .syncSide, .problem) { border-radius: var(--r-ctl); }
+  :where(.kindTile, .tagTile, .tile, #found, #net, #privacy, #hubsBox, #libBox, .lockbox, .linkcard, .md pre, .recent, #dial, .syncSide, .problem) { border-radius: var(--r-ctl); }
   :where(.ask > div, #gate .card) { border-radius: var(--r-box); }
   /* Three kinds of button, and what the accent means (14 November 2026; REVIEW.md 132).
        secondary: the rule above, an outline in the line's colour and the ink's text. What most buttons are.
@@ -499,7 +499,7 @@
      enough (auto-fill, 140px each); no outline and no fill, so the panel is not a heap of boxes. The pane menus are
      shown only when the panes mode uses them (applyPaneThemes), not greyed out. */
   #sideTools { margin: 0 10px 4px 0; }
-  #sideTools > .label:first-child { border-top: 0; padding-top: 0; }
+  #settings > .label:first-child { border-top: 0; padding-top: 0; }
   :is(#sideTools, .lookMenu) .setGroup { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px 8px; padding-bottom: 10px; }
   :is(#sideTools, .lookMenu) .setGroup :is(.setSwitches > button, select) { margin: 0 !important; min-width: 0; font-size: 13px; }
   :is(#sideTools, .lookMenu) .setGroup > select { grid-column: 1 / -1; width: 100%; min-height: 28px; padding: 4px 6px; border: 1px solid var(--rule); background: var(--paper); color: var(--ink); }
@@ -996,7 +996,6 @@
   #net #saved:empty { display: none; }
   #net #saved.wait { color: var(--wait); }
   #net #saved.say { color: var(--accent); font-weight: 600; }
-  #net button { border: 0; padding: 0; color: var(--accent); font-size: 13px; text-decoration: underline; }
   #net .say { color: var(--bad); }
   /* what is only partly on this device: a line that opens to the list */
   #net .partly summary { cursor: pointer; }
@@ -1093,7 +1092,6 @@
   #hubsBox { margin: 0 10px 10px 0; padding: 6px 8px; border: 1px solid var(--rule); font-size: 13px; line-height: 1.6; }
   #hubsBox b { font-weight: 600; }
   #hubsBox .sub { color: var(--muted); }
-  #hubsBox button { border: 0; padding: 0; color: var(--accent); font-size: 13px; text-decoration: underline; }
   #panes > button.link { display: block; margin: 0 32px; border: 0; padding: 0; color: var(--accent); text-decoration: underline; font-size: 14px; }
   #gate h5 { margin: 16px 0 2px; font-size: var(--fs-xs); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 400; }
   #gate .dev.go { cursor: pointer; }
@@ -1107,7 +1105,34 @@
   #gate .dev.space button.sure { background: var(--ink); color: var(--paper); border-color: var(--ink); }
   #gate .dev.go:hover span { color: var(--accent); }
   #privacy b { font-weight: 600; }
-  #privacy button { border: 0; padding: 0; color: var(--accent); font-size: 13px; text-decoration: underline; }
+  /* The settings' lines (setRow in app.js; 5 December 2026, asked): what a line is, what it says, and its buttons at
+     its end, each line with room round it and a rule over it, so a button is found without reading a sentence. The
+     buttons are the plain outline (secondary), 28 px to press, 44 on a phone. */
+  #libBox { margin: 0 10px 10px 0; padding: 6px 8px; border: 1px solid var(--rule); font-size: 13px; line-height: 1.45; }
+  #settings .label { padding-top: 12px; }
+  #settings .setRow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px 0; border-top: 1px solid var(--faint, var(--rule)); }
+  #settings :is(#net, #privacy, #hubsBox, #libBox) > .setRow:first-child { border-top: 0; }
+  #settings .setHead + .setRow { border-top: 0; }
+  #settings .setK { flex: none; min-width: 96px; font-weight: 600; }
+  #settings .setV { flex: 1 1 96px; min-width: 0; overflow-wrap: anywhere; }
+  #settings .setActs { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-left: auto; }
+  #settings .setK:has(+ .setActs) { flex-basis: 100%; }   /* a group of buttons: its name over them, the buttons in a row from the left edge */
+  #settings .setK + .setActs { margin-left: 0; }
+  #settings .setHead { margin-top: 8px; padding: 10px 0 2px; border-top: 1px solid var(--rule); font-size: var(--fs-xs); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  #settings .setHead:first-child { margin-top: 0; padding-top: 2px; border-top: 0; }
+  #settings .setStatus { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 0 8px; }
+  #settings .setStatus b { font-size: 15px; }
+  #settings .setStatus .dot { width: 12px; height: 12px; margin-right: 0; }
+  #settings .setStatus > button { margin-left: auto; }
+  #settings .setKey { padding: 2px 0 4px; }
+  #settings :is(#net, #privacy, #hubsBox, #libBox) button { min-height: 28px; padding: 2px 10px; font-size: 13px; }
+  #settings :is(#net, #privacy, #hubsBox, #libBox) button:not(.main) { background: var(--paper); }
+  #settings .setRow > .setActs:first-child { margin-left: 0; }
+  #settings :is(#net, #privacy, #hubsBox, #libBox) button:hover:not(:disabled) { border-color: var(--ink); }
+  #settings :is(#net, #privacy, #hubsBox, #libBox) > .sub { padding: 2px 0 6px; }
+  #net .partly { padding: 6px 0; border-top: 1px solid var(--faint, var(--rule)); }
+  #net .partly summary button { margin-left: 8px; }
+  #net .partly > div button { margin-left: 8px; }
   #privacy .say, .say { color: var(--bad); }
 
   /* the gate: unlocking, pairing, and the panels for devices and the passphrase. In front of everything that is the
@@ -1722,10 +1747,10 @@
      viewability"; REVIEW.md 255). For a while the Kinds, the folders, the panels and their headings were 36rem at most
      and set in 2% (8 to 24 px): a page had two left edges, a tile ended where no card did, and on a wide pane a folder's
      page held its albums in two columns in the left 62% of its column. Do not cap or set in a group of its own. */
-  .kindTile { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 6px 10px; text-align: left; font: 600 var(--fs-sm, 14px) var(--head); color: var(--ink); }
-  .kindTile svg { flex: none; width: 22px; height: 22px; color: var(--accent); }
-  .kindTile b { flex: 1; min-width: 0; font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .kindTile small { flex: none; font: 400 var(--fs-xs, 12px) var(--head); color: var(--muted); }
+  :is(.kindTile, .tagTile) { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 6px 10px; text-align: left; font: 600 var(--fs-sm, 14px) var(--head); color: var(--ink); }
+  :is(.kindTile, .tagTile) svg { flex: none; width: 22px; height: 22px; color: var(--accent); }
+  :is(.kindTile, .tagTile) b { flex: 1; min-width: 0; font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  :is(.kindTile, .tagTile) small { flex: none; font: 400 var(--fs-xs, 12px) var(--head); color: var(--muted); }
   .kindTile.studioTile b { flex: none; }   /* the Studio's name stays whole; its words ("songs, ideas") give way first in a narrow tile */
   .kindTile.studioTile small { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .library h5 small { letter-spacing: 0; text-transform: none; }
@@ -1733,6 +1758,31 @@
   .library.home details.homeInbox > summary::after { content: none; }   /* it goes to its page: nothing opens out */
   .library .panels.kindIn { margin: 0 8px 8px; }
   .library .kindMore { margin: 0 8px 8px; }
+  /* The short home's Tags and Collections (5 December 2026, asked; REVIEW.md 264): each a section whose heading folds
+     it (homeSect); the tags tiles as the Kinds are, the collections the cards every page has, in rows; a tile or a card
+     pressed opens out under its row, the whole width (openUnder: `.under`; the grid packs the cards after it into
+     the row, so no hole is left beside it). */
+  details.homeSect > summary { display: flex; align-items: center; gap: 6px; min-height: 44px; cursor: pointer; list-style: none; }
+  details.homeSect > summary::-webkit-details-marker { display: none; }
+  details.homeSect > summary::before { content: '\25B8'; flex: none; width: 12px; color: var(--muted); font-size: var(--fs-xs); transition: transform .15s; }
+  details.homeSect[open] > summary::before { transform: rotate(90deg); }
+  details.homeSect > summary h5 { margin: 0; }
+  details.homeSect > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  details.homeSect[open] { margin-bottom: 8px; }
+  .homeTagFind { display: block; width: 100%; max-width: 20em; min-height: 36px; margin: 0 0 8px; padding: 4px 10px; font: var(--fs-sm, 14px) var(--head); }
+  .kindTiles.tagTiles, .thumbs.homeCollGrid { grid-auto-flow: dense; }
+  .tagTile[aria-expanded] small::after { content: ' \203A'; }
+  .tagTile[aria-expanded="true"], .homeCollGrid .thumb[aria-expanded="true"] { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+  .tagTile[aria-expanded="true"] small { color: inherit; }
+  .tagUnder.under, .homeCollGrid > details.under { grid-column: 1 / -1; margin: 0; }
+  .tagUnder { padding: 8px; border: 1px solid var(--rule); border-radius: var(--r-box); background: var(--shade); }
+  .tagUnder .tags { max-height: none; gap: 6px; }
+  .tagUnder .tag { min-height: 32px; }
+  .homeCollGrid .thumb.coll { cursor: pointer; }
+  .homeCollGrid .thumb.coll::after { content: '\203A'; position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--rule); border-radius: 50%; background: var(--paper); color: var(--muted); font: 600 16px/1 var(--head); transition: transform .15s; }
+  .homeCollGrid .thumb.coll[aria-expanded="true"]::after { transform: rotate(90deg); }
+  .library .homeSect .kindMore { margin: 8px 0 0; }
+  .library .homeSect p.sub { margin: 0; }
   .homeApps .tags { display: flex; flex-wrap: wrap; gap: 6px; }
   .homeApps .tag .appOut { display: inline; margin: 0 0 0 6px; color: var(--muted); text-decoration: none; }
   .homeFolders { clear: both; margin: 16px 0 8px; }
@@ -1897,7 +1947,18 @@
   .tag-open > .group-foot { padding-top: 4px; }
   /* the front page's Tags box does not scroll as a whole: its marks and its list each do */
   .latest.tagbox { max-height: none; overflow: visible; }
-  .latest.tagbox .tag-items { max-height: min(19rem, 40vh); margin-top: 4px; }
+  .latestRow > .latest.tagbox { column-span: all; }   /* the whole width, under the others: what opens in it moves no other box, and the others' folding does not move its marks sideways */
+  /* Nothing in it scrolls by itself (5 December 2026, asked; REVIEW.md 264): the marks wrap, a dozen and a half with
+     "more…" for the rest, and a tag's list is its first lines with "show more" (renderLatest). */
+  .latest.tagbox .chips { max-height: none; overflow: visible; }
+  .latest.tagbox .tag-items { max-height: none; overflow: visible; margin-top: 4px; }
+  .latest.tagbox .tagHead { display: flex; align-items: baseline; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--rule); }
+  .latest.tagbox .tagHead b { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; font: 600 13px/1.3 var(--head); }
+  .latest.tagbox .tagHead small { flex: none; color: var(--muted); }
+  .latest.tagbox .tagHead button { flex: none; margin-left: auto; }
+  .latest.tagbox .chips button[data-tag] { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .latest.tagbox .tick .said { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .homeSect [hidden] { display: none; }
   .nav-tags { min-width: 0; }
   .nav-tags > summary { cursor: pointer; padding: 4px 0; font: 13px/1.5 var(--head); }
   .tags[hidden] { display: none; }
@@ -1926,6 +1987,7 @@
   .linkcard.super iframe { display: block; width: 100%; height: 70vh; border: 0; border-top: 1px solid var(--rule); background: var(--paper); }
   .viewer iframe.cards { flex: 1; min-height: 0; width: 100%; border: 0; }
   .viewer iframe.hubApp { flex: 1; min-height: 0; width: 100%; border: 0; }   /* an app of the hub's (showHubApp) */
+  #work:has(> #panes .pane.active .sheetAnswer) > #composer { display: none; }   /* a sheet's row is being written in, in place: the one box, nothing floating over it (5 December 2026, asked) */
   #work:has(> #panes .pane.active iframe.hubApp[data-app="writings"]) > #composer { display: none; }   /* Writings is a blank page: no note box under it (22 November 2026, asked) */
   .viewer iframe.pdf { flex: 1; min-height: 0; }
   .viewer iframe.pdf.night { filter: invert(1) hue-rotate(180deg); }
@@ -2063,7 +2125,6 @@
   .tick.tagged .acts button { border: 0; padding: 0 4px; background: none; font-size: 13px; color: var(--muted); }
   .tick.tagged .acts .st.kept { color: var(--ok); }
   .tick.tagged .acts .sideB { color: var(--accent); }
-  .latest.collbox .tick .n { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }   /* how much is in each collection */
   /* where you were, at the top of the main front page's column */
   .latest[hidden] { display: none; }
   .whereRow { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
@@ -2578,8 +2639,25 @@
   .sheetRow .sheetClipText p { margin: 0 0 4px; }
   .sheetRow .sheetClipText img { max-width: 100%; height: auto; }
   .sheetRow .sheetMore { margin: 4px 0 0 32px; }
-  .sheetRow .sheetAnswer { margin: 6px 0 0 32px; }
-  .sheetRow .sheetAnswer textarea { width: 100%; box-sizing: border-box; font: inherit; }
+  /* The box a row opens in place (5 December 2026): one line that grows, its button beside it, in the row's own column. */
+  .sheetRow .sheetAnswer { display: flex; align-items: flex-end; gap: 6px; margin: 6px 0 0 14px; }
+  .sheetRow .sheetAnswer textarea { flex: 1; min-width: 0; min-height: 36px; max-height: 320px; margin: 0; padding: 6px 8px; box-sizing: border-box; font: inherit; line-height: 1.4; resize: none; overflow-y: auto; }
+  .sheetRow .sheetAnswer button { flex: none; min-height: 36px; margin: 0; }
+  .sheetRow .meta .qlink { display: inline; margin: 0; font: inherit; }
+  .sheetRow .meta { display: flow-root; }
+  .sheetRow .sheetDots, .sheetGroup > h2 .sheetDots { min-width: 32px; min-height: 24px; margin: 0 0 0 4px; padding: 0 6px; font: 700 14px var(--head); line-height: 1; vertical-align: middle; }
+  .sheetRow .sheetDots { float: right; margin-top: -2px; }
+  .sheetGroup > h2 { display: flex; align-items: baseline; gap: 6px; }
+  .sheetGroup > h2 .sheetDots { margin-left: auto; }
+  .sheetGroup > h2[hidden] { display: none; }
+  .sheetGroup .sheetEmpty { margin: 6px 0 0; font: 13px/1.5 var(--head); color: var(--muted); }
+  .sheetRow.sheetMemo .sheetSound { display: block; width: calc(100% - 14px); max-width: 420px; height: 40px; margin: 0 0 6px 14px; }
+  .sheetRow .backLinks { margin: 4px 0 0 14px; }
+  .sheetAsk.sheetFind .sheetSugs, .sheetAsk.pickSheet .sheetSugs { max-height: 50vh; overflow-y: auto; margin: 6px 0; }
+  .sheetAsk .sheetSug:disabled { opacity: .6; }
+  .sheetAsk.sheetFind .sheetSug { flex-direction: column; align-items: flex-start; gap: 0; }
+  .sheetAsk .sheetSug small { flex: none; }
+  @media (pointer: coarse) { .sheetRow .sheetDots, .sheetGroup > h2 .sheetDots { min-width: 44px; min-height: 44px; } .sheetRow .sheetAnswer textarea, .sheetRow .sheetAnswer button { min-height: 44px; } .sheetRow .sheetAnswer textarea { font-size: 16px; } }
   .collShow { margin: 8px 0; }
   #gate .card.sheetAsk { width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; }
   .sheetAsk .sheetPart { margin: 12px 0 0; }
@@ -2971,7 +3049,9 @@
     #ownBox #ownPick { height: 44px; }
     .ownRing { --ringW: 88px; --band: 16px; }   /* a finger's room round the ring */
     #ownBox :is(#ownRipple, #ownSpeed) { width: 160px; min-height: 44px; }
-    #net, #privacy, #hubsBox, #net button, #privacy button, #hubsBox button, #netBrief { font-size: 14px; }
+    #net, #privacy, #hubsBox, #libBox, #netBrief { font-size: 14px; }
+    #settings :is(#net, #privacy, #hubsBox, #libBox) button { min-height: 44px; padding: 2px 12px; font-size: 14px; }   /* 44 px to press */
+    #settings .setRow { gap: 8px; }
     #gate { padding: 5vh 12px; }
     #gate button:not(.x):not(.link) { padding: 8px 14px; }
     #gate button.link { padding: 8px 0; }
@@ -3022,7 +3102,7 @@
     body.lightbox.immersive .viewbar .immOnly { display: inline-block; }
 
     /* the note box lies along the foot of the screen, edge to edge, over the page */
-    #composer { left: 0; bottom: 0; width: 100%; transform: translateY(calc(-1 * var(--kb, 0px))); border-width: 1px 0 0; border-radius: 0; box-shadow: none; padding: 6px 10px 8px; }   /* to the screen's foot: no room is kept for the home bar (see the viewport's viewport-fit) */
+    #composer { left: 0; bottom: 0; width: 100%; transform: translateY(calc(-1 * var(--kb, 0px))); border-width: 1px 0 0; border-radius: 0; box-shadow: none; padding: 6px 10px 8px; background: var(--paper); -webkit-backdrop-filter: none; backdrop-filter: none; }   /* to the screen's foot: no room is kept for the home bar (see the viewport's viewport-fit). Not see-through here as the box floating on a computer is: the page's words read through its foot, under the note field (5 December 2026) */
     #input { height: 46px; padding: 8px 16px; border-radius: 0 0 40px 40px; }   /* the lower corners follow the phone's own, which are far rounder than a window's */
   }
   /* a page of things on a large phone (414 px and wider: the Plus and Pro Max sizes): 32 px at its sides */
@@ -3130,7 +3210,7 @@
   /* icon buttons have no fill, but they do when pressed or pointed at: that block is round too */
   :where(:root[data-edges="soft"]) button.ic { border-radius: var(--r-ctl); }
   /* buttons drawn as links, icons or rows of a list have no outline to begin with: they stay without a fill */
-  :root[data-edges="soft"] :is(.file button, .tab button, .tabs > button, .recent button, #net button, #hubsBox button, #panes > button.link, #privacy button,
+  :root[data-edges="soft"] :is(.file button, .tab button, .tabs > button:not(.back, .split, .newTab), .recent button, #net button, #hubsBox button, #panes > button.link, #privacy button,
     #gate button.link, #flyout button:not(.mg-fl-sw), #types > button, .lockbox button.link, .searches .item button, .note .meta button, #context button) { background: none; }
   :root[data-edges="soft"] :focus-visible { border-radius: var(--r-ctl); }
   /* fields: pressed in, the edge deep at the top and light at the bottom */
@@ -3162,7 +3242,8 @@
   :root[data-edges="soft"] #sideEdge { border-right-color: transparent; background-image: linear-gradient(to left, var(--groove), var(--lip) 3px, transparent 10px); }
   :root[data-edges="soft"] .tabs { border-bottom-color: transparent; background-image: linear-gradient(to top, var(--groove), var(--rule) 1px, var(--lip) 3px, transparent 13px); }
   :root[data-edges="soft"] .tab { border-right-color: transparent; border-radius: var(--r-ctl) var(--r-ctl) 0 0; }
-  :root[data-edges="soft"] .tabs > button:is(.back, .recentB, .upB, .newTab) { border-color: transparent; background: none; border-radius: var(--r-ctl); }
+  :root[data-edges="soft"] .tabs > button:is(.back, .recentB, .upB, .newTab) { border-color: transparent; border-radius: var(--r-ctl); }
+  :root[data-edges="soft"] .tabs > button:is(.recentB, .upB) { background: none; }
   :root[data-edges="soft"] .viewbar { border-bottom-color: transparent; background-image: linear-gradient(to top, var(--groove), var(--rule) 1px, var(--lip) 3px, transparent 12px); }
   :root[data-edges="soft"] :is(#mini, .reel) { border-top-color: transparent; background-image: linear-gradient(to bottom, var(--groove), var(--rule) 1px, var(--lip) 3px, transparent 12px); }
   /* between the side document and the notes: a fold, the groove in the middle with the leather rising either side */
@@ -3175,7 +3256,7 @@
       linear-gradient(to bottom, var(--lip), var(--groove)) border-box;
   }
   /* boxes in the settings, and lists that stand apart: a faint fill and round corners, no outline */
-  :root[data-edges="soft"] :is(#net, #privacy, #hubsBox, #found, .latest) { border-color: transparent; background: var(--tint); border-radius: var(--r-box); }
+  :root[data-edges="soft"] :is(#net, #privacy, #hubsBox, #libBox, #found, .latest) { border-color: transparent; background: var(--tint); border-radius: var(--r-box); }
   :root[data-edges="soft"] .lockbox { border-color: transparent; background: var(--tint); border-radius: var(--r-panel); outline: 1.5px dashed var(--thread); outline-offset: -8px; }
   /* dialogs: a stitched panel with a burnished edge */
   :root[data-edges="soft"] :is(#gate .card, .ask > div) {
@@ -3286,6 +3367,23 @@
   /* Keyboard shortcuts (22 November 2026; app.js "keyboard shortcuts", js/keys.js). The right pane's own bar: "← to main"
      and "× close right", said in words, in ink rather than muted, so the right pane is one press from gone. */
   .tabs > .rightActs { display: flex; flex: none; margin-left: auto; position: sticky; right: 0; z-index: 1; background: var(--shade); border-left: 1px solid var(--rule); }
+  /* What is held at an end of the tab bar while the tabs scroll under it (back; "to the right →"; the right pane's
+     "← main" and "× close"; a phone's +) covers them (5 December 2026, asked: "shouldnt be fighting with tab names, it should
+     overlay cleanly and block whats behind it from view"). The bar's own colour could not do it: --shade is see-through in
+     Sun Sound and Your colour, and soft edges took the buttons' ground away, so a tab's name read through the button's. So
+     the ground is the bar's colour laid over the paper, which is never see-through, and with soft edges the bar's seam
+     along its foot over that; they lie over the tabs (z-index), the active one too. Anything new held at an end of the
+     bar is named here. Their corners are square whatever the theme gives a button, and a rule parts them from the tabs. */
+  .tabs > :is(button.back, button.split, button.newTab, .rightActs) { z-index: 2; border-radius: 0; box-shadow: inherit; background: linear-gradient(var(--shade), var(--shade)), var(--paper); }   /* inherit: the line over the pane in focus runs on over them */
+  .tabs > button:is(.split, .newTab) { border-left: 1px solid var(--rule); }
+  /* The same for whatever else is held over something that scrolls or lies under it, where its ground was --shade alone
+     (see-through in Sun Sound and Your colour): the pinned folder's line and "next pinned" in the file list, Organize's
+     heading, and the small counts at a button's corner, a phone's count of tabs among them, which lies over the tabs'
+     names as they pass and so has a ring of paper round it. */
+  :is(#tree .sect.up > details[open] > summary, #tree .nextPin, #organize .orgHead, #mobileBar #mTabN, body.dquick #quickRow .n:not(:empty), #quickRow .n:not(:empty), #quickRow #mNotes[data-n]:not([data-n=""])::after) { background: linear-gradient(var(--shade), var(--shade)), var(--paper); }
+  #mobileBar #mTabN { box-shadow: 0 0 0 2px var(--paper); }
+  :root[data-edges="soft"] .tabs > :is(button.back, button.split, button.newTab, .rightActs), :root[data-edges="soft"] .tabs > .rightActs button { border-radius: 0; }
+  :root[data-edges="soft"] .tabs > :is(button.back, button.split, button.newTab, .rightActs) { background: linear-gradient(to top, var(--groove), var(--rule) 1px, var(--lip) 3px, transparent 13px), linear-gradient(var(--shade), var(--shade)), var(--paper); }
   .tabs > .rightActs button { border: 0; padding: 0 10px; white-space: nowrap; background: none; color: var(--ink); }
   .tabs > .rightActs button + button { border-left: 1px solid var(--rule); }
   .tabs > .rightActs button:hover { color: var(--accent); }
@@ -3362,23 +3460,26 @@
       <h1 id="hubHome" role="button" tabindex="0" title="Go to the front page"><span id="hubTitle"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10"/></svg></h1>
       <button id="sideToggle" class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16"/><path d="M9 4v16"/></svg></button>
       <button id="notesToggle" class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16"/><path d="M15 4v16"/></svg></button>
-      <button id="settingsBtn" class="ic" aria-expanded="false" aria-controls="settings" aria-label="Settings" title="Settings: text, connection, this device"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+      <button id="settingsBtn" class="ic" aria-expanded="false" aria-controls="settings" aria-label="Settings" title="Settings: this device, syncing, the library, text"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
     </div>
     <div id="settings" hidden>
+      <div class="label" id="setDevice">On this device</div>
+      <div id="net" role="status" aria-live="polite"><span id="saved"></span></div>
+      <div class="label" id="setSync">Syncing and devices</div>
+      <div id="privacy" role="status"></div>
+      <div id="hubsBox"></div>
+      <div class="label" id="setLibrary">Library</div>
+      <div id="libBox"></div>
       <div id="sideTools">
-        <div class="label">Look</div>
-        <div class="setGroup"><select id="theme" title="Theme"><option value="plain">Plain</option><option value="selenized">Selenized Light</option><option value="lime">Pale Lime</option><option value="sky">Pale Sky</option><option value="lime-dark">Lime Night</option><option value="sky-dark">Sky Night</option><option value="eva">Eva Night</option><option value="triple-m">Triple-M</option><option value="sun-sound">Sun Sound</option><option value="periwinkle">Periwinkle</option><option value="mahogany">Mahogany</option><optgroup label="Panel themes"><option value="panel-light">Light</option><option value="panel-periwinkle">Periwinkle (panel)</option><option value="panel-gold">Gold</option><option value="panel-mint">Mint</option><option value="panel-rose">Rose</option><option value="panel-dark">Dark</option><option value="panel-midnight">Midnight</option><option value="panel-forest">Forest</option><option value="panel-mocha">Mocha</option></optgroup><optgroup label="For reading comfort"><option value="quiet">Quiet paper</option><option value="cream">Cream</option><option value="rosetint">Rose tint</option><option value="dim">Dim</option><option value="greyscale">Greyscale</option><option value="greyscale-dark">Greyscale dark</option></optgroup><optgroup label="More"><option value="sepia">Sepia</option><option value="sage">Sage</option><option value="snow">Snow</option><option value="slate">Slate</option><option value="dusk">Dusk</option><option value="black">Black</option><option value="yellow">Pale Yellow</option></optgroup><optgroup label="Your own"><option value="custom">Your colour</option></optgroup></select><div id="ownBox" class="ownBox" role="group" aria-label="Your colour" hidden><label class="ownPick" title="Choose the colour the theme moves around"><input type="color" id="ownPick" value="#ffd6a5"><span class="vh">Your colour</span></label><input id="ownHex" inputmode="text" autocomplete="off" spellcheck="false" maxlength="7" placeholder="#ffd6a5" aria-label="Your colour, as a hex code"><button type="button" id="ownSave" title="Keep this colour among the favourites, on this device">☆ favourite</button><span class="ownFx" role="group" aria-label="On top of the colour"><button type="button" id="ownPop" aria-pressed="false" title="Pop: the accent in colour. On, links in a colour and titles, what is pressed and the small marks in a vivid one, as the Panel themes have (a dark blue or violet paper takes a chartreuse); off, links and marks a slate on light paper or a cream on dark, links underlined">pop</button><button type="button" id="ownGlow" aria-pressed="false" title="Glow: the cloth's light takes a sheen, pearly on light paper and vivid on dark, and a soft bloom drifts over the page. Still with reduced motion; not under high contrast">glow</button></span><span class="ownHue" role="group" aria-label="The accent's colour"><span id="ownRing" class="ownRing" role="slider" tabindex="0" aria-label="The accent's hue" aria-valuemin="0" aria-valuemax="359" aria-valuenow="0" title="The accent's hue (the links and the pop): press or drag round the ring; with pop off, a press turns it on. The arrows move it 5 degrees, Page Up and Down 30, Delete puts it back. Only the hue is yours: how light it is is still fitted so it reads on the paper. The small mark is the hue worked out from your colour"><i id="ownRingAuto" class="ownRingAuto"></i><i id="ownRingDot" class="ownRingDot"></i><b id="ownRingMid" class="ownRingMid"></b></span><button type="button" id="ownHueAuto" class="quiet" aria-pressed="true" title="The accent's hue worked out from your colour again">auto</button></span><label class="ownRipple" title="How strong the cloth's ripples are, on this device: from none to twice the usual. A phone starts a little stronger. Text is measured under them at any strength">ripples <input type="range" id="ownRipple" min="0" max="2" step="0.1" value="1"><output id="ownRippleSays" for="ownRipple"></output></label><label class="ownRipple" title="How fast the cloth's ripples move, on this device: still, or from half to eight times their own slow pace">speed <input type="range" id="ownSpeed" min="0" max="7" step="1" value="2"><output id="ownSpeedSays" for="ownSpeed"></output></label><button type="button" id="ownInner" aria-pressed="true" title="Ripple over inner documents: the cloth lies over the pages shown in frames (HTML files, the apps) too. Off, they are left clear of it. On this device">ripple over pages</button><span class="ownCloth" role="group" aria-label="The cloth's ripple"><button type="button" id="ownNewCloth" title="Another ripple now: the cloth's folds laid another way, travelling another way">⟳ new ripple</button><button type="button" id="ownKeepCloth" aria-pressed="false" title="Keep this ripple: the same folds each time Your colour is turned on, on every device">☆ keep this ripple</button><select id="ownRipples" hidden title="The ripples kept on this device, by when: one chosen is kept now, on every device" aria-label="Kept ripples"></select></span><div id="ownFavs" class="ownFavs" role="list" aria-label="Favourite colours"></div><small id="ownSays" class="ownSays"></small></div><select id="themeMode" title="Whether the panes share the reader's theme. Sides and middle: the left and right panes take one theme, the middle (the document being read) the one above. Each its own: the left, the middle and the right a theme each"><option value="one">Panes: one theme</option><option value="sides">Panes: sides and middle</option><option value="each">Panes: each its own</option></select><select id="themeSide" title="Theme of the left pane (files and outline)"></select><select id="themeMiddle" title="Theme of the middle: the document being read, its tabs, the note box and the search"></select><select id="themeRight" title="Theme of the right pane (the side document and notes)"></select><select id="themeFrame" title="Theme of the frame around what is read: the bars at the top (the tabs, a phone's title bar), the list on the left and the search. Same: as the pane it is in"></select><div class="setSwitches" role="group"><button id="contrastToggle" title="High contrast, over whichever theme is chosen: its colours pushed apart until text is at least 18:1 and links, code and secondary text 7:1; links underlined, the focus ring doubled, field edges in ink. For low vision">high contrast</button><button id="softToggle" title="Softer edges: rounded corners, controls without outlines, and seams drawn like stitched leather where parts meet, instead of hard lines. Works with every theme">soft edges</button><button id="pagesToggle" title="On: every page takes the reader's theme: documents (markdown, Word, text, books) its colours, and web pages (HTML files) its colours and typeface, their layout as their author made it. Off: documents are on plain paper, white or night (the switch beside this), and web pages keep their own look">pages in theme</button><button id="plainToggle" title="With pages in theme off, documents are on plain paper: white, or a dark grey at night. Press for the other. Until pressed it follows the theme, light or dark. On this device">night pages</button></div></div>
         <div class="label">Text</div>
         <div class="setGroup"><select id="fontToggle" title="Typeface of the text"><option value="serif">Aa serif</option><option value="sans">Aa sans</option><option value="legible">Aa Atkinson Hyperlegible</option><option value="dyslexic">Aa OpenDyslexic</option></select><select id="uiFont" title="Typeface of the controls, labels and headings (this device)"><option value="">UI: as the text's</option><option value="dotgothic16">UI: DotGothic16</option><option value="jersey-10">UI: Jersey 10</option><option value="handjet">UI: Handjet</option><option value="space-grotesk">UI: Space Grotesk</option><option value="dm-mono">UI: DM Mono</option><option value="space-mono">UI: Space Mono</option><option value="syne-mono">UI: Syne Mono</option></select><div class="setSize" role="group" aria-label="Text size"><button id="smaller" aria-label="Smaller text" title="Smaller text">A−</button><span id="fsNow" aria-live="polite">size</span><button id="bigger" aria-label="Larger text" title="Larger text">A+</button></div><div class="setSwitches" role="group"><button id="roomyToggle" title="More space between lines and words">roomy text</button><button id="focusToggle" title="Fade everything except the paragraph you are reading">reading focus</button></div></div>
         <div class="label">Getting around</div>
         <div class="setGroup"><div class="setSwitches" role="group"><button id="turnToggle" title="In a book, scrolling on at the end of a page turns to the next, and scrolling back at the top to the one before">scroll through books</button><button id="fullToggle" title="On a phone, a document or a book opens full screen: the navigation bar away. Off (the default), it opens with the navigation bar at the foot. The corners over the page's top left put it away or bring it back for that document. This device only">documents full screen</button><button id="dquickToggle" title="On a computer, the quick buttons (find, music, look, apps, notes, the tabs, settings) in a row over the note box, each with its key written small over it. This device only">quick buttons on a computer</button><button id="qbarToggle" title="On a phone, the buttons are in one row over the note box (the list, find, notes, the tabs, ⋯), always out, and the top bar holds only back and the page's name. This device only">quick buttons below</button><button id="navToggle" title="No file list: the search (/ or Cmd/Ctrl+K, the magnifier on the tab bar) is the way to everything. This device only">search to get around</button><button id="keysBtn" title="Every keyboard shortcut, and the flyout's keys (?)">keyboard shortcuts…</button></div></div>
+        <div class="label">Look</div>
+        <div class="setGroup"><div class="setSwitches" role="group"><button id="lookBtn" type="button" title="The themes, your own colour, the panes' themes, high contrast and soft edges, in a panel of their own">look and themes…</button></div></div>
+        <!-- The themes' own controls: shown in Look (showLook lends them to its panel and puts them back here), not in the settings (5 December 2026, asked). -->
+        <div id="lookHeld" class="setGroup" hidden><select id="theme" title="Theme"><option value="plain">Plain</option><option value="selenized">Selenized Light</option><option value="lime">Pale Lime</option><option value="sky">Pale Sky</option><option value="lime-dark">Lime Night</option><option value="sky-dark">Sky Night</option><option value="eva">Eva Night</option><option value="triple-m">Triple-M</option><option value="sun-sound">Sun Sound</option><option value="periwinkle">Periwinkle</option><option value="mahogany">Mahogany</option><optgroup label="Panel themes"><option value="panel-light">Light</option><option value="panel-periwinkle">Periwinkle (panel)</option><option value="panel-gold">Gold</option><option value="panel-mint">Mint</option><option value="panel-rose">Rose</option><option value="panel-dark">Dark</option><option value="panel-midnight">Midnight</option><option value="panel-forest">Forest</option><option value="panel-mocha">Mocha</option></optgroup><optgroup label="For reading comfort"><option value="quiet">Quiet paper</option><option value="cream">Cream</option><option value="rosetint">Rose tint</option><option value="dim">Dim</option><option value="greyscale">Greyscale</option><option value="greyscale-dark">Greyscale dark</option></optgroup><optgroup label="More"><option value="sepia">Sepia</option><option value="sage">Sage</option><option value="snow">Snow</option><option value="slate">Slate</option><option value="dusk">Dusk</option><option value="black">Black</option><option value="yellow">Pale Yellow</option></optgroup><optgroup label="Your own"><option value="custom">Your colour</option></optgroup></select><div id="ownBox" class="ownBox" role="group" aria-label="Your colour" hidden><label class="ownPick" title="Choose the colour the theme moves around"><input type="color" id="ownPick" value="#ffd6a5"><span class="vh">Your colour</span></label><input id="ownHex" inputmode="text" autocomplete="off" spellcheck="false" maxlength="7" placeholder="#ffd6a5" aria-label="Your colour, as a hex code"><button type="button" id="ownSave" title="Keep this colour among the favourites, on this device">☆ favourite</button><span class="ownFx" role="group" aria-label="On top of the colour"><button type="button" id="ownPop" aria-pressed="false" title="Pop: the accent in colour. On, links in a colour and titles, what is pressed and the small marks in a vivid one, as the Panel themes have (a dark blue or violet paper takes a chartreuse); off, links and marks a slate on light paper or a cream on dark, links underlined">pop</button><button type="button" id="ownGlow" aria-pressed="false" title="Glow: the cloth's light takes a sheen, pearly on light paper and vivid on dark, and a soft bloom drifts over the page. Still with reduced motion; not under high contrast">glow</button></span><span class="ownHue" role="group" aria-label="The accent's colour"><span id="ownRing" class="ownRing" role="slider" tabindex="0" aria-label="The accent's hue" aria-valuemin="0" aria-valuemax="359" aria-valuenow="0" title="The accent's hue (the links and the pop): press or drag round the ring; with pop off, a press turns it on. The arrows move it 5 degrees, Page Up and Down 30, Delete puts it back. Only the hue is yours: how light it is is still fitted so it reads on the paper. The small mark is the hue worked out from your colour"><i id="ownRingAuto" class="ownRingAuto"></i><i id="ownRingDot" class="ownRingDot"></i><b id="ownRingMid" class="ownRingMid"></b></span><button type="button" id="ownHueAuto" class="quiet" aria-pressed="true" title="The accent's hue worked out from your colour again">auto</button></span><label class="ownRipple" title="How strong the cloth's ripples are, on this device: from none to twice the usual. A phone starts a little stronger. Text is measured under them at any strength">ripples <input type="range" id="ownRipple" min="0" max="2" step="0.1" value="1"><output id="ownRippleSays" for="ownRipple"></output></label><label class="ownRipple" title="How fast the cloth's ripples move, on this device: still, or from half to eight times their own slow pace">speed <input type="range" id="ownSpeed" min="0" max="7" step="1" value="2"><output id="ownSpeedSays" for="ownSpeed"></output></label><button type="button" id="ownInner" aria-pressed="true" title="Ripple over inner documents: the cloth lies over the pages shown in frames (HTML files, the apps) too. Off, they are left clear of it. On this device">ripple over pages</button><span class="ownCloth" role="group" aria-label="The cloth's ripple"><button type="button" id="ownNewCloth" title="Another ripple now: the cloth's folds laid another way, travelling another way">⟳ new ripple</button><button type="button" id="ownKeepCloth" aria-pressed="false" title="Keep this ripple: the same folds each time Your colour is turned on, on every device">☆ keep this ripple</button><select id="ownRipples" hidden title="The ripples kept on this device, by when: one chosen is kept now, on every device" aria-label="Kept ripples"></select></span><div id="ownFavs" class="ownFavs" role="list" aria-label="Favourite colours"></div><small id="ownSays" class="ownSays"></small></div><select id="themeMode" title="Whether the panes share the reader's theme. Sides and middle: the left and right panes take one theme, the middle (the document being read) the one above. Each its own: the left, the middle and the right a theme each"><option value="one">Panes: one theme</option><option value="sides">Panes: sides and middle</option><option value="each">Panes: each its own</option></select><select id="themeSide" title="Theme of the left pane (files and outline)"></select><select id="themeMiddle" title="Theme of the middle: the document being read, its tabs, the note box and the search"></select><select id="themeRight" title="Theme of the right pane (the side document and notes)"></select><select id="themeFrame" title="Theme of the frame around what is read: the bars at the top (the tabs, a phone's title bar), the list on the left and the search. Same: as the pane it is in"></select><div class="setSwitches" role="group"><button id="contrastToggle" title="High contrast, over whichever theme is chosen: its colours pushed apart until text is at least 18:1 and links, code and secondary text 7:1; links underlined, the focus ring doubled, field edges in ink. For low vision">high contrast</button><button id="softToggle" title="Softer edges: rounded corners, controls without outlines, and seams drawn like stitched leather where parts meet, instead of hard lines. Works with every theme">soft edges</button><button id="pagesToggle" title="On: every page takes the reader's theme: documents (markdown, Word, text, books) its colours, and web pages (HTML files) its colours and typeface, their layout as their author made it. Off: documents are on plain paper, white or night (the switch beside this), and web pages keep their own look">pages in theme</button><button id="plainToggle" title="With pages in theme off, documents are on plain paper: white, or a dark grey at night. Press for the other. Until pressed it follows the theme, light or dark. On this device">night pages</button></div></div>
       </div>
-      <div class="label">Connection</div>
-      <div id="net" role="status" aria-live="polite"><span id="saved"></span></div>
-      <div class="label">This device</div>
-      <div id="privacy" role="status"></div>
-      <div class="label">Hubs</div>
-      <div id="hubsBox"></div>
     </div>
     <button id="netBrief" hidden title="Open the settings for the details"></button>
     <select id="hubSel" title="Which hub to look at" hidden></select>

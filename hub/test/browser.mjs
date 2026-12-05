@@ -234,7 +234,23 @@ async function page(t, opts = COMPUTER) {
   p.on('pageerror', (e) => { if (!/Service worker is disabled because the context is sandboxed/.test(e.message)) t.errors.push(e.message); });
   return p;
 }
-const open = async (p, path, hash = '') => { await p.goto(base + '/?doc=' + encodeURIComponent(path) + hash); await p.waitForFunction(() => document.querySelector('#tree .file, #tree summary')); };
+// These checks were written when the file list ended with the folders and get about by their lines, so each page has
+// "show the storage folders" pressed once, the first time it opens anything (kept on the device, so it holds over a
+// load). What the reader is without them is checked by "folders are not a grouping", which opens its page with openPlain.
+const withFolders = new WeakSet();
+const openPlain = async (p, path, hash = '') => { await p.goto(base + '/?doc=' + encodeURIComponent(path) + hash); await p.waitForFunction(() => document.querySelector('#tree .file, #tree summary')); };
+const open = async (p, path, hash = '') => {
+  await openPlain(p, path, hash);
+  if (withFolders.has(p)) return;
+  withFolders.add(p);
+  await p.waitForFunction(() => document.getElementById('settingsBtn'));
+  await foldersOn(p);
+  for (let i = 0; i < 50; i++) {
+    if (await p.evaluate(async () => { const { store } = await import('/local.js'); return !!store.get('layout:' + store.get('hub:config')?.root)?.homeFolders; })) break;
+    await p.waitForTimeout(100);
+  }
+  await openPlain(p, path, hash);   // drawn from the start as it would be with the folders shown
+};
 // Started again on what it has open (its layout kept with that page active), so there is nothing to go back to: the
 // line over the title is its place alone. (Started on another address, what it had open is a step back: "way back".)
 const openAfresh = async (p, path) => {
@@ -248,7 +264,18 @@ const openAfresh = async (p, path) => {
 const until = (p, fn, arg, timeout = 8000) => p.waitForFunction(fn, arg, { timeout });
 // "/" opens the search; in Search mode the reader opens on it by itself (21 November 2026), where "/" is a letter typed.
 // The short front page (21 November 2026) has the folders, the versions and the browse behind "Folders, as before…".
-const asBefore = async (p) => { await p.waitForFunction(() => document.querySelector('.pane.active .homeFolders button'), null, { timeout: 8000 }); if (await p.evaluate(() => document.querySelector('.pane.active .homeFolders button').getAttribute('aria-expanded') !== 'true')) { await p.evaluate(() => document.querySelector('.pane.active .homeFolders button').click()); await p.waitForFunction(() => document.querySelector('.pane.active .homeFolders button')?.getAttribute('aria-expanded') === 'true', null, { timeout: 8000 }); } };
+// The folders are not drawn anywhere unless the settings' "show the storage folders" is on (foldersShown in app.js; 5
+// December 2026): pressed here, for the checks of what is drawn only then (the old lists by folder, the versions on the
+// front page).
+const foldersOn = (p) => p.evaluate(async () => {
+  const wait = (f) => new Promise((ok) => { const t = setInterval(() => { if (f()) { clearInterval(t); ok(); } }, 50); });
+  const sb = document.getElementById('settingsBtn'), sw = () => document.getElementById('foldersSwitch');
+  if (!sw()) sb.click();
+  await wait(sw);
+  if (/^show/.test(sw().textContent)) { sw().click(); await wait(() => /^hide/.test(sw()?.textContent || '')); }
+  sb.click();
+});
+const asBefore = foldersOn;
 const openSearch = async (p) => { if (await p.evaluate(() => document.getElementById('seek').hidden)) await p.keyboard.press('/'); };
 function check(t, ok, what) { t.done.push((ok ? 'ok    ' : 'FAIL  ') + what); if (!ok) t.failed = true; }
 // The lines of the file list that can be seen (inside open folders, not put aside behind "Show N more").
@@ -493,8 +520,9 @@ const checks = [
     });
     await p.clock.install();
     await p.goto(base + '/');
+    // The settings draw their parts when they are opened (setSettingsOpen; 5 December 2026), so they are opened first.
+    await p.locator('#settingsBtn').click();
     await until(p, () => /1.00 GB free/.test(document.getElementById('privacy').textContent));
-    await Promise.all([p.waitForResponse('**/api/storage'), p.locator('#settingsBtn').click()]);
     const before = requests;
     free = 0;
     await api('/api/upload?path=storage-refresh.md', 'POST', '# Space changed');
@@ -1273,15 +1301,14 @@ const checks = [
     try {
       const p = await page(t);
       await home(p);
-      await until(p, () => document.querySelector('.latest.tagbox summary') && !document.querySelector('.latest.tagbox').hidden && document.querySelector('.latest:not(.tagbox):not(.where):not(.collbox) .tick'));
+      await until(p, () => document.querySelector('.latest.tagbox summary') && !document.querySelector('.latest.tagbox').hidden && document.querySelector('.latest:not(.tagbox):not(.where) .tick'));
       const boxes = () => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('.latest:not([hidden])')].map((b) => [b.classList.contains('tagbox') ? 'tags' : b.classList.contains('where') ? 'where' : b.classList.contains('collbox') ? 'colls' : 'recent', [b.querySelector('summary').textContent, b.querySelector('details').open]])));
       const first = await boxes();
-      const said = await p.evaluate(() => document.querySelector('.latest:not(.tagbox):not(.where):not(.collbox) .tick .said')?.textContent);
+      const said = await p.evaluate(() => document.querySelector('.latest:not(.tagbox):not(.where) .tick .said')?.textContent);
       check(t, /^Tags\d/.test(first.tags?.[0]) && first.tags[1] === false && first.recent?.[0].startsWith('Recent annotations') && first.recent[1] === true && (!first.where || first.where[1] === true),
         `the front page's boxes each fold under their name and count: the tags (in #fav's place) folded, the others open (${JSON.stringify(first)})`);
-      // The collections before the tags, open (24 November 2026, asked: "Collections should show more prominent and first on pages before tags").
-      const collBox = await p.evaluate(() => { const boxes = [...document.querySelectorAll('.latestRow > .latest')]; return { before: boxes.findIndex((b) => b.classList.contains('collbox')) < boxes.findIndex((b) => b.classList.contains('tagbox')), lines: [...document.querySelectorAll('.latest.collbox .tick[data-path^="collection:"]')].length, pics: document.querySelectorAll('.latest.collbox .tick .tthumb').length }; });
-      check(t, first.colls?.[1] === true && collBox.before && collBox.lines > 0 && collBox.pics === collBox.lines, `  the collections' box before the tags', open, a line with its picture for each (${JSON.stringify(collBox)})`);
+      // The collections' box over the title was taken out (5 December 2026, asked; REVIEW.md 264): the section under it shows them.
+      check(t, !first.colls && await p.evaluate(() => !document.querySelector('.latestRow .collbox')), '  no collections\' box over the title: the Collections section under it has them');
       check(t, said === 'Why it works Each choice is independent, see the rule', `a note's markdown is shown as plain words there ("${said}")`);
       await p.click('.latest.tagbox summary');
       await until(p, () => document.querySelector('.latest.tagbox .chips button'));
@@ -1289,7 +1316,7 @@ const checks = [
       await p.click('.latest.tagbox .chips button[data-tag="fav"]');
       await until(p, () => document.querySelector('.latest.tagbox .tick[data-target="discrete-math/lessons/4-relations.md"] .tthumb'));
       check(t, true, '  a mark pressed lists what is under it, with its picture');
-      await p.click('.latest:not(.tagbox):not(.where):not(.collbox) summary');
+      await p.click('.latest:not(.tagbox):not(.where) summary');
       await p.waitForTimeout(200);
       await p.reload();
       await until(p, () => document.querySelector('.latest.tagbox summary') && !document.querySelector('.latest.tagbox').hidden);
@@ -3579,8 +3606,13 @@ const checks = [
       await api('/api/config', 'PUT', { collections: [...cfg.collections, { id: 'c9', name: 'Spare', ts: 3, items: [{ target: 'discrete-math/' }, { target: 'linked-list.md' }, { target: '#review' }] }, { id: 'c10', name: 'Spare inside', parent: 'c9', ts: 3, items: [] }] });
       const front = cfg.front;
       await open(p, front);
-      await until(p, () => document.querySelector('.pane.active details.inboxFolder > summary[data-path="collection:c9/"]'));
-      await p.evaluate(() => { const d = document.querySelector('.pane.active summary[data-path="collection:c9/"]').parentElement; d.scrollIntoView(); if (!d.open) d.querySelector('summary .fwords').click(); });
+      // Since 5 December 2026 (REVIEW.md 264) the front page's collections are cards in rows; one pressed opens out under its row.
+      const c9 = '.pane.active .homeCollGrid .thumb.coll[data-path="collection:c9/"]';
+      await until(p, () => document.querySelector('.pane.active .homeCollGrid .thumb.coll'));
+      for (let i = 0; i < 5 && !(await p.evaluate((q) => !!document.querySelector(q), c9)); i++) await p.evaluate(() => document.querySelector('.pane.active .homeSect[data-sect="colls"] .kindMore')?.click());
+      await p.evaluate((q) => { const d = document.querySelector(q); d.scrollIntoView(); if (d.getAttribute('aria-expanded') !== 'true') d.click(); }, c9);
+      const opened = await p.evaluate((q) => { const d = document.querySelector(q), u = d.nextElementSibling, g = d.parentElement; return !!u && u.matches('details.under[open]') && u.querySelector('summary').dataset.path === 'collection:c9/' && Math.abs(u.getBoundingClientRect().width - g.getBoundingClientRect().width) < 2 && u.getBoundingClientRect().top >= d.getBoundingClientRect().bottom - 1; }, c9);
+      check(t, opened, 'the front page’s collections are cards; one pressed opens out under its row, the grid’s whole width');
       await until(p, () => document.querySelector('.pane.active details[data-in-coll="c9"] .thumb[data-item="discrete-math/"]'));
       const asked1 = await removeVia('.pane.active details[data-in-coll="c9"] .thumb[data-item="discrete-math/"]', 'Spare');
       for (let i = 0; i < 20 && (await items('c9')).items.some((x) => x.target === 'discrete-math/'); i++) await p.waitForTimeout(100);
@@ -3681,15 +3713,73 @@ const checks = [
     check(t, true, 'put back, it is in the collection as before');
     await api('/api/config', 'PUT', { collections: [] });
   }],
+  ['folders are not a grouping', async (t) => {
+    // 5 December 2026, asked: "I want the only grouping to be tags and collections and Kinds". With the settings'
+    // "show the storage folders" off, as it starts, a folder under a tag is the files in it, the file list has no
+    // folders, and one of the files can be taken out by itself; the switch brings the folders back.
+    await api('/api/config', 'PUT', { tags: [{ tag: 'tripflat', ts: 1, items: [{ label: 'trips/', target: 'trips/' }, { label: 'Trip notes', target: 'trips/notes.md' }, { label: 'Attack', target: 'attack.md' }] }], collections: [{ id: 'cflat', name: 'Flat one', ts: 1, items: [{ label: 'trips/', target: 'trips/' }] }] });
+    const p = await page(t);
+    await openPlain(p, 'tag:tripflat/');
+    await until(p, () => document.querySelector('.pane.active .tagItems tbody tr'));
+    const table = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { rows: [...a.querySelectorAll('.tagItems tbody tr')].map((r) => r.dataset.path || ('folder ' + r.dataset.folder)), says: a.querySelector('p.sub')?.textContent || '', count: a.querySelector('.listBar .count')?.textContent || '' }; });
+    check(t, table.rows.length === 6 && !table.rows.some((r) => r.startsWith('folder ')) && ['trips/notes.md', 'attack.md', 'trips/pictures/photo-1.png', 'trips/pictures/photo-4.png'].every((x) => table.rows.includes(x)), `a tag's table: a folder under it is the files in it, each once, no line for the folder (${table.rows})`);
+    check(t, /^6 under it/.test(table.says) && /^6 things/.test(table.count), `and it counts the files (${table.says} · ${table.count})`);
+    await cardsOn(p);
+    const cards = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { tiles: a.querySelectorAll('.tagItems .folderTiles .thumb, .tagItems .thumb.lying').length, cards: a.querySelectorAll('.tagItems > .thumbs > .thumb').length }; });
+    check(t, cards.tiles === 0 && cards.cards === 6, `in cards: no tile lying down, a card for each file (${JSON.stringify(cards)})`);
+    const nav = await p.evaluate(() => ({ folders: [...document.querySelectorAll('#tree summary[data-folder]')].map((x) => x.dataset.folder).filter((f) => f !== 'inbox' && f !== 'devbox:console'), names: [...document.querySelectorAll('#tree > .sect > details > summary')].map((x) => x.dataset.name || x.textContent.trim().split(/\s/)[0]) }));
+    check(t, !nav.folders.length && !nav.names.includes('Folders') && !nav.names.includes('Unfiled'), `the file list has no folder and no Folders section (${JSON.stringify(nav)})`);
+    await openTagFolds(p);
+    const mark = await p.evaluate(() => [...document.querySelectorAll('#tree .sect.group .tag')].find((x) => x.firstChild?.textContent === '#tripflat')?.textContent || '');
+    check(t, /6/.test(mark), `the tag's mark in the list counts the files (${mark})`);
+    // One file of the folder taken out by itself: the others stay, each an item now; nothing else goes.
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active .viewAs button')].find((b) => b.textContent === 'table').click());
+    await until(p, () => document.querySelector('.pane.active .tagItems tbody tr[data-path="trips/pictures/photo-2.png"]'));
+    const row = await p.evaluate(() => { const r = document.querySelector('.pane.active .tagItems tbody tr[data-path="trips/pictures/photo-2.png"]'); return { tag: r.dataset.tag, target: r.dataset.target }; });
+    check(t, row.tag === 'tripflat' && row.target === 'trips/pictures/photo-2.png', `a file there through its folder carries the tag and its own target, for "Take out of #tag" (${JSON.stringify(row)})`);
+    await p.click('.pane.active .tagItems tbody tr[data-path="trips/pictures/photo-2.png"]', { button: 'right' });
+    await until(p, () => !document.getElementById('itemMenu').hidden);
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].find((b) => /^Take out of #tripflat/.test(b.textContent)).click());
+    await until(p, () => /sure\?/.test([...document.querySelectorAll('#itemMenu button')].at(-1)?.textContent || ''));   // asked again first
+    await p.evaluate(() => [...document.querySelectorAll('#itemMenu button')].at(-1).click());
+    await until(p, () => document.querySelectorAll('.pane.active .tagItems tbody tr').length === 5 && !document.querySelector('.pane.active .tagItems tbody tr[data-path="trips/pictures/photo-2.png"]'));
+    let kept = [];
+    for (let i = 0; i < 40; i++) { kept = ((await api('/api/config')).tags || []).find((x) => x.tag === 'tripflat')?.items.map((x) => x.target) || []; if (!kept.includes('trips/')) break; await p.waitForTimeout(150); }
+    check(t, !kept.includes('trips/') && !kept.includes('trips/pictures/photo-2.png') && ['trips/notes.md', 'attack.md', 'trips/pictures/photo-1.png', 'trips/pictures/photo-3.png', 'trips/pictures/photo-4.png'].every((x) => kept.includes(x)) && kept.length === 5, `taken out, the hub's tag holds the other files, each an item, and not that one (${kept})`);
+    // A collection of the old shape with the folder in it: the same.
+    await openPlain(p, 'collection:cflat/');
+    await until(p, () => document.querySelector('.pane.active .collItems'));
+    const coll = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { tiles: a.querySelectorAll('.collItems .thumb.lying, .collItems tr[data-folder]').length, files: a.querySelectorAll('.collItems .thumb[data-path], .collItems tr[data-path]').length }; });
+    check(t, coll.tiles === 0 && coll.files === 5, `a collection holding the folder shows its files, no tile (${JSON.stringify(coll)})`);
+    // Over a file's title no folder is a step; its folder's page, from a link, is one list with no folders in it.
+    await openPlain(p, 'trips/notes.md');
+    await until(p, () => document.querySelector('.pane.active .crumbs, .pane.active nav.way'), null, 8000).catch(() => {});
+    const way = await p.evaluate(() => [...document.querySelectorAll('.pane.active article :is(.crumbs, nav.way, .way) :is(a, button)')].map((x) => x.textContent.trim()));
+    check(t, !way.includes('trips'), `over a document's title no folder is a step (${way})`);
+    await openPlain(p, 'trips/');
+    await until(p, () => document.querySelector('.pane.active .browse'));
+    const fp = await p.evaluate(() => { const a = document.querySelector('.pane.active article'); return { folderCards: a.querySelectorAll('.thumb[data-folder]').length, group: [...a.querySelectorAll('.listBar button')].some((b) => /group by folder/.test(b.textContent)), items: a.querySelectorAll('.browse [data-path]').length }; });
+    check(t, fp.folderCards === 0 && !fp.group && fp.items >= 5, `a folder's own page is one list of everything in it: no folder card, no "group by folder" (${JSON.stringify(fp)})`);
+    // The switch, in the settings: on, the folders are back; off again, gone.
+    await foldersOn(p);
+    await until(p, () => document.querySelector('#tree summary[data-name="Folders"]'));
+    await openPlain(p, 'collection:cflat/');
+    await until(p, () => document.querySelector('.pane.active .collItems'));
+    check(t, await p.evaluate(() => !!document.querySelector('.pane.active .collItems :is(.thumb.lying, tr[data-folder])')), '"show the storage folders" in the settings: the Folders section is back, and the collection has the folder as a tile');
+    await p.evaluate(async () => { const wait = (f) => new Promise((ok) => { const t = setInterval(() => { if (f()) { clearInterval(t); ok(); } }, 50); }); const sb = document.getElementById('settingsBtn'), sw = () => document.getElementById('foldersSwitch'); if (!sw()) sb.click(); await wait(sw); sw().click(); await wait(() => /^show/.test(sw()?.textContent || '')); sb.click(); });
+    await until(p, () => !document.querySelector('#tree summary[data-name="Folders"]') && !document.querySelector('.pane.active .collItems :is(.thumb.lying, tr[data-folder])'));
+    check(t, true, 'pressed again, they are gone from the list and the page at once');
+    await api('/api/config', 'PUT', { tags: [], collections: [] });
+  }],
   ['uploads hidden', async (t) => {
     // The uploads under their kinds can be hidden on this device: the collections, the tags and the inbox remain, with
     // Unfiled for what is in no collection; the kinds live on as the tiles; shown again, all is as it was.
     const p = await page(t);
-    await p.goto(base + '/');
+    await open(p, '');   // with the folders shown (foldersOn): the uploads' switch is about them
     await until(p, () => document.querySelector('#tree summary[data-coll="starter"]') && document.querySelector('#tree summary[data-name="Folders"]'));   // one line for the folders (24 November 2026), no heading for each kind
     await p.click('#settingsBtn');
-    await until(p, () => [...document.querySelectorAll('#net button')].some((b) => b.textContent === 'hide the uploads'));
-    await p.evaluate(() => [...document.querySelectorAll('#net button')].find((b) => b.textContent === 'hide the uploads').click());
+    await until(p, () => [...document.querySelectorAll('#settings button')].some((b) => b.textContent === 'hide the uploads'));
+    await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => b.textContent === 'hide the uploads').click());
     await until(p, () => !document.querySelector('#tree summary[data-name="Folders"]') && document.querySelector('#tree summary[data-name="Unfiled"]'));
     check(t, await p.evaluate(() => ![...document.querySelectorAll('#tree .sect.cat > details > summary')].some((s) => ['Notes', 'Code', 'Mixed', 'Audio', 'Video', 'Image/video galleries', 'Books and documents'].includes(s.dataset.name)) && !!document.querySelector('#tree summary[data-coll="starter"]')), 'hidden: no kind in the list, the collections still there');
     await p.evaluate(() => { document.querySelector('#tree summary[data-name="Unfiled"]').parentNode.open = true; });
@@ -3697,9 +3787,7 @@ const checks = [
     check(t, await p.evaluate(() => !!document.querySelector('#tree summary[data-folder="trips"]') && !document.querySelector('#tree summary[data-folder="docs"]') && !!document.querySelector('#tree .file[data-path="styled.html"]')), 'Unfiled holds the uploads and loose files in no collection, not the starter material');
     await p.click('#settingsBtn');
     await open(p, '');
-    // The short front page (21 November 2026) has the folders behind "Folders, as before…".
-    await until(p, () => document.querySelector('.pane.active .homeFolders button'));
-    await p.click('.pane.active .homeFolders button');
+    // The short front page has the folders only with "show the storage folders" on, as it is here (open).
     await until(p, () => document.querySelector('.pane.active .library:not(.home) h5'));
     check(t, await p.evaluate(() => [...document.querySelectorAll('.pane.active .library:not(.home) h5')].map((h) => h.textContent).join(',') === 'Collections,Unfiled'), 'the library: the collections and Unfiled, no kind');
     check(t, await p.evaluate(() => document.querySelectorAll('.pane.active .tiles button').length > 0), 'the kinds live on as the tiles');
@@ -3708,8 +3796,8 @@ const checks = [
     check(t, await p.evaluate(() => document.querySelector('#tree summary[data-coll="starter"]').parentNode.open && !!document.querySelector('#tree .file.active[data-path="docs/02-data-structures/lru-cache.md"]')), 'the way to where you are goes through the collection the folder is in');
     // Filing by kind: one collection per kind of the unfiled uploads, on the hub; Unfiled is then the loose files alone.
     await p.click('#settingsBtn');
-    await until(p, () => [...document.querySelectorAll('#net button')].some((b) => b.textContent.startsWith('file the ')));
-    await p.evaluate(() => [...document.querySelectorAll('#net button')].find((b) => b.textContent.startsWith('file the ')).click());
+    await until(p, () => [...document.querySelectorAll('#settings button')].some((b) => b.textContent.startsWith('file the ')));
+    await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => b.textContent.startsWith('file the ')).click());
     await until(p, () => !document.getElementById('gate').hidden);
     let cfg;
     for (let i = 0; i < 40 && !(cfg = await api('/api/config')).collections?.some((c) => c.items.some((it) => it.target === 'trips/')); i++) await p.waitForTimeout(100);
@@ -3718,7 +3806,7 @@ const checks = [
     await p.evaluate(() => [...document.querySelectorAll('#gate button')].find((b) => b.textContent === 'undo').click());
     for (let i = 0; i < 40 && (cfg = await api('/api/config')).collections?.length !== 1; i++) await p.waitForTimeout(100);
     check(t, cfg.collections.length === 1, 'undone in one press');
-    await p.evaluate(() => [...document.querySelectorAll('#net button')].find((b) => b.textContent === 'show the uploads').click());
+    await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => b.textContent === 'show the uploads').click());
     await until(p, () => document.querySelector('#tree summary[data-name="Folders"]') && !document.querySelector('#tree summary[data-name="Unfiled"]'));
     check(t, true, 'shown again: the folders are back and Unfiled gone');
     // With search to get around, the search's empty page lists the collections.
@@ -3835,8 +3923,8 @@ const checks = [
     check(t, true, '“the notes it finds…” narrows it, and its page says the rule in a line');
     // A sheet made on another device reaches this one; one arranged by hand is under "Curated".
     await api('/api/config', 'PUT', { sheets: [...((await api('/api/config')).sheets || []), { id: 'sElse', name: 'From elsewhere', ts: Date.now(), rule: { words: 'other type', where: ['sheetdocs/'] }, group: 'doc' }, { id: 'sCur', name: 'By hand', ts: Date.now(), rule: {}, group: 'doc', curated: true, items: [], hidden: [] }] });
-    await until(p, () => document.querySelector('#tree .file[data-path="sheet:sElse/"]') && document.querySelector('#tree summary[data-name="Curated"] ~ .kids .file[data-path="sheet:sCur/"]'), null, 15000);
-    check(t, await p.evaluate(() => /1$/.test(document.querySelector('#tree .file[data-path="sheet:sElse/"]').textContent)), 'a sheet made on another device shows in the list without a reload, with its count; a curated one under “Curated”');
+    await until(p, () => document.querySelector('#tree .file[data-path="sheet:sElse/"]') && document.querySelector('#tree summary[data-name="Handpicked"] ~ .kids .file[data-path="sheet:sCur/"]'), null, 15000);
+    check(t, await p.evaluate(() => /1$/.test(document.querySelector('#tree .file[data-path="sheet:sElse/"]').textContent)), 'a sheet made on another device shows in the list without a reload, with its count; a curated one under “Handpicked”');
     // On a phone: the page inside the screen, a passage a full touch target, the dialog inside the screen.
     const m = await page(t, PHONE);
     await open(m, sp);
@@ -3930,7 +4018,8 @@ const checks = [
     for (let i = 0; i < 50 && !(mine = (notes = await api('/api/notes')).find((n) => n.text === 'written under the clip')); i++) await p.waitForTimeout(100);
     check(t, mine?.doc === which && !mine.replyTo && mine.via?.sheet === 'clipsheet' && !mine.quote, `a reply under a clip is a note on the clip, saying which page it was written on (${JSON.stringify(mine)})`);
     await until(p, (w) => [...document.querySelectorAll('.pane.active .sheetRow.sheetClip')].some((r) => r.dataset.clip === w && /written under the clip/.test(r.querySelector('.sheetReply')?.textContent || '')), which, 10000);
-    check(t, await p.evaluate(() => document.querySelectorAll('.pane.active .sheetRow').length === 60), '  shown under its clip, not as a row of its own');
+    // Since 5 December 2026 (REVIEW.md 261) the page drawn again keeps how far "show more" went: all 66, not one more.
+    check(t, await p.evaluate(() => document.querySelectorAll('.pane.active .sheetRow').length === 66), '  shown under its clip, not as a row of its own (and the rows shown before the reply are all still there)');
     // A reply under a highlight.
     await p.evaluate((id) => { const row = document.querySelector(`.pane.active .sheetRow[data-id="${id}"]`) || [...document.querySelectorAll('.pane.active .sheetRow')].find((r) => r.dataset.id === id); row.scrollIntoView(); [...row.querySelectorAll('.meta button')].find((b) => b.textContent === 'reply').click(); }, hl.id).catch(async () => { await p.evaluate(() => document.querySelector('.pane.active .kindMore')?.click()); });
     if (!(await p.$('.pane.active .sheetAnswer textarea'))) await p.evaluate((id) => { const row = [...document.querySelectorAll('.pane.active .sheetRow')].find((r) => r.dataset.id === id); [...row.querySelectorAll('.meta button')].find((b) => b.textContent === 'reply').click(); }, hl.id);
@@ -4188,19 +4277,30 @@ const checks = [
       await open(p, (await api('/api/config')).front);
       await until(p, () => document.querySelector('.latest.tagbox summary'));
       if (!(await p.evaluate(() => document.querySelector('.latest.tagbox details')?.open))) await p.click('.latest.tagbox summary');
+      // Since 5 December 2026 (REVIEW.md 264) a press changes only the list under the marks: the marks stay a cloud, the
+      // one pressed where it was; 18 marks, then "more…"; a tag's first 8 lines, then "show more"; nothing scrolls by itself.
+      await until(p, () => document.querySelector('.latest.tagbox .chips .tagMoreMarks'));
+      const few = await p.evaluate(() => ({ n: document.querySelectorAll('.latest.tagbox .chips button[data-tag]').length, last: !!document.querySelector('.latest.tagbox .chips button[data-tag="zlong"]'), more: document.querySelector('.latest.tagbox .tagMoreMarks').textContent }));
+      check(t, few.n === 18 && !few.last && /^\d+ more…$/.test(few.more), `${name}: the front page’s Tags box shows 18 marks and "more…" for the rest (${JSON.stringify(few)})`);
+      await p.evaluate(() => document.querySelector('.latest.tagbox .tagMoreMarks').click());
       await until(p, () => document.querySelector('.latest.tagbox .chips button[data-tag="zlong"]'));
-      await p.evaluate(() => document.querySelector('.latest.tagbox .chips button[data-tag="zlong"]').click());
-      await until(p, () => document.querySelectorAll('.latest.tagbox .tag-items .tick').length >= 20);
+      const place = () => p.evaluate(() => { const r = document.querySelector('.latest.tagbox .chips button[data-tag="zlong"]').getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top)].join(); });
+      const was = await place(), first = await p.evaluate(() => document.querySelector('.latest.tagbox .chips button'));
+      await p.evaluate(() => { window.__first = document.querySelector('.latest.tagbox .chips button'); document.querySelector('.latest.tagbox .chips button[data-tag="zlong"]').click(); });
+      await until(p, () => document.querySelectorAll('.latest.tagbox .tag-items .tick').length === 8);
       await p.waitForTimeout(150);
       const f = await p.evaluate(() => {
-        const box = document.querySelector('.latest.tagbox'), bar = box.querySelector('.chips.one-row'), mark = bar?.querySelector('[aria-pressed="true"]'), list = box.querySelector('.tag-items'), foot = box.querySelector('.listing > .foot');
+        const box = document.querySelector('.latest.tagbox'), bar = box.querySelector('.chips'), mark = bar?.querySelector('[aria-pressed="true"]'), list = box.querySelector('.tag-items'), foot = box.querySelector('.listing > .foot'), more = foot?.querySelector('.tagMoreLines');
         if (!bar || !mark || !list || !foot) return null;
-        const a = bar.getBoundingClientRect(), m = mark.getBoundingClientRect(), l = list.getBoundingClientRect();
-        return { lines: new Set([...bar.children].map((c) => Math.round(c.getBoundingClientRect().top))).size, seen: m.left >= a.left - 1 && m.right <= a.right + 1, scrolls: list.scrollHeight > list.clientHeight + 20, tall: l.height, limit: Math.min(19 * 16, innerHeight * 0.4) + 3, footUnder: foot.getBoundingClientRect().top >= l.bottom - 1, boxScrolls: box.scrollHeight > box.clientHeight + 1 && getComputedStyle(box).overflowY !== 'visible' };
+        const scrolls = (n) => n.scrollHeight > n.clientHeight + 1 && getComputedStyle(n).overflowY !== 'visible';
+        return { cloud: getComputedStyle(bar).flexWrap === 'wrap' && !bar.classList.contains('one-row'), same: window.__first === bar.querySelector('button'), head: box.querySelector('.tagHead b')?.textContent, lines: list.children.length, more: more?.textContent || '', footUnder: foot.getBoundingClientRect().top >= list.getBoundingClientRect().bottom - 1, scrolls: [box, bar, list].map(scrolls).join(), wide: document.documentElement.scrollWidth > innerWidth + 1 };
       });
-      check(t, f && f.lines === 1 && f.seen && f.scrolls && f.tall <= f.limit && f.footUnder && !f.boxScrolls, `${name}: the front page’s Tags box the same: one line of marks, the list scrolled by itself, the box not scrolled as a whole (${JSON.stringify(f)})`);
-      await p.evaluate(() => document.querySelector('.latest.tagbox .chips button[data-tag="zlong"]').click());
-      await until(p, () => !document.querySelector('.latest.tagbox .chips.one-row') && document.querySelector('.latest.tagbox .chips'));
+      check(t, f && f.cloud && f.same && (await place()) === was && f.head === '#zlong' && f.lines === 8 && /^show 8 more \(\d+ left\)$/.test(f.more) && f.footUnder && f.scrolls === 'false,false,false' && !f.wide, `${name}: a tag pressed there: the marks are not drawn again and the one pressed stays where it was, its first 8 lines under them, nothing scrolled by itself (${JSON.stringify(f)})`);
+      await p.evaluate(() => document.querySelector('.latest.tagbox .tagMoreLines').click());
+      await until(p, () => document.querySelectorAll('.latest.tagbox .tag-items .tick').length === 16);
+      check(t, (await place()) === was, `${name}: "show more" adds 8 lines, the marks where they were`);
+      await p.evaluate(() => document.querySelector('.latest.tagbox .tagHead button').click());
+      await until(p, () => !document.querySelector('.latest.tagbox .tag-items') && !document.querySelector('.latest.tagbox .chips [aria-pressed="true"]'));
       if (opts !== COMPUTER) continue;
       // The "Collections" line: a right click gives the reader's menu, not the browser's.
       await until(p, () => document.querySelector('#tree summary[data-colls]'));
@@ -4633,9 +4733,9 @@ const checks = [
     check(t, true, 'another device sees them as before: it is this device’s alone');
     // The panel: bring back.
     await p.click('#settingsBtn');
-    await until(p, () => [...document.querySelectorAll('#net button')].some((b) => b.textContent.startsWith('put away…')));
-    check(t, await p.evaluate(() => [...document.querySelectorAll('#net button')].find((b) => b.textContent.startsWith('put away…')).textContent) === 'put away… (2)', 'the settings count what is put away');
-    await p.evaluate(() => [...document.querySelectorAll('#net button')].find((b) => b.textContent.startsWith('put away…')).click());
+    await until(p, () => [...document.querySelectorAll('#settings button')].some((b) => b.textContent.startsWith('put away…')));
+    check(t, await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => b.textContent.startsWith('put away…')).textContent) === 'put away… (2)', 'the settings count what is put away');
+    await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => b.textContent.startsWith('put away…')).click());
     await until(p, () => !document.getElementById('gate').hidden && document.querySelectorAll('#gate .item').length === 2);
     await p.evaluate(() => [...document.querySelectorAll('#gate button')].find((b) => b.textContent === 'bring all back').click());
     await until(p, () => document.querySelector('#tree .file[data-path="styled.html"]'));
@@ -4708,8 +4808,8 @@ const checks = [
     check(t, !asked.length, `the strip says they are the same bytes from the hub's sets, asking for no hash (${asked.join(' ')})`);
     // The settings: the index and the copies.
     await p.evaluate(() => document.getElementById('settingsBtn').click());
-    await until(p, () => [...document.querySelectorAll('#net button')].some((b) => b.textContent === 'the hub\u2019s index…'));
-    await p.evaluate(() => [...document.querySelectorAll('#net button')].find((b) => b.textContent === 'the hub\u2019s index…').click());
+    await until(p, () => [...document.querySelectorAll('#settings button')].some((b) => b.textContent === 'the hub\u2019s index…'));
+    await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => b.textContent === 'the hub\u2019s index…').click());
     await until(p, () => /known|Not begun yet/.test(document.querySelector('#gate .indexSays')?.textContent || ''), null, 15000);
     const says = await p.evaluate(() => document.querySelector('#gate .indexSays').textContent);
     check(t, /files? known|Not begun yet/.test(says), `the dialog says how far the pass has got (${says})`);
@@ -4988,8 +5088,8 @@ const checks = [
     const p = await page(t);
     await open(p, 'bulkdel/');
     if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
-    await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)), null, 15000);
-    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => [...document.querySelectorAll('#settings button')].some((b) => /^organize…/.test(b.textContent)), null, 15000);
+    await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /^organize…/.test(b.textContent)).click());
     await until(p, () => document.querySelector('#organize .orgTab.on'));
     await p.evaluate(() => document.querySelector('#organize .orgTab').click());   // Files
     await p.fill('#organize .orgBar input[type="search"]', 'bulkdel');
@@ -5311,8 +5411,8 @@ const checks = [
       await p.keyboard.press('Escape');
       // Organize: the tag box of a file at the side, a field of one name.
       if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
-      await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
-      await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+      await until(p, () => [...document.querySelectorAll('#settings button')].some((b) => /^organize…/.test(b.textContent)));
+      await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /^organize…/.test(b.textContent)).click());
       await until(p, () => document.querySelector('#organize .orgTab.on'));
       await p.fill('#organize .orgBar input[type="search"]', 'attack');
       await until(p, () => document.querySelector('#organize .orgSpace > .orgRow[data-path="attack.html"]'));
@@ -5358,8 +5458,8 @@ const checks = [
     await open(p, 'attack.md');
     const openOrg = async () => {
       if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
-      await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
-      await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+      await until(p, () => [...document.querySelectorAll('#settings button')].some((b) => /^organize…/.test(b.textContent)));
+      await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /^organize…/.test(b.textContent)).click());
       await until(p, () => document.querySelector('#organize .orgTab.on'));
     };
     await openOrg();
@@ -5505,8 +5605,8 @@ const checks = [
     const q = await page(t, PHONE);
     await open(q, 'attack.md');
     await q.evaluate(() => document.getElementById('settingsBtn').click());
-    await until(q, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
-    await q.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(q, () => [...document.querySelectorAll('#settings button')].some((b) => /^organize…/.test(b.textContent)));
+    await q.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /^organize…/.test(b.textContent)).click());
     await until(q, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length > 3);
     const look = await q.evaluate(() => { const r = document.querySelector('#organize .orgSpace > .orgRow'), c = document.querySelector('#organize .orgCard').getBoundingClientRect(); return { h: r.getBoundingClientRect().height, line2: getComputedStyle(r.querySelector('.orgLine2')).display, w: c.width, wide: document.documentElement.scrollWidth <= innerWidth }; });
     check(t, look.h === 56 && look.line2 === 'block' && look.w === 390 && look.wide, `on a phone: the whole screen, a line of two rows each (${JSON.stringify(look)})`);
@@ -5538,8 +5638,8 @@ const checks = [
     await open(p, 'attack.md');
     const openOrg = async () => {
       if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
-      await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
-      await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+      await until(p, () => [...document.querySelectorAll('#settings button')].some((b) => /^organize…/.test(b.textContent)));
+      await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /^organize…/.test(b.textContent)).click());
       await until(p, () => document.querySelector('#organize .orgTab.on'));
     };
     const tab = (name) => p.evaluate((n) => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith(n)).click(), name);
@@ -5675,8 +5775,8 @@ const checks = [
     const p = await page(t);
     await open(p, 'attack.md');
     if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
-    await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
-    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => [...document.querySelectorAll('#settings button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /^organize…/.test(b.textContent)).click());
     await until(p, () => document.querySelector('#organize .orgTab.on'));
     const tab = (name) => p.evaluate((n) => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith(n)).click(), name);
     await tab('Files');
@@ -5719,8 +5819,8 @@ const checks = [
     await p.reload();
     await p.waitForFunction(() => document.querySelector('#tree .file, #tree summary'));
     if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
-    await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
-    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => [...document.querySelectorAll('#settings button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /^organize…/.test(b.textContent)).click());
     await until(p, () => document.querySelector('#organize .orgTab.on'));
     await tab('Changes');
     await until(p, () => [...document.querySelectorAll('#organize .orgBody button.main')].some((b) => /^Apply: go on/.test(b.textContent) && !b.disabled));
@@ -5747,8 +5847,8 @@ const checks = [
     const p = await page(t);
     await open(p, 'attack.md');
     if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
-    await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
-    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => [...document.querySelectorAll('#settings button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /^organize…/.test(b.textContent)).click());
     await until(p, () => document.querySelector('#organize .orgTab.on'));
     const tab = (name) => p.evaluate((n) => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith(n)).click(), name);
     await tab('Files');
@@ -5822,8 +5922,8 @@ const checks = [
     const p = await page(t);
     await open(p, 'attack.md');
     if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
-    await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
-    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => [...document.querySelectorAll('#settings button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /^organize…/.test(b.textContent)).click());
     await until(p, () => document.querySelector('#organize .orgTab.on'));
     const tab = (name) => p.evaluate((n) => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith(n)).click(), name);
     await tab('Files');
@@ -5882,8 +5982,8 @@ const checks = [
       const p = await page(t);
       await open(p, 'attack.md');
       if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
-      await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
-      await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+      await until(p, () => [...document.querySelectorAll('#settings button')].some((b) => /^organize…/.test(b.textContent)));
+      await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /^organize…/.test(b.textContent)).click());
       await until(p, () => document.querySelector('#organize .orgTab.on'));
       await p.evaluate(() => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith('Files')).click());
       await until(p, () => document.querySelector('#organize .orgBar input[type="search"]'));
@@ -5929,8 +6029,8 @@ const checks = [
     const p = await page(t);
     await open(p, 'attack.md');
     await p.locator('#settingsBtn').click();
-    await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
-    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => [...document.querySelectorAll('#settings button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /^organize…/.test(b.textContent)).click());
     await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length > 3);
     await p.fill('#organize .orgBar input[type="search"]', 'Downloads/');
     await until(p, () => !/sizes:/.test(document.querySelector('#organize .orgCount').textContent) && document.querySelectorAll('#organize .orgSpace > .orgRow').length === 3, undefined, 10000);
@@ -5960,7 +6060,7 @@ const checks = [
     check(t, true, 'the reader calls it by its new name (its tab)');
     // The same pattern, a different new name: picked up again from "used lately".
     await p.locator('#settingsBtn').click();
-    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /^organize…/.test(b.textContent)).click());
     await until(p, () => document.querySelector('#organize .orgTab.on')?.textContent.startsWith('Changes'));   // it opens where it was left
     await p.evaluate(() => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent === 'Files').click());
     await until(p, () => document.querySelector('#organize .orgPattern select[aria-label="Used lately"]'));
@@ -6011,8 +6111,8 @@ const checks = [
     const p = await page(t);
     await open(p, 'attack.md');
     await p.locator('#settingsBtn').click();
-    await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
-    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => [...document.querySelectorAll('#settings button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /^organize…/.test(b.textContent)).click());
     await until(p, () => document.querySelector('#organize .orgBar input[type="search"]'));
     await p.fill('#organize .orgBar input[type="search"]', 'Shut/');
     await until(p, () => !/sizes:/.test(document.querySelector('#organize .orgCount').textContent) && [...document.querySelectorAll('#organize .orgSpace > .orgRow')].every((r) => r.dataset.path.startsWith('Shut/')), undefined, 15000);
@@ -6042,8 +6142,8 @@ const checks = [
     const openIt = async (p) => {
       await open(p, 'attack.md');
       await p.evaluate(() => document.getElementById('settingsBtn').click());
-      await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
-      await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+      await until(p, () => [...document.querySelectorAll('#settings button')].some((b) => /^organize…/.test(b.textContent)));
+      await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /^organize…/.test(b.textContent)).click());
       await until(p, () => document.querySelector('#organize .orgBar input[type="search"]'));
       await p.fill('#organize .orgBar input[type="search"]', 'Pick/');
       await until(p, () => { const r = [...document.querySelectorAll('#organize .orgSpace > .orgRow')]; return r.length === 6 && r.every((x) => x.dataset.path.startsWith('Pick/')); }, undefined, 15000);
@@ -6876,8 +6976,8 @@ const checks = [
     await until(p, () => !document.querySelector('.pane.active .lockbox'), undefined, 10000);
     const organize = async () => {
       if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
-      await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
-      await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+      await until(p, () => [...document.querySelectorAll('#settings button')].some((b) => /^organize…/.test(b.textContent)));
+      await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /^organize…/.test(b.textContent)).click());
       await until(p, () => document.querySelector('#organize .orgTab.on'));
     };
     const tab = (name) => p.evaluate((n) => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith(n)).click(), name);
@@ -6996,8 +7096,8 @@ const checks = [
     await open(p, 'attack.md');
     const organize = async () => {
       if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.locator('#settingsBtn').click();
-      await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
-      await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+      await until(p, () => [...document.querySelectorAll('#settings button')].some((b) => /^organize…/.test(b.textContent)));
+      await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /^organize…/.test(b.textContent)).click());
       await until(p, () => document.querySelector('#organize .orgTab.on'));
     };
     const tab = (name) => p.evaluate((n) => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith(n)).click(), name);

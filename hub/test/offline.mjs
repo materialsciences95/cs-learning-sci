@@ -6,7 +6,7 @@
 //   node test/offline.mjs            (needs server-cpp/hubd built, and a Chromium: see test/browser.mjs)
 //
 // HUBD=<path> tests another copy of the server; HUB_TEST_BROWSER=<path> names the browser; HUB_TEST_PORT moves it off 4431;
-// HUB_TEST_ONLY=lockaway,internallinks,chooser,scanned,edited,added,heldup,unreadable,kept,linked,pinned,sheets,collection,tags,nested,groups,inboxgroups,inboxmusic,seek,kinds,names,authors,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,word,plain,room,refresh runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
+// HUB_TEST_ONLY=lockaway,internallinks,chooser,scanned,edited,added,heldup,unreadable,kept,linked,pinned,sheets,handpicked,collection,tags,flat,nested,groups,inboxgroups,inboxmusic,seek,kinds,names,authors,way,outside,auto,merged,move,organize,collmaker,music,copies,held,writings,wrjoin,lockkin,look,keys,focus,back,quick,qbar,spread,outline,own,word,plain,room,refresh,movekeys runs only those parts (the contents button is in `kept`). HUB_TEST_LIVE=1 prints each check as it is made (the list is otherwise printed at the end).
 // HUB_TEST_SHOTS=<folder> leaves pictures of the player's sheet (part "kept") and of the collection's page with the hub off there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -16,6 +16,23 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { barsOut } from './phone-bars.mjs';
 import { covered, mark } from './cover.mjs';   // HUB_TEST_COVER=<folder>: which code each part runs (test:map)
+
+// The folders are not drawn anywhere unless the settings' "show the storage folders" is on (foldersShown in app.js; 5
+// December 2026): pressed here, for the checks of what is drawn only then (the old lists by folder, the versions on the
+// front page).
+const foldersOn = (p) => p.evaluate(async () => {
+  const wait = (f) => new Promise((ok) => { const t = setInterval(() => { if (f()) { clearInterval(t); ok(); } }, 50); });
+  const sb = document.getElementById('settingsBtn'), sw = () => document.getElementById('foldersSwitch');
+  if (!sw()) sb.click();
+  await wait(sw);
+  if (/^show/.test(sw().textContent)) { sw().click(); await wait(() => /^hide/.test(sw()?.textContent || '')); }
+  sb.click();
+});// The same, waited for until this device has kept it, so that a load after it (the hub stopped) starts with them shown.
+const foldersOnKept = async (p) => {
+  await p.waitForFunction(() => document.getElementById('settingsBtn'));
+  await foldersOn(p);
+  for (let i = 0; i < 50 && !(await p.evaluate(async () => { const { store } = await import('/local.js'); return !!store.get('layout:' + store.get('hub:config')?.root)?.homeFolders; })); i++) await p.waitForTimeout(100);
+};
 
 const here = dirname(fileURLToPath(import.meta.url)), hubDir = resolve(here, '..'), repo = resolve(hubDir, '..');
 const work = join(repo, 'server-cpp', 'build', 'offline-test'), ws = join(work, 'ws');
@@ -479,7 +496,7 @@ async function run(name, userAgent, roomToo) {
     await until(() => document.getElementById('tocBtn').dataset.kind === 'settings').catch(() => {});
     await p.tap('#tocBtn');
     const set = await p.evaluate(() => ({ kind: document.getElementById('tocBtn').dataset.kind, lines: [...document.querySelectorAll('#dial .d')].map((d) => d.textContent), says: document.querySelector('#dial .dialWords small')?.textContent }));
-    check(set.kind === 'settings' && set.lines.includes('This device') && /out of reach/.test(set.says || ''), `the contents button over the settings lists their sections, and says the hub is out of reach (${JSON.stringify(set)})`);
+    check(set.kind === 'settings' && set.lines.includes('On this device') && /out of reach/.test(set.says || ''), `the contents button over the settings lists their sections, and says the hub is out of reach (${JSON.stringify(set)})`);
     await p.evaluate(() => { document.getElementById('tocBtn').click(); document.getElementById('settingsBtn').click(); });
     await p.evaluate(() => document.body.classList.contains('m-side') && document.getElementById('mFiles').click());
   }
@@ -1377,10 +1394,10 @@ async function pinned(name, userAgent) {
     check(/Last connected (just now|a minute ago|\d+ minutes ago)/.test(off) && /always stays on this device/.test(off), `the flyout says the server is not reachable, and when it last answered (${off})`);
     await p.tap('#statusFly .sfX');
     // Its folders are panels that open where they are (14 November 2026): with the hub stopped, one still opens to its
-    // cards. Since the short home (21 November 2026) they are behind "Folders, as before…" at its foot.
+    // cards. Since 5 December 2026 only with the settings' "show the storage folders" on.
     const panel = '#panes .pane.active .library summary[data-folder="kept"]';
     check(!(await p.$(panel)), 'the short front page lists no folder');
-    await p.tap('#panes .pane.active .homeFolders button');
+    await foldersOn(p);
     await until((q) => document.querySelector(q), panel);
     await p.tap(panel + ' .fwords');
     await until((q) => document.querySelector(q).parentElement.querySelector('.thumbs.inner .thumb[data-path="kept/paper.pdf"]'), panel).then(() => check(true, 'with the hub off, a folder on the front page opens where it is, its files as cards'), () => check(false, 'with the hub off, a folder on the front page opens where it is, its files as cards'));
@@ -1395,6 +1412,67 @@ async function pinned(name, userAgent) {
   } catch (e) { check(false, 'the front page kept: ' + e.message.split('\n')[0]); }
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();   // stopped above: it ended by a signal
+}
+// Folders are not a grouping (5 December 2026, asked: "I want the only grouping to be tags and collections and Kinds"):
+// a folder uploaded under a tag is kept through the tag's own "keep all of it", each file read back from this device;
+// then, the hub's process stopped, the tag's page lists the files in it (those of the folder inside it too), no folder
+// as a line or a tile, the file list has no folders, and a file deep in the folder opens from this device.
+async function flatOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  rmSync(join(ws, '.hub.tags.json'), { force: true });
+  mkdirSync(join(ws, 'flatpack', 'inner'), { recursive: true });
+  writeFileSync(join(ws, 'flatpack', 'first.md'), '# First of the pack\n\nFirst words.\n');
+  writeFileSync(join(ws, 'flatpack', 'second.md'), '# Second of the pack\n\nSecond words.\n');
+  writeFileSync(join(ws, 'flatpack', 'inner', 'deep.md'), '# Deep in the pack\n\nDeep words, kept on this device.\n');
+  await startHub();
+  const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  await json('/api/config', 'PUT', { tags: [{ tag: 'flat', ts: Date.now(), items: [{ label: 'flatpack/', target: 'flatpack/', ts: Date.now() }] }] });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  const copied = (path) => p.evaluate(async (path) => { const { store, idb } = await import('/local.js'); const rec = await idb.get('docs', store.get('hub:config')?.root + '|' + path); return typeof rec?.text === 'string' && rec.text.length > 0; }, path);
+  const files = ['flatpack/first.md', 'flatpack/second.md', 'flatpack/inner/deep.md'];
+  const look = () => p.evaluate(() => {
+    const a = document.querySelector('#panes .pane.active article');
+    return { rows: [...a.querySelectorAll('.tagItems tbody tr')].map((r) => r.dataset.path || 'folder ' + r.dataset.folder).sort(), says: a.querySelector('p.sub')?.textContent || '',
+      nav: [...document.querySelectorAll('#tree summary[data-folder]')].map((x) => x.dataset.folder).filter((f) => f !== 'inbox' && f !== 'devbox:console'), section: !!document.querySelector('#tree summary[data-name="Folders"]') };
+  });
+  try {
+    await start('tag:flat/');
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start('tag:flat/');
+    await until(() => document.querySelectorAll('#panes .pane.active .tagItems tbody tr').length === 3);
+    const on = await look();
+    check(on.rows.join() === [...files].sort().join() && /^3 under it/.test(on.says), `a folder under a tag: its page lists the files in it, the ones in a folder inside it too, and counts them (${on.rows} · ${on.says})`);
+    check(!on.nav.length && !on.section, `the file list has no folder and no Folders section (${JSON.stringify(on.nav)})`);
+    await p.evaluate(() => [...document.querySelectorAll('#panes .pane.active article button')].find((b) => /^keep all of it on this device/.test(b.textContent)).click());
+    let here = false;
+    for (let i = 0; i < 80 && !here; i++) { here = (await Promise.all(files.map(copied))).every(Boolean); if (!here) await p.waitForTimeout(250); }
+    check(here, 'the tag\'s "keep all of it" keeps every file of the folder, each read back from this device');
+    await p.waitForTimeout(500);
+    await stopHub();
+    await start('tag:flat/');
+    await until(() => document.querySelectorAll('#panes .pane.active .tagItems tbody tr').length === 3, null, 20000);
+    const off = await look();
+    check(off.rows.join() === [...files].sort().join() && !off.rows.some((r) => r.startsWith('folder ')) && !off.nav.length && !off.section, `with the hub off: the same three files, no line for the folder, none in the file list (${off.rows})`);
+    await p.evaluate(() => [...document.querySelectorAll('#panes .pane.active .viewAs button')].find((b) => b.textContent === 'cards').click());
+    await until(() => document.querySelectorAll('#panes .pane.active .tagItems > .thumbs > .thumb').length === 3);
+    const cards = await p.evaluate(() => { const a = document.querySelector('#panes .pane.active article'); return { tiles: a.querySelectorAll('.tagItems .thumb.lying').length, cards: a.querySelectorAll('.tagItems > .thumbs > .thumb').length, wide: document.documentElement.scrollWidth > innerWidth + 1 }; });
+    check(cards.tiles === 0 && cards.cards === 3 && !cards.wide, `as cards: a card for each file, no tile lying down, nothing wider than the phone (${JSON.stringify(cards)})`);
+    if (shots) await p.screenshot({ path: join(shots, 'tag-folder-as-files-server-off-phone.png') });
+    await p.evaluate(() => document.querySelector('#panes .pane.active .tagItems .thumb[data-path="flatpack/inner/deep.md"]').click());
+    await until(() => /Deep words, kept on this device/.test(document.querySelector('#panes .pane.active article')?.textContent || ''), null, 20000).then(() => check(true, 'a file deep in the folder opens from this device, pressed on the tag\'s page'), () => check(false, 'a file deep in the folder opens from this device, pressed on the tag\'s page'));
+    const way = await p.evaluate(() => [...document.querySelectorAll('#panes .pane.active nav.crumbs :is(a, button)')].map((x) => x.textContent.trim()));
+    check(!way.some((w) => w === 'flatpack' || w === 'inner'), `over its title no folder is a step of the way (${way})`);
+  } catch (e) { check(false, 'folders are not a grouping: ' + e.message.split('\n')[0]); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+  rmSync(join(ws, 'flatpack'), { recursive: true, force: true });
+  rmSync(join(ws, '.hub.tags.json'), { force: true });
 }
 // Sheets with the hub's process stopped (13 November 2026): the documents a sheet draws from are kept through its own
 // line, each read back from this device before the sheet says so; then, the hub stopped, the sheet opens from what
@@ -1488,6 +1566,140 @@ async function sheetsOff(name, userAgent) {
   if (server.exitCode === null && server.signalCode === null) await stopHub();
   writeFileSync(join(ws, 'notes', 'notes.json'), '[]\n');
 }
+// A handpicked sheet with the hub's process stopped (5 December 2026): a note picked from its menu into a new sheet and
+// a voice memo picked on the sheet's page; kept, then, the hub stopped, the sheet opens from this device with both, the
+// memo plays from its kept copy where it is, a reply and a note are written in place (the note box at the foot put
+// away meanwhile), a group is made and the memo moved under it; all of it kept here and on the hub once it answers.
+async function handpickedOff(name, userAgent) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  await startHub();
+  const json = (path, method, body) => fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  const A = 'README.md', MEMO = 'Voice memos/An idea said aloud.wav';
+  mkdirSync(join(ws, 'Voice memos'), { recursive: true });
+  writeFileSync(join(ws, 'Voice memos', 'An idea said aloud.wav'), silence(2));
+  const onA = await json('/api/notes', 'POST', { doc: A, quote: 'A series of self-contained, runnable C lessons.', text: '' });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', ...(userAgent ? { userAgent } : {}) });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
+  const press = (sel) => p.evaluate((sel) => document.querySelector(sel).click(), sel);
+  const menuLine = (re) => p.evaluate((re) => [...document.querySelectorAll('#itemMenu button')].find((b) => new RegExp(re).test(b.textContent)).click(), re);
+  const mine = () => p.evaluate(async () => { const { store } = await import('/local.js'); const root = store.get('hub:config')?.root; return (store.get('collections:' + root) || []).find((c) => c.name === 'Picked off'); });
+  const shot = async (file) => { if (shots) await p.screenshot({ path: join(shots, file) }); };
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    // A note's menu: "Add to a sheet…", a new sheet by its name.
+    await start(A);
+    await until((id) => document.querySelector(`#notes .note[data-id="${id}"]`), onA.id, 20000);
+    await p.evaluate((id) => document.querySelector(`#notes .note[data-id="${id}"]`).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 300 })), onA.id);
+    await until(() => !document.getElementById('itemMenu').hidden);
+    await menuLine('^Add to a sheet');
+    await until(() => document.querySelector('#gate .card.pickSheet input'));
+    await p.fill('#gate .card.pickSheet input', 'Picked off');
+    await press('#gate .card.pickSheet button.main');
+    await until(() => document.getElementById('gate').hidden);
+    const made = await mine();
+    check(made && made.show === 'notes' && made.curated === true && made.fill === false && made.group === 'hand' && JSON.stringify(made.order) === JSON.stringify([{ id: onA.id }]), `a note's menu puts it on a new handpicked sheet: a collection that shows notes, only what was picked (${JSON.stringify(made)})`);
+    const SHEET = 'collection:' + made.id + '/';
+    await start(SHEET);
+    await until((id) => document.querySelector(`#panes article.sheetPage .sheetRow[data-id="${id}"]`), onA.id, 20000);
+    // "+ add…" on its page finds the voice memo; it is a row that plays.
+    await press('#panes .sheetBar .sheetAdd');
+    await until(() => document.querySelector('#gate .card.sheetFind .sheetSug'));
+    await p.fill('#gate .card.sheetFind input', 'idea said');
+    await until(() => document.querySelectorAll('#gate .card.sheetFind .sheetSug').length === 1);
+    await press('#gate .card.sheetFind .sheetSug');
+    await until(() => document.querySelector('#gate .card.sheetFind .sheetSug')?.disabled);
+    await press('#gate .x');
+    await until(() => document.querySelector('#panes .sheetRow.sheetMemo audio'));
+    check(true, '“+ add…” on the sheet finds a voice memo by its name and puts it on the sheet as a clip with a player');
+    await until(() => document.querySelector('#panes .sheetKeep button'));
+    await press('#panes .sheetKeep button');
+    await until(() => /Every document it draws from is on this device \(2\)/.test(document.querySelector('#panes .sheetKeep')?.textContent || ''), null, 60000);
+    let onHub = null;
+    for (let i = 0; i < 80 && !onHub; i++) { await p.waitForTimeout(250); onHub = ((await fetch(base + '/api/config').then((r) => r.json())).collections || []).find((c) => c.name === 'Picked off' && (c.order || []).some((x) => x.path)); }
+    check(onHub && onHub.fill === false && JSON.stringify(onHub.order) === JSON.stringify([{ id: onA.id }, { path: MEMO }]), `the hub keeps the sheet with what was picked, the memo by its path (${JSON.stringify(onHub?.order)})`);
+
+    // The hub's process stopped.
+    await stopHub();
+    await start(SHEET);
+    await until(() => document.querySelectorAll('#panes article.sheetPage .sheetRow').length === 2, null, 20000);
+    const played = await p.evaluate(async () => {
+      const a = document.querySelector('#panes .sheetRow.sheetMemo audio');
+      for (let i = 0; i < 100 && !a.src; i++) await new Promise((ok) => setTimeout(ok, 100));
+      a.preload = 'auto'; a.muted = true;
+      const ready = new Promise((ok) => { a.addEventListener('loadedmetadata', () => ok(true), { once: true }); a.addEventListener('error', () => ok(false), { once: true }); setTimeout(() => ok(false), 8000); });
+      a.load();
+      const ok = a.readyState >= 1 || await ready;
+      return { ok, from: a.src.slice(0, 5), seconds: Math.round(a.duration || 0) };
+    });
+    check(played.ok && played.from === 'blob:' && played.seconds === 2, `with the hub off the sheet opens from this device and the memo plays where it is, from its kept copy (${JSON.stringify(played)})`);
+    // A reply written in place: the note box at the foot is put away while the row's box is open, and back after.
+    await press(`#panes .sheetRow[data-id="${onA.id}"] .rowReply`);
+    await until(() => document.activeElement?.closest?.('.sheetAnswer'));
+    await p.keyboard.type('A reply written with the hub off');
+    const typing = await p.evaluate(() => ({ foot: getComputedStyle(document.getElementById('composer')).display, box: (() => { const r = document.querySelector('#panes .sheetAnswer').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })(), lines: document.querySelector('#panes .sheetAnswer textarea').rows }));
+    await shot('handpicked-reply-server-off-phone.png');
+    await press('#panes .sheetAnswer button.main');
+    await until(() => [...document.querySelectorAll('#panes .sheetReply')].some((d) => /A reply written with the hub off/.test(d.textContent)));
+    const after = await p.evaluate(() => ({ foot: getComputedStyle(document.getElementById('composer')).display, box: !!document.querySelector('#panes .sheetAnswer') }));
+    check(typing.foot === 'none' && typing.box && typing.lines === 1 && after.foot !== 'none' && !after.box, `a reply is written in the row, in sight, the note box at the foot put away meanwhile and back once sent (${JSON.stringify({ typing, after })})`);
+    // The note itself, written where the highlight is shown; a draft closed is kept and said.
+    await press(`#panes .sheetRow[data-id="${onA.id}"] .meta .qlink:not(.rowReply)`);
+    await until(() => document.activeElement?.closest?.('.sheetAnswer'));
+    await p.keyboard.type('Its note, added on the sheet');
+    await p.keyboard.press('Escape');
+    await press(`#panes .sheetRow[data-id="${onA.id}"] .rowReply`);
+    await p.keyboard.type('half a reply');
+    await p.keyboard.press('Escape');
+    const draft = await p.evaluate((id) => document.querySelector(`#panes .sheetRow[data-id="${id}"] .rowReply`).textContent, onA.id);
+    await press(`#panes .sheetRow[data-id="${onA.id}"] .meta .qlink:not(.rowReply)`);
+    const back = await p.evaluate(() => document.querySelector('#panes .sheetAnswer textarea').value);
+    await p.keyboard.press('Control+Enter');
+    await until(() => /Its note, added on the sheet/.test(document.querySelector('#panes .sheetRow .sheetText')?.textContent || ''));
+    check(draft === 'reply (draft)' && back === 'Its note, added on the sheet', `a box closed with words in it keeps them as a draft (“${draft}”, “${back}”), and the note is written where the highlight is shown`);
+    // A group, and the memo moved under it.
+    await press('#panes .sheetBar .sheetGroupAdd');
+    await until(() => document.querySelector('#gate input'));
+    await p.fill('#gate input', 'Said aloud');
+    await press('#gate button.main');
+    await until(() => document.querySelector('#panes .sheetGroup[data-group] h2'));
+    await press('#panes .sheetRow.sheetMemo .sheetDots');
+    await until(() => !document.getElementById('itemMenu').hidden);
+    await menuLine('^Move to a group');
+    await until(() => document.querySelector('#gate .sheetSug'));
+    await p.evaluate(() => [...document.querySelectorAll('#gate .sheetSug')].find((b) => /Said aloud/.test(b.textContent)).click());
+    await until(() => document.querySelector('#panes .sheetGroup[data-group] .sheetRow.sheetMemo'));
+    await shot('handpicked-arranged-server-off-phone.png');
+    const laid = await p.evaluate(() => [...document.querySelectorAll('#panes .sheetGroup')].map((g) => [g.querySelector('h2').hidden ? '' : g.querySelector('h2').firstChild.textContent, g.querySelectorAll('.sheetRow').length]));
+    check(JSON.stringify(laid) === JSON.stringify([['', 1], ['Said aloud', 1]]), `a group made with the hub off, the memo moved under it (${JSON.stringify(laid)})`);
+    // Left and opened again, still off: all of it is on this device.
+    await start(SHEET);
+    await until(() => document.querySelector('#panes .sheetGroup[data-group] .sheetRow.sheetMemo') && [...document.querySelectorAll('#panes .sheetReply')].some((d) => /A reply written with the hub off/.test(d.textContent)), null, 20000);
+    check(true, 'opened again with the hub still off: the group, the reply and the note are kept on this device');
+    // The hub back: the sheet as arranged, and the reply, are on it.
+    await startHub();
+    await start(SHEET);
+    let c = null, said = [];
+    for (let i = 0; i < 120 && !(c && said.length === 2); i++) {
+      await p.waitForTimeout(250);
+      c = ((await fetch(base + '/api/config').then((r) => r.json())).collections || []).find((x) => x.name === 'Picked off' && (x.order || []).some((e) => e.heading));
+      said = (await fetch(base + '/api/notes').then((r) => r.json())).filter((n) => /A reply written with the hub off|Its note, added on the sheet/.test(n.text || ''));
+    }
+    check(c && JSON.stringify(c.order) === JSON.stringify([{ id: onA.id }, { heading: 'Said aloud' }, { path: MEMO }]) && said.length === 2 && said.some((n) => n.replyTo === onA.id && n.via?.sheet === made.id), `once the hub is back it has the sheet as arranged and what was written (${JSON.stringify(c?.order)}, ${said.length} notes)`);
+    const cfg = await fetch(base + '/api/config').then((r) => r.json());
+    await json('/api/config', 'PUT', { base: cfg.rev, collections: (cfg.collections || []).filter((x) => x.name !== 'Picked off') });   // as it was
+  } catch (e) { check(false, 'a handpicked sheet with the hub off: ' + e.message.split('\n')[0]); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+  rmSync(join(ws, 'Voice memos'), { recursive: true, force: true });
+  writeFileSync(join(ws, 'notes', 'notes.json'), '[]\n');
+}
 // A collection's page with the hub off (14 November 2026): one grid of what is in it, the trail over its title, and as
 // a list the size of a file kept on this device (measured there, the server not being asked) and its date.
 async function collectionOff(name, userAgent) {
@@ -1511,6 +1723,7 @@ async function collectionOff(name, userAgent) {
     await start();
     await p.evaluate(() => navigator.serviceWorker.ready);
     if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    await foldersOnKept(p);   // the folder in it as a tile: only with "show the storage folders" on (5 December 2026; without: the part "flat")
     await start(PAGE);
     await until(() => document.querySelectorAll('#panes .pane.active .collItems .thumb').length === 4);
     await p.evaluate((path) => document.querySelector(`#panes .pane.active .thumb[data-item="${path}"] button[data-keep]`).click(), PDF);
@@ -1943,7 +2156,7 @@ async function inboxGroupsOff(name, userAgent) {
       .map((x) => (x.matches('h2') ? 'h2:' + x.textContent : x.matches('summary') ? 'line:' + x.querySelector('.fwords b').textContent : x.dataset.path.replace(/^inbox\//, '').replace(/\.md$/, '')))
       .map((x) => x.replace(/^line:Yesterday$/, 'line:Today'));   // the workspace's own files, written as the checks began: yesterday only just after midnight
     return {
-      order, trip: line(a?.querySelector('details.inboxUpload > summary[data-chip="trip"]')), pack: line(a?.querySelector('details.inboxUpload > summary[data-folder="inbox/pack"]')),
+      order, trip: line(a?.querySelector('details.inboxUpload > summary[data-chip="trip"]')), pack: line([...(a?.querySelectorAll('details.inboxUpload > summary:not([data-chip])') || [])].find((x) => x.parentElement.querySelector('.thumb[data-path^="inbox/pack/"]'))), packFolder: !!a?.querySelector('summary[data-folder="inbox/pack"]'),
       week: line(a?.querySelector('details.inboxPeriod[data-period="week"] > summary')), earlier: line(a?.querySelector('details.inboxPeriod[data-period="earlier"] > summary')),
     };
   });
@@ -1958,12 +2171,12 @@ async function inboxGroupsOff(name, userAgent) {
     await start('inbox/');
     await until(() => document.querySelector('#panes .pane.active summary[data-chip="trip"] ~ .thumbs .thumb[data-path]'), null, 20000).catch(() => {});
     let o = await page();
-    const want = ['h2:Latest', 'loose', 'line:#trip', 'line:pack', 'single-1', 'single-2', 'single-3', 'single-4', 'single-5', 'h2:Before that', 'line:Today', 'line:Earlier this week', 'line:Earlier'];
+    const want = ['h2:Latest', 'loose', 'line:#trip', 'line:2 files added together', 'single-1', 'single-2', 'single-3', 'single-4', 'single-5', 'h2:Before that', 'line:Today', 'line:Earlier this week', 'line:Earlier'];
     check(o.order.join('|') === want.join('|'), `"Latest", its eight uploads the latest first (a file alone a card, more a line), then "Before that" by when (${o.order.join(' | ')})`);
     const shown = o.trip?.cards.length || 0, left = Number(/^show (\d+) more$/.exec(o.trip?.more || '')?.[1] || 0);
     check(o.trip && /^12 files/.test(o.trip.sub) && o.trip.open, `the twelve files sent together under #trip are one line, open to begin with (${JSON.stringify(o.trip && { sub: o.trip.sub, open: o.trip.open })})`);
     check(shown > 0 && shown < 12 && Math.max(...o.trip.perCol) === 2 && shown === 2 * o.trip.perCol.length && shown + left === 12, `opened, two rows of its cards, as many as the width holds, and "show N more" for the rest (${shown} shown in columns ${JSON.stringify(o.trip.perCol)}, "${o.trip.more}")`);
-    check(o.pack?.open && /^2 files/.test(o.pack.sub) && o.pack.cards.sort().join('|') === 'inbox/pack/one.md|inbox/pack/two.md', `two files sent together in a folder are a line named by it (${JSON.stringify(o.pack)})`);
+    check(o.pack?.open && !o.packFolder && o.pack.name === '2 files added together' && /^2 files/.test(o.pack.sub) && o.pack.cards.sort().join('|') === 'inbox/pack/one.md|inbox/pack/two.md', `two files sent together in a folder with no tag are a line of files added together, not named by the folder (5 December 2026) (${JSON.stringify(o.pack)})`);
     check(o.week?.open && o.week.cards.join('|') === 'inbox/week-1.md|inbox/week-2.md' && o.earlier?.open && o.earlier.cards.join('|') === 'inbox/old-1.md', `before Latest, by when, each open, the latest first (${o.week?.cards.join(', ')}; ${o.earlier?.cards.join(', ')})`);
     await shot('inbox-latest-server-off-phone.png');
     await p.evaluate(() => document.querySelector('#panes .pane.active h2.inboxHead[data-part="earlier"]')?.scrollIntoView());
@@ -2543,15 +2756,15 @@ async function kindsOff(name, userAgent) {
       const a = document.querySelector('.pane.active article');
       return { tiles: [...a.querySelectorAll('.kindTile:not(.studioTile)')].map((b) => [b.dataset.path, b.querySelector('b').textContent, Number(b.querySelector('small').textContent)]),
         inbox: a.querySelector('details.homeInbox .fwords')?.textContent || '', heads: [...a.querySelectorAll('.library h5')].map((h) => h.firstChild.textContent),
-        lately: [...a.querySelectorAll('.library.home details.inboxFolder:not(.homeInbox) > summary b')].map((b) => b.textContent), apps: [...a.querySelectorAll('.homeApps .tag')].map((b) => b.firstChild.textContent),
+        lately: [...a.querySelectorAll('.homeCollGrid .thumb.coll .nm')].map((b) => b.textContent), tagTiles: [...a.querySelectorAll('.tagTiles .tagTile')].map((b) => b.querySelector('b').textContent + ' ' + b.querySelector('small').textContent), apps: [...a.querySelectorAll('.homeApps .tag')].map((b) => b.firstChild.textContent),
         folders: a.querySelectorAll('summary[data-folder]').length, sw: a.querySelector('.homeFolders button')?.textContent || '', wide: document.documentElement.scrollWidth > innerWidth + 1 };
     });
     const count = Object.fromEntries(home.tiles.map(([path, , n]) => [path, n]));
     check(home.tiles.length >= 6 && home.tiles.every(([path, nm, n]) => /^kind:[a-z]+\/$/.test(path) && nm && n > 0) && count['kind:recording/'] === 1 && count['kind:clip/'] === 1 && count['kind:book/'] >= 1,
       `with the hub off, the front page has a tile for each Kind with what is in it (${home.tiles.map(([, nm, n]) => nm + ' ' + n).join(', ')})`);
-    check(/Inbox/.test(home.inbox) && home.heads.join() === 'Collections,Kinds,Apps,Books' && home.lately.join() === 'Added to now,Made long ago,Book pile' && home.apps.includes('Page capture') && home.apps.at(-1).startsWith('+ Add'),
-      `the inbox's line, then the collections last added to, the Kinds, the apps (${home.heads}; ${home.lately}; ${home.apps.length} apps)`);
-    check(home.folders === 0 && /Folders, as before/.test(home.sw) && !home.wide, 'no folder is listed on it; "Folders, as before…" is one press away; nothing wider than the screen');
+    check(/Inbox/.test(home.inbox) && home.heads.join() === 'Tags,Collections,Kinds,Apps,Books' && home.tagTiles.join() === 'Newer 2,older 2,Shelf +1' && home.lately.join() === 'Added to now,Made long ago,Book pile' && home.apps.includes('Page capture') && home.apps.at(-1).startsWith('+ Add'),
+      `the inbox's line, then the tags (a nested one under its first name) and the collections as cards, the last added to first, the Kinds, the apps (${home.heads}; ${home.tagTiles}; ${home.lately}; ${home.apps.length} apps)`);
+    check(home.folders === 0 && !home.sw && !home.wide, 'no folder is listed on it, and no switch for them at its foot (the settings have it, since 5 December 2026); nothing wider than the screen');
     await shot('home-server-off-phone.png');
     // The Books gallery at the foot (30 November 2026, asked): books, tags and collections in one grid, the last read
     // first; a tag's or a collection's card stands with the book read last in it, before it on a tie.
@@ -2651,6 +2864,7 @@ async function wayOff(name, userAgent) {
     await start();
     await p.evaluate(() => navigator.serviceWorker.ready);
     if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    await foldersOnKept(p);   // the steps here are folders' own pages: only with "show the storage folders" on (5 December 2026)
     for (const f of ['a', 'b', 'c']) { await start(`way/${f}/FRONTPAGE.md`); await at({ a: 'Alpha', b: 'Beta', c: 'Gamma' }[f]); }   // a front page is kept by itself
     await p.waitForTimeout(500);
     await stopHub();
@@ -2719,15 +2933,13 @@ async function lockAwayOff(name, userAgent) {
     // With the hub up: the file opened behind its lock, and kept on this device from its line in the list.
     await start('tag:away/');
     await unlock();
-    // Pressed through, as a person would: the folder from the tag's page; there, its one file kept on this device from
-    // "keep all of it on this device", then opened from its card.
-    await until(() => [...document.querySelectorAll('.pane.active tr, .pane.active .thumb, .pane.active .item')].some((e) => /^Away/.test(e.textContent.trim())));
-    await p.evaluate(() => { const x = [...document.querySelectorAll('.pane.active tr, .pane.active .thumb, .pane.active .item')].find((e) => /^Away/.test(e.textContent.trim())); (x.querySelector('a, button.name') || x).click(); });
-    await until(() => document.querySelector('.pane.active .keepTop[data-keepfolder="Away"] button') && document.querySelector('.pane.active .onecard button.main'));
-    await p.click('.pane.active .keepTop[data-keepfolder="Away"] button');
+    // Pressed through, as a person would: the tag's page lists the folder's file itself (no folder is drawn, since 5
+    // December 2026); kept on this device from the tag's "keep all of it on this device", then opened from its line.
+    await until(() => document.querySelector('.pane.active [data-path="Away/kept.md"]'));
+    await p.evaluate(() => [...document.querySelectorAll('.pane.active article button')].find((b) => /^keep all of it on this device/.test(b.textContent)).click());
     for (let i = 0; i < 60 && !(await keptSize()); i++) await p.waitForTimeout(250);
     check((await keptSize()) > 0, 'with the hub up, the file behind the lock is kept on this device');
-    await p.click('.pane.active .onecard button.main');
+    await p.evaluate(() => document.querySelector('.pane.active [data-path="Away/kept.md"]').click());
     await until(() => /Words kept behind the lock/.test(document.querySelector('.pane.active article')?.textContent || ''));
     // A second file put in the folder on the hub while it is open here: in this device's list, never fetched.
     await fetch(base + '/api/upload?path=' + encodeURIComponent('Away/later.md'), { method: 'POST', body: '# Never fetched\n\nNot kept on the device.\n' });
@@ -2785,7 +2997,7 @@ async function lockAwayOff(name, userAgent) {
     check(await findIt(), '  and searched for again, it is still found');
     await start('tag:away/');
     const saidTag = await unlock();
-    const inTag = await until(() => [...document.querySelectorAll('.pane.active tr, .pane.active .thumb, .pane.active .item')].some((e) => /Away|kept/.test(e.textContent)), null, 10000).then(() => true, () => false);
+    const inTag = await until(() => !!document.querySelector('.pane.active :is(tr, .thumb, .item)[data-path="Away/kept.md"]'), null, 10000).then(() => true, () => false);   // the folder's files themselves (5 December 2026)
     check(!saidTag && inTag, `  and the tag made from the folder opens with it and lists what it holds (${saidTag || (inTag ? 'listed' : 'nothing listed')})`);
     // The locked collection: found by its name, its password opening it onto what it holds, as this device last had it.
     const collFound = await findWords('Away reading', 'Away reading');
@@ -3210,8 +3422,8 @@ async function collMakerOff(name, userAgent, viewport = { width: 390, height: 84
   const start = async () => { await p.goto(base + '/'); await until(() => document.querySelector('#tree .file, #tree summary'), null, 20000); };
   const openOrg = async () => {
     if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.evaluate(() => document.getElementById('settingsBtn').click());
-    await until(() => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
-    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(() => [...document.querySelectorAll('#settings button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /^organize…/.test(b.textContent)).click());
     await until(() => document.querySelector('#organize .orgTab'));
   };
   const tab = (n) => p.evaluate((n) => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith(n)).click(), n);
@@ -3327,8 +3539,8 @@ async function tagSugOff(name, userAgent) {
     await until(() => document.getElementById('gate').hidden, null, 5000).catch(() => p.evaluate(() => document.querySelector('#gate button.x')?.click()));
     // Organize's tag on a file.
     await p.evaluate(() => document.getElementById('settingsBtn').click());
-    await until(() => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
-    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(() => [...document.querySelectorAll('#settings button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /^organize…/.test(b.textContent)).click());
     await until(() => document.querySelectorAll('#organize .orgSpace > .orgRow').length > 0);
     await p.evaluate(() => document.querySelector('#organize .orgSpace > .orgRow .orgName').click());
     await until(() => document.querySelector('#organize .orgSide:not([hidden]) .orgInline input'));
@@ -3365,8 +3577,8 @@ async function organizeOff(name, userAgent) {
   const start = async () => { await p.goto(base + '/'); await until(p, () => document.querySelector('#tree .file, #tree summary'), null, 20000); };
   const openOrg = async () => {
     await p.evaluate(() => document.getElementById('settingsBtn').click());
-    await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
-    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => [...document.querySelectorAll('#settings button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /^organize…/.test(b.textContent)).click());
     await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length > 0);
   };
   const tab = (name) => p.evaluate((n) => [...document.querySelectorAll('#organize .orgTab')].find((b) => b.textContent.startsWith(n)).click(), name);
@@ -3434,10 +3646,10 @@ async function organizeOff(name, userAgent) {
     await until(p, () => document.querySelector('#panes .pane.active iframe, #panes .pane.active article, #panes .pane.active canvas, #panes .pane.active audio, #panes .pane.active img'), null, 20000);
     check(await p.evaluate(() => !/not been kept on this device/.test(document.querySelector('#panes .pane.active').textContent)), '  with the hub stopped, it opens from that copy');
     await start();
-    if (await p.evaluate(() => !document.getElementById('settings').hidden && ![...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)))) await p.evaluate(() => document.getElementById('settingsBtn').click());
+    if (await p.evaluate(() => !document.getElementById('settings').hidden && ![...document.querySelectorAll('#settings button')].some((b) => /^organize…/.test(b.textContent)))) await p.evaluate(() => document.getElementById('settingsBtn').click());
     if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.evaluate(() => document.getElementById('settingsBtn').click());
-    await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent)));
-    await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click());
+    await until(p, () => [...document.querySelectorAll('#settings button')].some((b) => /^organize…/.test(b.textContent)));
+    await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /^organize…/.test(b.textContent)).click());
     await until(p, () => document.querySelector('#organize .orgTab'));
     await tab('Changes');
     await until(p, () => /Applied/.test(document.querySelector('#organize .orgBody')?.textContent || ''));
@@ -4037,6 +4249,111 @@ async function qbarOff(name, userAgent) {
     const off = await look();
     check(off.top.includes('mFiles') && off.top.includes('mNotes') && off.top.includes('mMore') && !off.inRow, `"quick buttons below" off: the list's button, the notes and ⋯ are in the navigation bar again (${off.top.join(', ')})`);
   } catch (e) { check(false, 'qbar: ' + e.message.split('\n')[0] + ' ' + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
+  await ctx.close();
+  if (server.exitCode === null && server.signalCode === null) await stopHub();
+}
+
+// Moving a tab by the side named, and what is on the device (part "movekeys", 5 December 2026, asked: "shortcuts to
+// move the focused tab to the other side, maybe cmd shift < or >, also a shortcut to pull up whats on the device"): on
+// a computer with the server's process stopped, over what this device kept. Ctrl+Shift+> (⌘⇧> on a Mac) moves the tab
+// in front to the right pane, opening it; pressed again it says the tab is there and moves nothing; Ctrl+Shift+< brings
+// it back; Ctrl+, and Ctrl+. are still the settings and the page's full screen; Ctrl+9 opens "On this device" with the
+// kept copies listed, and again closes it; "?" lists all three.
+async function moveKeysOff(name) {
+  label = name;
+  rmSync(join(work, 'state'), { recursive: true, force: true });
+  writeFileSync(join(ws, 'kept', 'move-one.md'), '# Move one\n\nThe document moved from side to side.\n');
+  await startHub();
+  const ctx = await browser.newContext({ viewport: { width: 1300, height: 860 }, deviceScaleFactor: 2, serviceWorkers: 'allow' });
+  ctx.setDefaultTimeout(15000);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  const until = (fn, arg, timeout = 15000) => p.waitForFunction(fn, arg, { timeout });
+  const start = async (doc) => { await p.goto(base + (doc ? '/?doc=' + encodeURIComponent(doc) : '/')); await until(() => document.querySelector('#tree .file, #tree summary, #seek'), null, 20000); };
+  const shot = async (file) => { if (shots) await p.screenshot({ path: join(shots, file) }); };
+  const settle = (ms = 400) => p.waitForTimeout(ms);
+  const where = () => p.evaluate(() => { const ps = [...document.querySelectorAll('section.pane')]; return { panes: ps.length, active: ps.findIndex((x) => x.classList.contains('active')), tabs: ps.map((x) => [...x.querySelectorAll('.tab')].map((t) => (t.title || t.textContent).split('/').pop())) }; });
+  const has = (w, i) => (w.tabs[i] || []).some((t) => /move-one/.test(t));
+  try {
+    await start();
+    await p.evaluate(() => navigator.serviceWorker.ready);
+    if (!(await p.evaluate(() => !!navigator.serviceWorker.controller))) await start();
+    await start('kept/move-one.md');
+    await until(() => document.querySelector('#panes .pane.active article h1'), null, 20000);
+    await p.evaluate(() => { for (const b of document.querySelectorAll('.tab .keepB')) if (b.getAttribute('aria-pressed') !== 'true') b.click(); });
+    await settle(1500);
+    await stopHub();
+
+    await start('kept/move-one.md');
+    await until(() => document.querySelector('#panes .pane.active article h1'), null, 20000);
+    await p.evaluate(() => document.activeElement?.blur());
+    await p.keyboard.press('Control+Shift+Comma');
+    await settle(300);
+    let w = await where();
+    check(w.panes === 1 && has(w, 0) && /in the main pane already/.test(await p.evaluate(() => document.body.innerText)), `Ctrl+Shift+< in the main pane says it is there already and moves nothing (${JSON.stringify(w)})`);
+    await p.keyboard.press('Control+Shift+Period');
+    await until(() => document.querySelectorAll('section.pane').length === 2, null, 10000);
+    await settle(600);
+    w = await where();
+    check(w.active === 1 && has(w, 1) && !has(w, 0) && w.tabs[0].length >= 1, `Ctrl+Shift+> moves the tab in front to a pane on the right, in focus there, the main pane left with a page (${JSON.stringify(w)})`);
+    check(await p.evaluate(() => !!document.querySelector('section.pane.active article h1')), '  and it is drawn there with the hub stopped');
+    const tip = await p.evaluate(() => document.querySelector('section.pane.active .split.toMain')?.title || '');
+    check(/Ctrl\+Shift\+</.test(tip), `  "← main" names its key (${tip})`);
+    await shot('move-keys-right-desktop.png');
+    await p.keyboard.press('Control+Shift+Period');
+    await settle(300);
+    w = await where();
+    check(w.panes === 2 && has(w, 1) && /on the right already/.test(await p.evaluate(() => document.body.innerText)), `pressed again on the right, it says so and nothing moves (${JSON.stringify(w)})`);
+    await p.keyboard.press('Control+Shift+Comma');
+    await until(() => document.querySelectorAll('section.pane').length === 1, null, 10000);
+    await settle(600);
+    w = await where();
+    check(w.panes === 1 && has(w, 0), `Ctrl+Shift+< brings it back to the main pane; its last tab gone, the right pane shuts (${JSON.stringify(w)})`);
+    // The main pane's only tab sent right: it joins the tabs there and the two sides are one pane, as "to the right →" does.
+    await p.keyboard.press('Control+Shift+Period');
+    await until(() => document.querySelectorAll('section.pane').length === 2, null, 10000);
+    await settle(600);
+    await p.keyboard.press('Alt+Shift+ArrowLeft');
+    await settle(200);
+    await p.keyboard.press('Control+Shift+Period');
+    await settle(800);
+    w = await where();
+    check(w.panes === 1 && w.tabs[0].length === 2, `the main pane's only tab sent right joins the tab there, one pane left, as the bar's button does (${JSON.stringify(w)})`);
+    // The unshifted keys are what they were.
+    await p.keyboard.press('Control+Comma');
+    await settle(300);
+    check(await p.evaluate(() => { const s = document.getElementById('settings'); return !!s && !s.hidden && s.getBoundingClientRect().height > 0; }), 'Ctrl+, is still the settings');
+    await p.keyboard.press('Control+Comma');
+    await settle(200);
+    await p.keyboard.press('Control+Period');
+    await settle(300);
+    check(await p.evaluate(() => document.body.classList.contains('bare')), 'Ctrl+. is still the page\'s full screen');
+    await p.keyboard.press('Control+Period');
+    await settle(300);
+    // What is on the device.
+    await p.evaluate(() => document.activeElement?.blur());
+    await p.keyboard.press('Control+9');
+    await until(() => document.querySelector('#gate h2')?.textContent === 'On this device', null, 10000);
+    await until(() => /move-one/.test(document.getElementById('gate').innerText) || document.querySelector('#gate details.keptFolder'), null, 15000);
+    const kept = await p.evaluate(() => { for (const d of document.querySelectorAll('#gate details')) d.open = true; return document.getElementById('gate').innerText; });
+    check(/move-one/.test(kept), `Ctrl+9 opens "On this device", the kept copy listed, with the hub stopped (${kept.slice(0, 200).replace(/\n/g, ' | ')})`);
+    await shot('on-this-device-key-desktop.png');
+    await p.keyboard.press('Control+9');
+    await settle(300);
+    check(await p.evaluate(() => document.getElementById('gate').hidden), 'Ctrl+9 again puts it away');
+    await p.keyboard.press('Alt+9');
+    await until(() => document.querySelector('#gate h2')?.textContent === 'On this device', null, 10000);
+    check(true, 'Alt+9 opens it too');
+    await p.keyboard.press('Escape');
+    await settle(300);
+    await p.evaluate(() => document.activeElement?.blur());
+    await p.keyboard.press('?');
+    await until(() => document.querySelector('.keysCard'));
+    const list = await p.evaluate(() => document.querySelector('.keysCard').innerText);
+    check(/Ctrl\+Shift\+>/.test(list) && /Ctrl\+Shift\+</.test(list) && /Ctrl\+9/.test(list) && /On this device/.test(list), '"?" lists Ctrl+Shift+>, Ctrl+Shift+< and Ctrl+9');
+    await p.evaluate(() => [...document.querySelectorAll('.keysCard td')].find((x) => /right pane \(opens/.test(x.textContent))?.scrollIntoView({ block: 'center' }));
+    await shot('move-keys-list-desktop.png');
+  } catch (e) { check(false, 'movekeys: ' + e.message.split('\n')[0] + ' ' + (e.stack.match(/offline\.mjs:\d+/g) || []).slice(-2).join(' ')); }
   await ctx.close();
   if (server.exitCode === null && server.signalCode === null) await stopHub();
 }
@@ -5546,10 +5863,14 @@ try {
   if (runs('pinned')) await pinned('[front page kept, as an iPhone] ', IPHONE);
   if (runs('sheets')) await sheetsOff('[sheets] ', null);
   if (runs('sheets')) await sheetsOff('[sheets, as an iPhone] ', IPHONE);
+  if (runs('handpicked')) await handpickedOff('[handpicked] ', null);
+  if (runs('handpicked')) await handpickedOff('[handpicked, as an iPhone] ', IPHONE);
   if (runs('collection')) await collectionOff('[collection] ', null);
   if (runs('collection')) await collectionOff('[collection, as an iPhone] ', IPHONE);
   if (runs('tags')) await tagOrderOff('[tags in order] ', null);
   if (runs('tags')) await tagOrderOff('[tags in order, as an iPhone] ', IPHONE);
+  if (runs('flat')) await flatOff('[folders are not a grouping] ', null);
+  if (runs('flat')) await flatOff('[folders are not a grouping, as an iPhone] ', IPHONE);
   if (runs('nested')) await nestedOff('[nested tags] ', null);
   if (runs('nested')) await nestedOff('[nested tags, as an iPhone] ', IPHONE);
   if (runs('groups')) await groupsOff('[groups of tags] ', null);
@@ -5605,6 +5926,7 @@ try {
   if (runs('look')) await lookOff('[a highlight\'s look, a computer] ', null, false);
   if (runs('keys')) await keysOff('[keys] ');
   if (runs('focus')) await focusOff('[the pane in focus] ');
+  if (runs('movekeys')) await moveKeysOff('[moving a tab by key, on this device] ');
   if (runs('back')) await backOff('[back] ', null);
   if (runs('back')) await backOff('[back, as an iPhone] ', IPHONE);
   if (runs('quick')) await quickOff('[quick, a phone] ', null);

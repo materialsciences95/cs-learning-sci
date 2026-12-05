@@ -38,10 +38,11 @@ import * as WrSheet from './js/wrsheet.js';
 import { shapedQuote, richQuote, charStyles, pdfRuns, pdfLinkBoxes } from './js/lines.js';
 import { wholeGauntletPage, wholeMarkdown, fileNameOf as wholeFileName } from './js/pagemd.js';
 import { SHORTCUTS, FLYOUT_KEYS, goneSays, shortcutOf, flyoutKeyOf, keyLabel, chordTap, TOUCH, SCOPES, SCOPE_SAYS } from './js/keys.js';
-import { tintCss, tintTheme, cleanHex, cleanHue, cleanRipple, RIPPLE_PHONE, cleanSeed, newSeed, clothOf, SPEEDS as DRAPE_SPEEDS, cleanSpeed, fromOklch, addFavourite, removeFavourite, cleanFavourites, cleanRipples, addRipple, removeRipple, drawDrape, drapeAlphas, DEFAULT as OWN_DEFAULT } from './js/tint.js';
+import { tintCss, tintTheme, cleanHex, cleanHue, cleanRipple, RIPPLE_PHONE, cleanSeed, newSeed, clothOf, SPEEDS as DRAPE_SPEEDS, cleanSpeed, fromOklch, cleanFavourites, cleanRipples, FAVOURITES_MOST, RIPPLES_MOST, drawDrape, drapeAlphas, DEFAULT as OWN_DEFAULT } from './js/tint.js';
+import { mergeReg, cleanReg, sameReg, holdsMore, getReg, setReg, favKey, rippleKey, colourOf, favsOf, ripplesOf, regFrom } from './js/looksync.js';
 import { CLIPS_DIR, TYPED_CLIPS_DIR } from './js/kinds.js';
 import { attachTagSuggest, suggestTags } from './js/tagsuggest.js';
-import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf, rowKey, rowDoc, showsNotes, holdsBy, notesRule, sheetToCollection } from './js/sheets.js';
+import { validSheets, validRule, newId as newSheetId, merge as mergeSheets, matching as sheetMatching, grouped as sheetGrouped, ruleLine as sheetRuleLine, sheetPath, isSheetPath, sheetIdOf, rowKey, rowDoc, showsNotes, holdsBy, notesRule, sheetToCollection, arranged as sheetArranged, cleanOrder, entryKey, inOrder, headingsOf, orderAdd, orderTake, orderMove, orderInto, orderRename, orderMoveGroup } from './js/sheets.js';
 
 // The document engine (marginalia-engine), from the path of the version installed: its manifest names the version
 // (sw.js keeps both), so this page never pairs one version's files with another's. Its text anchors and its highlights
@@ -123,7 +124,7 @@ const unreachable = (opts) => Object.assign(new Error('The server is not reachab
 // kept by the hub with the device, so the Move over page can say which devices have not started on it yet. 5: tags that
 // nest, collections as groups of tags, locks on tags and collections, the Move over record. 6 (step 7): a group's notes
 // view (show, notes, group, curated, order, hidden); the hub keeps those as stored for a reader before 6, which drops them.
-const READER_V = 6;
+const READER_V = 7;
 async function call(url, opts = {}) {
   // Known to be out of reach: nothing waits on it. Only the regular look for
   // the server (`probe`) goes out, and everything resumes when that succeeds.
@@ -143,7 +144,9 @@ async function call(url, opts = {}) {
     const r = await fetch(hub.url + url, { ...(url === '/api/docs' ? { cache: 'no-cache' } : {}), ...opts, headers, signal: ctl.signal });
     clearTimeout(timer);
     setOnline(true);
-    sawServer();
+    // "Last connected" is when the hub last answered, never when it was last asked: an answer that is a gateway's or a
+    // proxy's own (502, 503, 504 with no JSON of the hub's in it) is not the hub's (5 December 2026, asked; REVIEW.md).
+    if (!([502, 503, 504].includes(r.status) && !(r.headers.get('content-type') || '').includes('json'))) sawServer();
     if (opts.method && opts.method !== 'GET' && opts.method !== 'HEAD') invalidateStorage();
     if (r.status === 412 && r.headers.get('X-Hub-Workspace')) workspaceMoved();
     // 401: this device is not (or no longer) paired with the server.
@@ -290,10 +293,11 @@ function pushLook() {
 function adoptLook() {
   const look = hub.url ? null : config.look;
   if (look) {
-    if (fresh.contrast && typeof look.contrast === 'boolean') setContrast(look.contrast);
-    if (fresh.own && cleanHex('#' + look.own)) setOwn('#' + look.own, false);   // Your colour, as the device that last changed it left it
-    const fx = typeof look.ownFx === 'string' && look.ownFx.match(/^(none|pop|glow|pop-glow)(?:-h(\d{1,3}))?(?:-r([0-9a-z]{1,6}))?$/);
-    if (fresh.ownFx && fx) {   // the switches, the accent's hue and the ripple kept, by a flag of their own: set by hand here, never overruled
+    if (fresh.contrast && store.get('contrast') == null && typeof look.contrast === 'boolean') setContrast(look.contrast);   // not when the start itself just set it: the old High contrast theme made Plain with the switch on (setTheme)
+    const reg = Array.isArray(config.ownLook);   // a hub that keeps Your colour's register: the colour and its switches come from it (takeOwnReg, below)
+    if (fresh.own && !reg && cleanHex('#' + look.own)) setOwn('#' + look.own, false);   // Your colour, as the device that last changed it left it
+    const fx = typeof look.ownFx === 'string' && look.ownFx.match(OWN_FX);
+    if (fresh.ownFx && !reg && fx) {   // the switches, the accent's hue and the ripple kept, by a flag of their own: set by hand here, never overruled
       for (const k of ['pop', 'glow']) setOwnHow(k, fx[1].split('-').includes(k), false);
       setOwnHow('hue', fx[2] && +fx[2] < 360 ? cleanHue(fx[2]) : null, false);
       setOwnHow('keep', fx[3] ? cleanSeed(fx[3]) : null, false);
@@ -313,6 +317,7 @@ function adoptLook() {
     }
   }
   lookReady = true;
+  takeOwnReg(config.ownLook);   // Your colour, its favourites and its ripples: the same on every device (below, "the register")
   if (!look && !hub.url && !fresh.theme) pushLook();   // the server has none yet: it is given this device's
 }
 
@@ -731,7 +736,8 @@ $('contrastToggle').onclick = () => setContrast(!contrast);
 // moves around one colour as Sun Sound's moves through its own, with a cloth over it (index.html, "Your colour"); what
 // it is, from the colour, is worked out on the device by js/tint.js and written into <style id="ownTheme">. The colour
 // is kept on this device and sent with the look (`own`, the hex without its '#', as the hub keeps only letters and
-// digits there); the favourites are kept on this device alone (`ownFavs`), up to FAVOURITES_MOST, newest first. Its
+// digits there); the favourites (`ownFavs`, up to FAVOURITES_MOST, newest first) are the same on every device since
+// 5 December 2026 (the register, below). Its
 // controls (#ownBox) are in the settings, under the theme, while some part of the reader is in it, and in ⌘8 always.
 let ownHex = cleanHex(store.get('ownColour')) || OWN_DEFAULT;
 let ownFavs = cleanFavourites(store.get('ownFavs'));
@@ -748,7 +754,7 @@ let ownFavs = cleanFavourites(store.get('ownFavs'));
 const ownHow = { pop: store.get('ownPop') === true, glow: store.get('ownGlow') === true, hue: cleanHue(store.get('ownHue')), keep: cleanSeed(store.get('ownDrapeSeed')),
   speed: cleanSpeed(store.get('ownSpeed')), inner: store.get('ownInner') !== false,   // over the pages in frames: this device's alone
   ripple: store.get('ownRipple') == null ? (matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 500px)').matches ? RIPPLE_PHONE : 1) : cleanRipple(store.get('ownRipple')) };
-let ownRipples = cleanRipples(store.get('ownRipples'));   // every ripple kept on this device, with when (js/tint.js, cleanRipples)
+let ownRipples = cleanRipples(store.get('ownRipples'));   // every ripple kept, with when (js/tint.js, cleanRipples); on every device since 5 December 2026 (the register, below)
 let drapeOff = true, drapeSeed = ownHow.keep ?? newSeed(), drapeMemo = null;   // the cloth now (drapeFrame, below)
 // The cloth's own time: `t0` s at the moment `at`, running on at the speed chosen; a speed changed goes on from where
 // it was (no jump), a cloth laid again starts from 0.
@@ -756,6 +762,79 @@ let drapeClock = { t0: 0, at: Date.now() };
 const speedSays = (v) => (v ? v + '×' : 'still');
 const drapeTime = () => drapeClock.t0 + ((Date.now() - drapeClock.at) / 1000) * ownHow.speed;
 const ownFx = () => ([ownHow.pop && 'pop', ownHow.glow && 'glow'].filter(Boolean).join('-') || 'none') + (ownHow.hue === null ? '' : '-h' + ownHow.hue) + (ownHow.keep === null ? '' : '-r' + ownHow.keep.toString(36));
+// The register (5 December 2026, asked: "theme color/saved colors and saved ripples etc should save and sync across
+// devices"; js/looksync.js): Your colour, its switches with the accent's hue and the ripple in use, the favourites and
+// the ripples kept are the same on every device, each with when it was last changed, the later winning, a removal
+// kept as one. It is kept on this device (`ownReg`) and changed here first, so it holds with the hub away; what the
+// hub has not had is due (`ownRegDue`) and sent when it answers (sendOwnReg; cameBack), where the hub brings it
+// together with what it holds (hub.json's "ownLook") and answers with both. A device that had colours of its own
+// before starts its register from them, stamped old: lists join, and whatever is changed after wins. Which theme is
+// on, the ripples' strength and speed, and "ripple over pages" stay this device's own.
+const OWN_FX = /^(none|pop|glow|pop-glow)(?:-h(\d{1,3}))?(?:-r([0-9a-z]{1,6}))?$/;
+let ownReg = cleanReg(store.get('ownReg'));
+if (store.get('ownReg') == null) {
+  ownReg = regFrom({ colour: store.get('ownColour'), fx: fresh.ownFx && ownHow.hue === null && ownHow.keep === null ? null : ownFx(), favs: ownFavs, ripples: ownRipples });
+  if (ownReg.length) { store.set('ownReg', ownReg); store.set('ownRegDue', true); }   // a device with nothing of its own writes nothing at its start
+}
+// The lists the controls draw, from the register. `keep` false at the start: nothing has changed, so nothing is written.
+function regLists(keep = true) {
+  ownFavs = favsOf(ownReg, FAVOURITES_MOST); ownRipples = ripplesOf(ownReg, RIPPLES_MOST);
+  if (keep) { store.set('ownFavs', ownFavs); store.set('ownRipples', ownRipples); }
+}
+regLists(false);
+// A key set here, now: kept on this device at once, sent when the hub can be reached.
+let ownRegTimer = 0, ownRegSent = null;   // ownRegSent: the register the hub last answered for, so the same is not sent twice
+function regPut(k, v) {
+  if (!k) return;
+  const next = setReg(ownReg, k, v);
+  if (sameReg(next, ownReg)) return;
+  ownReg = next;
+  store.set('ownReg', ownReg);
+  store.set('ownRegDue', true);
+  regLists();
+  sendOwnSoon();
+}
+function sendOwnSoon() { clearTimeout(ownRegTimer); ownRegTimer = setTimeout(sendOwnReg, 1200); }
+async function sendOwnReg() {
+  clearTimeout(ownRegTimer);
+  if (!lookReady || !net.online || hub.url) return;   // still due: sent when the hub answers (cameBack), or when the reader next starts in reach of it
+  const root = config.root, sent = JSON.stringify(ownReg);
+  try {
+    const c = await api('/api/config', 'PUT', { ownLook: ownReg });
+    ownRegSent = sent;
+    if (root !== config.root) return;
+    config = ours(c);
+    store.set(configSlot(), config);
+    if (!Array.isArray(c.ownLook)) return;   // a hub from before the register: still due, for when it is a newer one
+    if (JSON.stringify(ownReg) === sent) store.set('ownRegDue', false); else sendOwnSoon();   // changed again meanwhile: that too
+    takeOwnReg(c.ownLook);
+  } catch { /* still due */ }
+}
+// The hub's register (the settings read at the start, again because hub.json changed, or its answer to ours): brought
+// together with this device's, shown if anything here changed, and sent back if this device holds what the hub has not.
+function takeOwnReg(theirs) {
+  if (hub.url) return;
+  const had = Array.isArray(theirs), merged = mergeReg(ownReg, had ? theirs : []);
+  if (!sameReg(merged, ownReg)) { ownReg = merged; store.set('ownReg', ownReg); regLists(); showOwnReg(); }
+  const more = had ? holdsMore(ownReg, theirs) : ownReg.length > 0;
+  if (more && JSON.stringify(ownReg) !== ownRegSent) { store.set('ownRegDue', true); sendOwnSoon(); }
+  else if (had && !more && store.get('ownRegDue')) store.set('ownRegDue', false);
+}
+// What the register says, shown: the colour and the switches as another device left them, the lists drawn again. Never
+// turns Your colour on by itself: a device in another theme stays in it.
+function showOwnReg() {
+  const h = cleanHex(colourOf(ownReg));
+  if (h && h !== ownHex) { store.set('ownColour', h); setOwn(h, false); }
+  const fx = (getReg(ownReg, 'fx') || '').match(OWN_FX);
+  if (fx && fx[0] !== ownFx()) {
+    for (const k of ['pop', 'glow']) setOwnHow(k, fx[1].split('-').includes(k), false);
+    setOwnHow('hue', fx[2] && +fx[2] < 360 ? cleanHue(fx[2]) : null, false);
+    setOwnHow('keep', fx[3] ? cleanSeed(fx[3]) : null, false);
+    store.set('ownPop', ownHow.pop); store.set('ownGlow', ownHow.glow); store.set('ownHue', ownHow.hue); store.set('ownDrapeSeed', ownHow.keep);
+    drapeFrame();
+  }
+  paintOwn();
+}
 let ownChosen = null;   // the Look's, while it is open: told when a colour is chosen there, so closing it keeps the theme
 let ownMemo = null;
 const ownMade = () => (ownMemo?.hex === ownHex && ownMemo.pop === ownHow.pop && !!ownMemo.glow === ownHow.glow && ownMemo.hue === ownHow.hue && ownMemo.ripple === ownHow.ripple ? ownMemo : (ownMemo = tintTheme(ownHex, ownHow)));
@@ -773,7 +852,7 @@ function paintOwn() {
   const fav = ownFavs.includes(ownHex);
   $('ownSave').setAttribute('aria-pressed', fav);
   $('ownSave').textContent = fav ? '★ favourite' : '☆ favourite';
-  $('ownSave').title = fav ? 'Take this colour out of the favourites' : 'Keep this colour among the favourites, on this device';
+  $('ownSave').title = fav ? 'Take this colour out of the favourites' : 'Keep this colour among the favourites, on every device';
   $('ownFavs').replaceChildren(...ownFavs.map((h) => {
     const line = el('span', 'ownFav'), use = el('button', 'ownUse'), drop = el('button', 'ownDrop', '×'), sw = el('i');
     line.setAttribute('role', 'listitem');
@@ -784,7 +863,7 @@ function paintOwn() {
     use.title = 'Use ' + h;
     use.onclick = () => setOwn(h);
     drop.title = drop.ariaLabel = 'Take ' + h + ' out of the favourites';
-    drop.onclick = () => { ownFavs = removeFavourite(ownFavs, h); store.set('ownFavs', ownFavs); paintOwn(); };
+    drop.onclick = () => { regPut(favKey(h), ''); paintOwn(); };   // out on every device (the register)
     line.append(use, drop);
     return line;
   }));
@@ -814,7 +893,7 @@ function setOwn(hex, keep = true) {
   const h = cleanHex(hex);
   if (!h) return;
   ownHex = h;
-  if (keep) store.set('ownColour', h);
+  if (keep) { store.set('ownColour', h); regPut('colour', h.slice(1)); }
   ownStyle();
   if (keep && !document.querySelector('[data-theme="custom"]')) setTheme('custom');
   else { applyContrast(); dressBooks(); }
@@ -835,7 +914,7 @@ $('ownHex').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.prev
 // and the ripples are in it). `keep` also when nothing changed: the end of a drag keeps what its steps showed.
 function setOwnHow(k, v, keep = true) {
   if (k === 'speed' && v !== ownHow.speed) drapeClock = { t0: drapeTime(), at: Date.now() };   // on from where it was, at the new speed
-  if (k === 'keep' && v !== null) { ownRipples = addRipple(ownRipples, v); store.set('ownRipples', ownRipples); }   // kept here or on another device: in the list
+  if (k === 'keep' && v !== null && !ownRipples.some((r) => r.seed === v)) regPut(rippleKey(v), String(Date.now()));   // kept here: in the list, on every device
   if (k === 'keep' && v !== null && v !== drapeSeed) { drapeSeed = v; drapeClock = { t0: 0, at: Date.now() }; drapeMemo = null; }   // a ripple kept elsewhere: shown here now
   if (ownHow[k] !== v) {
     ownHow[k] = v;
@@ -850,6 +929,7 @@ function setOwnHow(k, v, keep = true) {
   if (k === 'speed') { store.set('ownSpeed', ownHow.speed); return; }   // the same
   if (k === 'inner') { store.set('ownInner', ownHow.inner); return; }   // the same
   store.set('ownPop', ownHow.pop); store.set('ownGlow', ownHow.glow); store.set('ownHue', ownHow.hue); store.set('ownDrapeSeed', ownHow.keep);   // all: the others may have come from the hub
+  regPut('fx', ownFx());
   pushLook();
 }
 // One a frame while a drag or a slider goes, the last always.
@@ -913,7 +993,7 @@ $('ownNewCloth').onclick = () => { if (ownHow.keep !== null) setOwnHow('keep', n
 $('ownKeepCloth').onclick = () => setOwnHow('keep', ownHow.keep === drapeSeed ? null : drapeSeed);
 $('ownRipples').onchange = () => {
   const v = $('ownRipples').value;
-  if (v === 'forget') { ownRipples = removeRipple(ownRipples, ownHow.keep); store.set('ownRipples', ownRipples); paintOwn(); return; }   // out of the list; still in use until let go
+  if (v === 'forget') { regPut(rippleKey(ownHow.keep), ''); paintOwn(); return; }   // out of the list; still in use until let go
   const seed = cleanSeed(Number(v));   // the option's value is the seed in decimal (cleanSeed reads a string as base 36)
   if (seed !== null) setOwnHow('keep', seed); else paintOwn();
   drapeFrame();
@@ -921,7 +1001,7 @@ $('ownRipples').onchange = () => {
 $('ownPop').onclick = () => setOwnHow('pop', !ownHow.pop);
 $('ownGlow').onclick = () => setOwnHow('glow', !ownHow.glow);
 $('ownInner').onclick = () => setOwnHow('inner', !ownHow.inner);
-$('ownSave').onclick = () => { ownFavs = ownFavs.includes(ownHex) ? removeFavourite(ownFavs, ownHex) : addFavourite(ownFavs, ownHex); store.set('ownFavs', ownFavs); paintOwn(); };
+$('ownSave').onclick = () => { regPut(favKey(ownHex), ownFavs.includes(ownHex) ? '' : '1'); paintOwn(); };
 ownStyle();
 // The cloth over Your colour (js/tint.js, FOLDS): drawn on a canvas a twelfth of the page's size, ten times a second,
 // stretched over the page and smoothed by the browser (the folds are hundreds of px wide). Only while the reader's own
@@ -1219,10 +1299,11 @@ function setSettingsOpen(open) {
   document.getElementById('seek')?.classList.toggle('settingsOn', open);
   $('settingsBtn').setAttribute('aria-expanded', open);
   $('seekGear')?.setAttribute('aria-expanded', open);   // the search's own, when getting around by search
-  if (open) { storageAt = 0; renderPrivacy(); }
+  if (open) { storageAt = 0; devRoomAt = 0; renderNet(); }   // renderNet draws the device's part, the library's and (the settings open) renderPrivacy
   paintTocBtn();   // on a phone the contents button is the settings' while they are up
 }
 $('settingsBtn').onclick = () => setSettingsOpen($('settings').hidden);
+$('lookBtn').onclick = () => showLook();   // the themes have a panel of their own: the settings only open it
 $('netBrief').onclick = () => (heldSaid && $('netBrief').textContent === heldSaid ? openHeld() : setSettingsOpen(true));   // a file that cannot be read: its dialog
 $('sideEdge').onclick = () => { setSideOpen(true); save(); focusTree(); };
 $('sideEdge').addEventListener('mouseenter', () => { if (!document.body.classList.contains('side-peek')) focusTree(); document.body.classList.add('side-peek'); });
@@ -2533,7 +2614,6 @@ function saveLocal() {
 function setOnline(on) {
   if (net.online === on) return;
   net.online = on;
-  net.lostAt = on ? 0 : Date.now();
   document.body.classList.toggle('offline', !on);
   renderNet();
   renderPlayers();
@@ -2553,6 +2633,7 @@ async function cameBack() {
   if (!net.online) return;
   if (store.get('thumbsOffDue:' + config.root)) sendThumbsOff();   // thumbnails hidden or brought back while out of reach
   if (store.get('folderPicsDue:' + config.root)) sendFolderPicks();   // a folder's picture chosen while out of reach
+  if (store.get('ownRegDue')) sendOwnReg();   // Your colour, a favourite or a ripple changed while out of reach
   if (store.get('autoKeepDue:' + config.root)) sendAutoKeep();
   for (const a of appDataDue()) appSend(a);   // what an app of the hub changed while out of reach (showHubApp)   // an auto-download turned on or off while out of reach
   wrLocal().then((w) => w.due && wrSend(), () => {});   // what Writings kept here while the hub was out of reach
@@ -2894,12 +2975,11 @@ function renderHubs() {
   sel.hidden = !hubs.length;
   sel.onchange = () => switchHub(sel.value);
   // In the settings: the list, with a way to add to it and take from it.
-  const box = $('hubsBox'), link = (text, fn) => { const b = el('button', '', text); b.onclick = fn; return b; };
+  const box = $('hubsBox'), link = setAct;
   const row = (h) => {
-    const d = el('div', ''), on = h.url === hub.url;
-    d.append(el('b', '', h.name + ' '), el('span', 'sub', h.url ? new URL(h.url).host + ' ' : ''));
-    if (on) d.append(el('span', 'sub', '(viewing) ')); else d.append(link('view', () => switchHub(h.url)), ' ');
-    if (h.url && !hubToken(h.url)) d.append(el('span', 'sub', 'not paired here yet '));
+    const d = el('div', 'setRow'), on = h.url === hub.url;
+    d.append(el('b', 'setK', h.name), el('span', 'setV sub', (h.url ? new URL(h.url).host + ' ' : '') + (on ? '(viewing) ' : '') + (h.url && !hubToken(h.url) ? 'not paired here yet' : '')));
+    if (!on) d.append(link('view', () => switchHub(h.url)));
     if (h.url) d.append(link('remove', async () => {
       try { await saveHubs(hubs.filter((x) => x.url !== h.url)); } catch (e) { net.said = e.offline ? 'This hub is not reachable, and it keeps the list of hubs.' : e.message; return renderNet(); }
       const { [h.url]: gone, ...rest } = store.get('hub:tokens') || {};
@@ -2908,13 +2988,9 @@ function renderHubs() {
     }));
     return d;
   };
-  // This workspace's Move over page (ORGANIZATION.md, step 5), from here as from the short home.
-  const move = el('div', '');
-  move.append(el('span', 'sub', 'This workspace: '), link(config.moveOver?.state === 'applied' ? 'moved over: its record' : 'move over', () => { setSettingsOpen(false); openDoc(MOVEOVER); }));
-  // Organize (TODO.md, "Organize: the migration dialog"): every file in a table, the changes a draft until applied.
-  const waiting = orgWaiting();
-  move.append(el('span', 'sub', ' · '), link(waiting ? `organize… (${countOf(waiting, 'change')} waiting)` : 'organize…', () => { setSettingsOpen(false); openOrganize(); }));
-  box.replaceChildren(row(HOME), ...hubs.map(row), link('add a hub…', addHub), move);
+  // (Organize and Move over, here until 5 December 2026, are the library's: renderLib.)
+  box.replaceChildren(el('div', 'setHead', 'Hubs'), row(HOME), ...hubs.map(row), setRow('', '', link('add a hub…', addHub, 'Another reader server, on a different machine, to look at from this device')));
+  renderLib();
 }
 function addHub() {
   showGate('Add a hub', (card) => {
@@ -3341,7 +3417,7 @@ async function askDurable() {
   if (askedDurable || !navigator.storage?.persist) return;
   askedDurable = true;
   try { durable = (await navigator.storage.persisted()) || (await navigator.storage.persist()); } catch { return; }
-  renderPrivacy();
+  renderNet();
 }
 // A size as said in a sentence, small ones in KB (holdUpload's dialogs).
 const kbmb = (n) => (n < 1 << 20 ? Math.max(1, Math.round(n / 1024)) + ' KB' : mb(n));
@@ -3355,13 +3431,81 @@ function invalidateStorage() {
     if (!document.hidden && !$('settings')?.hidden) { storageAt = 0; renderPrivacy(); }
   }, 300); // one refresh after a burst of writes, no periodic polling
 }
+// ---- the settings' lines (5 December 2026, asked: "give everything more space ... not have to read a paragraph to
+// find buttons") ---------------------------------------------------------------------------------------------
+// The settings are four parts in this order: "On this device" (#net: online or offline, when the hub last answered,
+// what is copied here, the room it takes), "Syncing and devices" (#privacy, #hubsBox), "Library" (#libBox) and the
+// reader's own (#sideTools: text, getting around, and one button for Look, which has the themes). Every line is a
+// setRow: what it is, what it says, and its buttons, real buttons (the plain outline), never links in a sentence.
+function setRow(k, v, ...acts) {
+  const r = el('div', 'setRow');
+  if (k) r.append(el('b', 'setK', k));
+  if (v instanceof Node) r.append(v); else if (v) r.append(el('span', 'setV', v));
+  const a = acts.filter(Boolean);
+  if (a.length) { const box = el('span', 'setActs'); box.append(...a); r.append(box); }
+  return r;
+}
+function setAct(text, fn, title) { const b = el('button', '', text); b.type = 'button'; b.onclick = fn; if (title) b.title = title; return b; }
+// The settings opened at what is on this device, for a key or a button elsewhere (`#setDevice` is that part's heading;
+// `#setSync` and `#setLibrary` the next two).
+function showDeviceSettings(part = 'setDevice') {
+  if (seekOn()) openSeek();
+  else { if (phone.matches) document.body.classList.add('m-side'); else if (!state.sideOpen) setSideOpen(true); }
+  if ($('settings').hidden) setSettingsOpen(true);
+  const at = $(part) || $('setDevice');
+  at.scrollIntoView({ block: 'start' });
+  (at.nextElementSibling?.querySelector('button:not([disabled])') || $('settingsBtn')).focus({ preventScroll: true });
+}
+// Ask the hub now ("check now"): the look for it while out of reach, at once; in reach, whether it still is.
+async function checkNow() {
+  if (net.checking) return;
+  net.checking = true;
+  renderNet();
+  await call('/api/config', { cache: 'no-store', probe: true, quiet: true, wait: 4000 }).catch(() => {});
+  net.checking = false;
+  renderNet();
+}
+// The room this browser reports for the reader (navigator.storage.estimate), read when the settings open and after a
+// write, not at every redraw.
+let devRoom = null, devRoomAt = 0, lastEl = null;
+function readRoom() {
+  if (!navigator.storage?.estimate || Date.now() - devRoomAt < 5000) return;
+  devRoomAt = Date.now();
+  navigator.storage.estimate().then((e) => { devRoom = e; if (!$('settings').hidden) renderNet(); }, () => {});
+}
+// "Last connected … minutes ago" goes on counting while the settings stay open out of reach.
+setInterval(() => { if (lastEl?.isConnected && !net.online && !document.hidden) lastEl.textContent = agoSaid(lastSeen()); }, 30000);
+// The library's part: the uploads, what was put away or removed, the hub's index, Organize and Move over.
+function renderLib() {
+  const box = $('libBox');
+  if (!box) return;
+  // The uploads under their kinds, shown or hidden (see uploadsShown); and the uploads in no collection filed by kind in one press.
+  // Before either: the folders themselves, off unless asked for here (foldersShown; 5 December 2026). The uploads'
+  // switch and the filing by kind are about folders, so they are offered only while the folders are shown.
+  const fsw = setAct(foldersShown() ? 'hide the storage folders' : 'show the storage folders', () => setFoldersShown(!foldersShown()),
+    foldersShown() ? 'Back to tags, collections and Kinds alone' : 'The folders things are kept in, listed last in the file list and on the front page as they were, for anything that cannot be found another way (this device)');
+  fsw.id = 'foldersSwitch';
+  const ups = setAct(uploadsShown() ? 'hide the uploads' : 'show the uploads', () => setUploadsShown(!uploadsShown()),
+    uploadsShown() ? 'Take the uploads under their kinds out of the file list and the library: the collections, the tags and the inbox remain, with Unfiled for what is in no collection' : 'List the uploads under their kinds again, below the collections');
+  const left = foldersShown() ? unfiled().folders.length : 0;
+  const file = left ? setAct(`file the ${left} unfiled upload${left === 1 ? '' : 's'} by kind…`, fileByKind, 'One collection per kind, each upload put in the one of its kind; undone in one press') : null;
+  const asideB = setAct(`put away…${(state.aside || []).length ? ` (${state.aside.length})` : ''}`, showAside, 'What was put away on this device: out of the lists for a while, still on the hub. Bring it back, or remove its copies too');
+  const removed = setAct('removed files and folders…', showRemoved, 'Folders removed from this workspace in the last seven days: put one back, or let it go for good');
+  const indexB = setAct('the hub\u2019s index…', () => showIndex(), 'How far the hub has got reading every file once (so the same bytes are one item), pause it, and the copies it found');
+  // Organize (TODO.md, "Organize: the migration dialog"): every file in a table, the changes a draft until applied.
+  // This workspace's Move over page (ORGANIZATION.md, step 5), from here as from the short home.
+  const waiting = orgWaiting();
+  const organize = setAct(waiting ? `organize… (${countOf(waiting, 'change')} waiting)` : 'organize…', () => { setSettingsOpen(false); openOrganize(); }, 'Every file of the hub in one table: rename, tag and file them, the changes a draft until applied');
+  const move = setAct(config.moveOver?.state === 'applied' ? 'moved over: its record' : 'move over', () => { setSettingsOpen(false); openDoc(MOVEOVER); }, 'This workspace moved over to tags and collections');
+  box.replaceChildren(...[setRow('Folders', '', fsw), foldersShown() && setRow('Uploads', '', ups, file), setRow('Out of the lists', '', asideB, removed), setRow('This workspace', '', organize, move, indexB)].filter(Boolean));
+}
 function renderPrivacy() {
   const box = $('privacy');
   if (!box) return;
   const identity = storageIdentity();
   if (storageFor !== identity) { storageFor = identity; storage = null; storageAt = 0; storageDirty = true; }
-  const line = (label, text, cls) => { const d = el('div', cls || ''); d.append(el('b', '', label + ' '), text); return d; };
-  const link = (text, fn, title) => { const b = el('button', '', text); b.onclick = fn; if (title) b.title = title; return b; };
+  const line = (label, text, cls) => { const d = el('div', 'setRow ' + (cls || '')); d.append(el('b', 'setK', label), el('span', 'setV', text)); return d; };
+  const link = setAct;
   const rows = [];
   // How the page reached the server.
   const at = new URL(hub.url || location.href), here = /^(localhost|127\.|\[::1\])/.test(at.host);
@@ -3390,12 +3534,7 @@ function renderPrivacy() {
   else if (local.mode === 'open') copies.append(link('lock', () => local.lock()), ' ', link('turn off', turnOffProtection));
   else copies.append(link('unlock', () => location.reload()));
   rows.push(copies);
-  // Whether the browser has agreed to keep what is stored here until it is removed by hand.
-  if (durable != null) {
-    const d = line('Kept here', durable ? 'until you remove it' : 'for now: the browser may clear it if the device runs short of space', durable ? '' : 'sub');
-    if (!durable) d.title = 'Browsers keep an installed app\'s storage (Add to Home Screen, or Install) and that of sites you use often. Nothing here expires by itself.';
-    rows.push(d);
-  }
+  // (Whether the browser has agreed to keep what is stored here is said with the room, under "On this device": renderNet.)
   if (storage) rows.push(line('Server storage', mb(storage.used) + ' used' + (storage.quota ? ' of ' + mb(storage.quota) : '') + (storage.free != null ? ', ' + mb(storage.free) + ' free on its disk' : '')));
   box.replaceChildren(...rows);
   // Read on first use, opening settings, or after a storage-change event.
@@ -3564,9 +3703,11 @@ let partlyOpen = false;   // the list under "partly on this device", open or not
 const savedEl = $('saved');
 function paintSaved() {
   const s = savedEl;
-  const waiting = outbox.length, since = net.lostAt ? new Date(net.lostAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '';
+  // (Until 5 December 2026 this line also said "offline since <time>", the time the page first failed to reach the hub:
+  // each reload out of reach moved it to now, and it read as when the hub was last connected. That is its own line
+  // now, "Last connected" in renderNet, from when the hub last answered: lastSeen.)
+  const waiting = outbox.length;
   s.textContent = refused.length ? `${refused.length} not saved` : flushing && waiting && net.online ? 'saving…' : waiting ? `${waiting} to send` : net.online ? 'saved' : 'all sent';
-  if (!net.online) s.textContent += ' · offline' + (since ? ' since ' + since : '');
   s.className = refused.length ? 'say' : waiting || !net.online ? 'wait' : '';
   s.title = refused.length ? 'The server refused some changes: they are listed below'
     : waiting ? `${waiting} change${waiting > 1 ? 's are' : ' is'} kept on this device and will be sent when the server answers`
@@ -3581,9 +3722,15 @@ function renderNet() {
   const box = $('net');
   if (!box) return;
   box.textContent = '';
-  box.append(el('span', 'dot'), el('b', '', net.online ? 'Connected to the server' : 'Server not reachable'), savedEl);
-  if (!net.online) box.append(el('div', 'sub', 'Working from the copies on this device. New notes and files are held here and sent when it is back.'));
-  if (outbox.length) box.append(el('div', 'sub', `${outbox.length} change${outbox.length > 1 ? 's' : ''} waiting to be sent`));
+  // First: online or offline, and when the hub last answered (lastSeen: an answer of the hub's, never an attempt).
+  const st = el('div', 'setStatus'), again = setAct(net.checking ? 'checking…' : 'check now', checkNow, 'Ask the server now');
+  again.disabled = !!net.checking;
+  st.append(el('span', 'dot'), el('b', '', net.online ? 'Online' : 'Offline'), el('span', 'sub', net.online ? 'Connected to the server' : 'Server not reachable'), savedEl, again);
+  const last = setRow('Last connected', net.online ? 'now' : agoSaid(lastSeen()));
+  lastEl = last.querySelector('.setV');
+  box.append(st, last);
+  if (!net.online) box.append(el('div', 'sub', 'Working from the copies here. Changes are held and sent when it is back.'));
+  if (outbox.length) box.append(setRow('To send', `${outbox.length} change${outbox.length > 1 ? 's' : ''} waiting to be sent`));
   // Auto-download at work (autoGo), or stopped for want of room (the reason is said under it, roomSaid).
   if (keeping?.label === AUTO_LABEL) box.append(el('div', 'sub', `Auto-downloading what is new under your tags and collections: ${keeping.done} of ${keeping.total}…`));
   else if (autoRoom) box.append(el('div', 'say', 'Auto-download stopped: this browser has no room left. Remove copies under “On this device”, and it goes on.'));
@@ -3592,14 +3739,12 @@ function renderNet() {
   // left, they are named quietly here, still waiting.
   if (heldFiles.length) {
     const left = heldFiles.length - toSay(heldFiles).length;
-    const line = heldSaid ? el('div', 'say', heldSaid + ' ') : el('div', 'sub', `${left} file${left > 1 ? 's' : ''} added on this device cannot be read and ${left > 1 ? 'are' : 'is'} left waiting. `);
-    const fix = el('button', '', heldSaid ? 'choose what to do…' : 'see them…');
-    fix.onclick = openHeld;
-    line.append(fix);
+    const line = heldSaid ? el('div', 'say setRow', heldSaid + ' ') : el('div', 'sub setRow', `${left} file${left > 1 ? 's' : ''} added on this device cannot be read and ${left > 1 ? 'are' : 'is'} left waiting. `);
+    line.append(setAct(heldSaid ? 'choose what to do…' : 'see them…', openHeld));
     box.append(line);
   }
   if (refused.length) {
-    const list = el('div', 'say', `${refused.length} change${refused.length > 1 ? 's were' : ' was'} refused by the server and not saved: ` + refused.map((x) => `${x.what} (${x.why})`).join('; ') + '. ');
+    const list = el('div', 'say setRow', `${refused.length} change${refused.length > 1 ? 's were' : ' was'} refused by the server and not saved: ` + refused.map((x) => `${x.what} (${x.why})`).join('; ') + '. ');
     const ok = el('button', '', 'dismiss');
     ok.onclick = () => { refused = []; store.set('refused:' + config.root, refused); renderNet(); };
     list.append(ok);
@@ -3608,16 +3753,20 @@ function renderNet() {
   // Copies on this device, counted and kept separately: documents (text and
   // HTML pages) are small; music can be large, so it is never fetched along with them.
   const keepable = docs.filter((d) => canKeep(d.path) && !isPending(d.path));
+  box.append(el('div', 'setHead', 'Copies on this device'));
+  // Everything kept here; and the lists narrowed to it (what opens without the server), or showing everything.
+  const everything = setAct('everything on this device…', showKept, 'What is kept here from every hub and workspace, by folder: open it, or remove it to free the room (it stays on the server). ' + keyLabel('mod+9', MAC));
+  const only = setAct(view.onlyKept ? 'show everything' : 'show only what is on this device', () => setOnlyKept(!view.onlyKept),
+    view.onlyKept ? 'The lists are showing only what is kept on this device' : 'Narrow the file list, the playlist and the front-page lists to what is kept on this device');
+  everything.className = 'main';   // what is on this device: the first thing looked for here
+  box.append(setRow('', '', everything, only));
   const keepLine = (label, items) => {
     if (!items.length) return;
     const missing = items.filter((d) => !kept.has(d.path)), units = asItems(items);   // a book counts once, and is here when all of it is
-    const line = el('div', 'sub', `${units.filter(hereOf).length} of ${units.length} ${label} copied to this device `);
-    if (keeping?.label === label) line.append(`(copying ${keeping.done} of ${keeping.total}…)`);
-    else if (net.online && missing.length && !keeping) {
-      const all = el('button', '', 'keep all ' + label);
-      all.onclick = () => keepAll(label, missing);
-      line.append(all);
-    }
+    const line = el('div', 'sub setRow');
+    line.append(el('span', 'setV', `${units.filter(hereOf).length} of ${units.length} ${label} copied `));
+    if (keeping?.label === label) line.append(el('span', 'setActs', `(copying ${keeping.done} of ${keeping.total}…)`));
+    else if (net.online && missing.length && !keeping) line.append(setAct('keep all ' + label, () => keepAll(label, missing), `Copy the ${missing.length} not here yet to this device`));
     box.append(line);
   };
   keepLine('documents', keepable.filter((d) => !isMedia(d.path)));
@@ -3652,38 +3801,21 @@ function renderNet() {
     box.append(det);
   }
   paintKeepBtns();
-  // Show everything, or only what is on this device (what opens without the server).
-  const only = el('button', '', view.onlyKept ? 'show everything' : 'show only what is on this device');
-  only.title = view.onlyKept ? 'The lists are showing only what is kept on this device' : 'Narrow the file list, the playlist and the front-page lists to what is kept on this device';
-  only.onclick = () => setOnlyKept(!view.onlyKept);
-  box.append(el('div', 'sub', '').appendChild(only).parentNode);
-  // The uploads under their kinds, shown or hidden (see uploadsShown); and the uploads in no collection filed by kind in one press.
-  const ups = el('button', '', uploadsShown() ? 'hide the uploads' : 'show the uploads'), left = unfiled().folders.length;
-  ups.title = uploadsShown() ? 'Take the uploads under their kinds out of the file list and the library: the collections, the tags and the inbox remain, with Unfiled for what is in no collection' : 'List the uploads under their kinds again, below the collections';
-  ups.onclick = () => setUploadsShown(!uploadsShown());
-  const row = el('div', 'sub', '');
-  row.append(ups);
-  if (left) { const file = el('button', '', `file the ${left} unfiled upload${left === 1 ? '' : 's'} by kind…`); file.title = 'One collection per kind, each upload put in the one of its kind; undone in one press'; file.onclick = fileByKind; row.append(' ', file); }
-  box.append(row);
-  const everything = el('button', '', 'everything on this device…');
-  everything.title = 'What is kept here from every hub and workspace, by folder: open it, or remove it to free the room (it stays on the server)';
-  everything.onclick = showKept;
-  const space = el('button', '', 'space on this device…');
-  space.title = 'How much each kept copy takes on this device, and remove copies to free the space (they stay on the server)';
-  space.onclick = showSpace;
-  const asideB = el('button', '', `put away…${(state.aside || []).length ? ` (${state.aside.length})` : ''}`);
-  asideB.title = 'What was put away on this device: out of the lists for a while, still on the hub. Bring it back, or remove its copies too';
-  asideB.onclick = showAside;
-  const removed = el('button', '', 'removed files and folders…');
-  removed.title = 'Folders removed from this workspace in the last seven days: put one back, or let it go for good';
-  removed.onclick = showRemoved;
-  const indexB = el('button', '', 'the hub\u2019s index…');
-  indexB.title = 'How far the hub has got reading every file once (so the same bytes are one item), pause it, and the copies it found';
-  indexB.onclick = () => showIndex();
-  box.append(el('div', 'sub', '● on this device   ○ server only   ↑ waiting to be sent'), everything, ' ', space, ' ', asideB, ' ', removed, ' ', indexB);
+  // The room the copies take, as the browser reports it, and whether it has agreed to keep them until removed by hand.
+  try {
+    if (!$('settings').hidden) readRoom();
+    const room = devRoom?.usage != null ? mb(devRoom.usage) + ' used' + (devRoom.quota ? ' of ' + mb(devRoom.quota) : '') : '';
+    const stay = durable == null ? '' : durable ? 'kept until you remove it' : 'may be cleared if the device runs short';
+    const r = setRow('Room', [room, stay].filter(Boolean).join(' · ') || 'not reported by this browser', setAct('space on this device…', showSpace, 'How much each kept copy takes on this device, and remove copies to free the space (they stay on the server)'));
+    r.title = 'What this browser reports for the reader: the page, the copies and what waits to be sent.';
+    if (durable === false) r.title += ' Browsers keep an installed app\'s storage (Add to Home Screen, or Install) and that of sites you use often. Nothing here expires by itself.';
+    box.append(r);
+  } catch {}   // at a first failure, before the rest of this file has run
+  box.append(el('div', 'sub setKey', '● on this device   ○ server only   ↑ waiting to be sent'));
+  try { renderLib(); } catch {}   // the library's part (the uploads, put away, removed, the index, Organize)
   if (net.said) box.append(el('div', 'say', net.said));
   if (roomSaid) {
-    const full = el('div', 'say', roomSaid + ' '), ok = el('button', '', 'dismiss'), see = el('button', '', 'on this device…');
+    const full = el('div', 'say setRow', roomSaid + ' '), ok = el('button', '', 'dismiss'), see = el('button', '', 'on this device…');
     ok.onclick = () => { roomSaid = ''; renderNet(); };
     see.onclick = () => showSpace();
     full.append(see, ' ', ok);
@@ -4354,7 +4486,7 @@ async function pinFront() {
 // When the server last answered this device (for the hub being looked at), kept on the device so it outlives a reload.
 // Written at most every half minute: every request goes through call().
 function seenAll() { return (net.seen ??= store.get('hub:seen') || {}); }
-const lastSeen = () => seenAll()[hub.url || ''] || 0;
+function lastSeen() { return seenAll()[hub.url || ''] || 0; }
 function sawServer() {
   const now = Date.now(), at = hub.url || '';
   seenAll()[at] = now;
@@ -7812,7 +7944,21 @@ function renderTree() {
     det.addEventListener('toggle', () => { pinNext(); state.pinsShut = !det.open; if (!det.open) for (const inner of det.querySelectorAll('details[open]')) inner.open = false; stickFolders(); save(); });
     det.append(sum, kids);
     fillOnOpen(det, () => {
-      for (const f of pins) { const s = el('div', 'sect up'), cut = f.lastIndexOf('/'); kids.append(s); draw({ dirs: { [f.slice(cut + 1)]: nodeAt(f) }, files: [] }, s, f.slice(0, cut + 1)); }
+      for (const f of pins) {
+        if (foldersShown()) { const s = el('div', 'sect up'), cut = f.lastIndexOf('/'); kids.append(s); draw({ dirs: { [f.slice(cut + 1)]: nodeAt(f) }, files: [] }, s, f.slice(0, cut + 1)); continue; }
+        // The folders not shown: a pinned one is a line to the tag that holds it, or to the one list of what is in it.
+        const tag = tagHolding(f), to = tag ? tagPath(tag) : pageOf(f) || f + '/', row = el('div', 'file');
+        row.tabIndex = 0;
+        row.setAttribute('role', 'button');
+        row.dataset.path = to;
+        row.dataset.folder = f;   // its menu is the folder's, where the pin is taken off
+        row.title = tag ? `#${tag} (pinned as “${lineName(f)}”)` : lineName(f);
+        if (activeDoc() === to) row.classList.add('active');
+        row.append(kindIcon('pin'), el('span', 'name', tag ? '#' + tag : lineName(f)));
+        row.onclick = (e) => openDoc(to, { side: aside(e) });
+        row.onkeydown = (e) => { if (e.key === 'Enter' && e.target === row) openDoc(to, { side: aside(e) }); };
+        kids.append(row);
+      }
       for (const it of pinned) {
         if (it.kind === 'file') { kids.append(fileRow(docOf(it.path), undefined, counts)); continue; }
         if (it.kind === 'book') { kids.append(bookRow(it.path, docs.filter((d) => inBook(it.path, d.path) && inView(d)), counts)); continue; }
@@ -7843,7 +7989,7 @@ function renderTree() {
   drawSheets(section);
   drawKinds(section);
   // With the uploads hidden: what is in no collection, as a section of its own, and nothing under the kinds.
-  if (!uploadsShown() && !finding) {
+  if (!uploadsShown() && !finding && foldersShown()) {
     const u = unfiled(), n = u.folders.length + u.files.length;
     if (n) {
       const det = el('details'), sum = el('summary', '', 'Unfiled'), kids = el('div', 'kids');
@@ -7862,6 +8008,8 @@ function renderTree() {
   }
   // The starter material is one folder's line, "cs-learning", closed until it is pressed like any other folder: until it
   // is a collection of its own (loadCollections), after which its folders are uploads like the others.
+  // None of what follows is drawn unless the folders are asked for (foldersShown): the list ends with the Kinds and the apps.
+  if (!foldersShown()) { treeEl.append(nextPin); for (const key of getting.keys()) paintGot(key); trimTree(); stickFolders(); treeEl.scrollTop = y; pinNext(); try { keepTrackFly(); } catch {} return; }
   const starterLine = uploadsShown() && !collById(STARTER_ID);
   if (starterLine) for (const [name, sub] of Object.entries(root.dirs)) if (starter.has(name)) base.dirs[name] = sub;
   if (Object.keys(base.dirs).length || base.files.length) {
@@ -8737,7 +8885,7 @@ function upFrom(path) {
   // A folder's own page (its front page, or the one made for it: an album's, a set's) goes up from the folder above.
   if (isFront(path) || docOf(path)?.gallery) { if (!folder) return null; folder = folderOf(folder); }
   for (;;) {
-    const front = folder ? pageOf(folder) : config.front;
+    const front = folder ? (foldersShown() || /\.epub$/i.test(folder) ? pageOf(folder) : null) : config.front;   // a folder is not a place to go up to (a book is)
     if (front && front !== path && docOf(front)) return front;
     if (!folder) return null;
     folder = folderOf(folder);
@@ -9148,7 +9296,7 @@ function flashPane(pane) {
 // scroller, so the arrows and Page Down move it), and the ring shown.
 function focusPane(pane) {
   if (phone.matches) return;
-  if (!state.panes[pane]) return sayHere(`Only the main pane is open: ${keyLabel('alt+\\', MAC)} moves the tab in front to the right.`);
+  if (!state.panes[pane]) return sayHere(`Only the main pane is open: ${keyLabel('mod+shift+.', MAC)} moves the tab in front to the right.`);
   setActive(pane);
   const v = views[pane], app = v.body.querySelector('iframe.hubApp');
   const to = app || v.frame || v.scroller || v.body;
@@ -9311,7 +9459,7 @@ function renderTabs(pane) {
   if (p.active) {
     const right = pane === 1 && state.panes.length > 1;
     const split = el('button', 'split' + (right ? ' toMain' : ''), right ? '← main' : 'to the right →');
-    split.title = (right ? 'Move this document to the main pane' : state.panes.length > 1 ? 'Move this document to the right pane' : 'Open this document in a pane on the right') + ` (${keyLabel('alt+\\', MAC)})`;
+    split.title = (right ? 'Move this document to the main pane' : state.panes.length > 1 ? 'Move this document to the right pane' : 'Open this document in a pane on the right') + ` (${keyLabel(right ? 'mod+shift+,' : 'mod+shift+.', MAC)}, or ${keyLabel('alt+\\', MAC)})`;
     split.onclick = () => openDoc(p.active, { pane, side: true });
     if (right) {
       const acts = el('span', 'rightActs'), shut = el('button', 'split closeRight', '× close');
@@ -9765,7 +9913,7 @@ async function drawDoc(pane, hash, keepScroll) {
   // two across, in the page's flow (25 October 2026; REVIEW.md 79; they were a column at the right, which pushed the
   // folders' cards down below them). Outside the article, so they are not themselves highlighted.
   // Its pictures first (up to five, chosen from those on the hub; drawFrontPics), then the boxes.
-  if (docOf(path)?.front) { const pics = el('div', 'frontPics'), row = el('div', 'latestRow'); row.append(el('aside', 'latest where'), el('aside', 'latest'), el('aside', 'latest collbox'), el('aside', 'latest tagbox')); scroller.classList.add('has-latest'); scroller.append(pics, row); drawFrontPics(pics); }
+  if (docOf(path)?.front) { const pics = el('div', 'frontPics'), row = el('div', 'latestRow'); row.append(el('aside', 'latest where'), el('aside', 'latest'), el('aside', 'latest tagbox')); scroller.classList.add('has-latest'); scroller.append(pics, row); drawFrontPics(pics); }
   scroller.append(article);
   v.body.replaceChildren(scroller);
   Object.assign(v, { scroller, article, surface: article });
@@ -15746,7 +15894,7 @@ function kindBody(article, pane, id) {
     run.append(tagPanel(top.get(first)));
   }
   if (g.untagged.length) {
-    const folders = g.untagged.length > FOLDERS_OVER ? byFolder(g.untagged) : [];
+    const folders = foldersShown() && g.untagged.length > FOLDERS_OVER ? byFolder(g.untagged) : [];
     const det = foldPanel({
       key: `kind:${id}:untagged`, opened: kindOpen, sign: KIND_ICONS[k.sign], name: 'Untagged', sub: countOf(g.untagged.length, k.one) + (folders.length > 1 ? `, by the ${countOf(folders.length, 'folder')} they are kept in` : ''),
       fill: (d) => {
@@ -16562,7 +16710,7 @@ function wrPick() {
       };
       whereBox.oninput = () => {
         const typed = whereBox.value.trim();
-        sugs.replaceChildren(...(typed ? addables(typed, null) : []).filter((o) => !rule.where.includes(o.target)).slice(0, 6).map((o) => {
+        sugs.replaceChildren(...(typed ? addables(typed, null, true, true) : []).filter((o) => !rule.where.includes(o.target)).slice(0, 6).map((o) => {
           const b = el('button', 'sheetSug', o.label);
           b.type = 'button';
           b.append(el('small', '', o.where || ''));
@@ -16799,7 +16947,6 @@ function drawKinds(section) {
     kids.append(add);
   });
 }
-const COLLS_LATELY = 6;   // collections on the short home, first ("Collections")
 // The main front page under its own top (21 November 2026, asked: "maybe a short home - I still like the front page
 // general concept - really just the top, I hardly ever scroll down and use the rest of the page - inbox is still
 // useful also"). What the front page says of itself is cut after its first lines, with "more" for the rest; then the
@@ -16858,14 +17005,12 @@ function shortHome(article, pane) {
     det.classList.add('homeInbox');
     box.append(panels([det]));
   }
-  // The collections, the one last added to first, before the Kinds (24 November 2026, asked: "Collections should show
-  // more prominent and first on pages before tags"; they were under the Kinds, as "Lately").
-  const lately = collsByLatest(collections).slice(0, COLLS_LATELY);
-  if (lately.length) {
-    const h = el('h5', 'homeColls', 'Collections');
-    if (collections.length > lately.length) h.append(el('small', '', ` · the ${lately.length} last added to, of ${collections.length}`));
-    box.append(h, sizeSlider(' auto'), panels(lately.map((c) => collectionPanel(pane, c))));   // the slider: for the cards inside a panel opened
-  }
+  // The tags, then the collections, each a section that folds (5 December 2026, asked: "Collections should be
+  // collapsible, actually should be cards grid, not long wide cards stacked, but cards like other items, still
+  // expandable. Also tags above that also collapsible, easy to navigate"; REVIEW.md 264). Until then the collections
+  // were six wide lines one under another, and the tags were not here at all.
+  homeTags(box, pane);
+  homeColls(box, pane);
   // The Kinds: a tile each, to its page.
   const by = kindItems(), kinds = ITEM_KINDS.filter((k) => by.get(k.id).length);
   if (kinds.length) {
@@ -16919,17 +17064,157 @@ function shortHome(article, pane) {
   add.onclick = () => askApp(() => { showDoc(pane, null, true); renderTree(); });
   row.append(add);
   article.append(apps);
-  // The folders, as the front page had them: one press away, and it stays as it is set on this device.
-  const foot = el('div', 'homeFolders'), sw = el('button', 'qlink');
-  sw.type = 'button';
-  sw.textContent = state.homeFolders ? 'hide the folders' : 'Folders, as before…';
-  sw.title = state.homeFolders ? 'Back to the short front page' : 'Every folder at the top of the hub, by what is in it, as this page listed them';
-  sw.setAttribute('aria-expanded', !!state.homeFolders);
-  sw.onclick = () => { state.homeFolders = !state.homeFolders; save(); showDoc(pane, null, true); };
-  foot.append(sw);
+  // The folders, as the front page had them, only while the settings' "show the storage folders" is on (foldersShown:
+  // until 5 December 2026 a switch stood here, "Folders, as before…"; taken out, asked: folders are not a grouping).
   homeBooks(article, pane);   // the Books gallery, last on the short home (30 November 2026, asked)
-  article.append(foot);
-  if (state.homeFolders) { addLibrary(article, pane, 'rest'); appendAlike(article, pane); appendBrowse(article, pane, '', frontTile('')); }
+  if (foldersShown()) { addLibrary(article, pane, 'rest'); appendAlike(article, pane); appendBrowse(article, pane, '', frontTile('')); }
+}
+// ---- the short home's Tags and Collections (5 December 2026, asked; REVIEW.md 264) -------------------------------
+// A section of the short home that folds: its heading is the line that folds it, and whether it is shut is kept on
+// this device (`state.homeShut`). What is in it is drawn when it is first open.
+function homeSect(key, label, says, fill) {
+  const det = el('details', 'homeSect'), sum = el('summary'), h = el('h5', '', label);
+  if (says) h.append(el('small', '', says));
+  sum.append(h);
+  det.append(sum);
+  det.dataset.sect = key;
+  const shut = () => !!(state.homeShut || {})[key];
+  let drawn = false;
+  const draw = () => { if (!drawn) { drawn = true; fill(det); } };
+  det.open = !shut();
+  if (det.open) draw();
+  det.ontoggle = () => { if (det.open) draw(); if (det.open === !shut()) return; state.homeShut = { ...(state.homeShut || {}), [key]: !det.open }; save(); };
+  return det;
+}
+// What a card or a tile of a grid opens out to, where it is: a panel the whole width of the grid, under the row the
+// card is in (the grid packs the cards after it into that row: `grid-auto-flow: dense`). One at a time to a card.
+function openUnder(card, panel) {
+  panel.classList.add('under');
+  card.setAttribute('aria-expanded', 'true');
+  card.after(panel);
+}
+function shutUnder(card) {
+  card.setAttribute('aria-expanded', 'false');
+  if (card.nextElementSibling?.classList.contains('under')) card.nextElementSibling.remove();
+}
+const HOME_TAGS = 12, HOME_COLLS = 12;   // tiles and cards shown before "show more"
+let homeTagsRoom = HOME_TAGS, homeCollsRoom = HOME_COLLS, homeTagOpen = '';   // while the reader is open
+// The tags: a tile for each tag at the top (a nested tag is under its first name), #fav first, then from the one last
+// added to; a tile goes to the tag's page, and one with tags under it opens out to them where it is. Past a dozen, a
+// box to find one by a part of its name (every tag, nested ones too) and "show more". Those only Focus Aid's clips
+// give are left to the file list and the search, as there.
+function homeTags(box, pane) {
+  const { general, clips } = tagSplit(tagsShown());
+  if (!general.length) return;
+  const every = byLatestAdded(general), fav = every.find((t) => t.tag === FAV), list = [...(fav ? [fav] : []), ...every.filter((t) => t !== fav)];
+  const roots = new Map();   // the first name, in lower case -> { name, own, kids }
+  for (const t of list) {
+    const name = tagLevels(t.tag)[0], key = name.toLowerCase(), r = roots.get(key) || { name, own: null, kids: [] };
+    if (t.tag.toLowerCase() === key) { r.own = t; r.name = t.tag; } else r.kids.push(t);
+    roots.set(key, r);
+  }
+  const says = ` · ${list.length}, latest first${clips.length ? ` · ${clips.length} more from Focus Aid’s clips, in the file list` : ''}`;
+  box.append(homeSect('tags', 'Tags', says, (det) => {
+    const find = el('input', 'homeTagFind'), tiles = el('div', 'kindTiles tagTiles'), more = el('button', 'qlink kindMore'), none = el('p', 'sub', 'No tag has that in its name.');
+    find.type = 'search';
+    find.placeholder = 'Find a tag…';
+    find.setAttribute('aria-label', 'Find a tag by a part of its name');
+    more.type = 'button';
+    const tile = (tag, name, n, under) => {
+      const b = el('button', 'tagTile');
+      b.type = 'button';
+      b.dataset.chip = tag;
+      b.dataset.path = tagPath(tag);
+      b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">${HASH_SIGN}</svg>`;
+      b.append(el('b', '', name), el('small', '', under ? `${n ? n + ' ' : ''}+${under}` : String(n)));
+      b.title = `#${tag}: ${countOf(n, 'thing')}${under ? `, ${countOf(under, 'tag')} under it` : ''}`;
+      return b;
+    };
+    const go = (tag, e) => openDoc(tagPath(tag), { pane, side: aside(e) });
+    const kidsPanel = (r) => {
+      const p = el('div', 'tagUnder'), row = el('div', 'tags');
+      if (r.own) { const b = el('button', 'tag', `#${r.name} · its own page`); b.type = 'button'; b.dataset.chip = r.own.tag; b.onclick = (e) => go(r.own.tag, e); row.append(b); }
+      for (const t of r.kids) {
+        const b = el('button', 'tag', '#' + t.tag.slice(r.name.length + 1));
+        b.type = 'button';
+        b.dataset.chip = t.tag;
+        b.title = `#${t.tag}: ${countOf(tagCount(t), 'thing')}`;
+        b.append(el('small', '', ' ' + tagCount(t)));
+        b.onclick = (e) => go(t.tag, e);
+        row.append(b);
+      }
+      p.append(row);
+      return p;
+    };
+    const draw = () => {
+      const q = find.value.trim().replace(/^#/, '');
+      tiles.replaceChildren();
+      if (q) {   // every tag whose name has it, nested ones by their whole name
+        const hits = list.filter((t) => tagMatches(t.tag, q));
+        for (const t of hits) { const b = tile(t.tag, t.tag, tagCount(t), 0); b.onclick = (e) => go(t.tag, e); tiles.append(b); }
+        none.hidden = hits.length > 0;
+        more.hidden = true;
+        return;
+      }
+      none.hidden = true;
+      const all = [...roots.values()];
+      for (const r of all.slice(0, homeTagsRoom)) {
+        const b = tile(r.own ? r.own.tag : r.name, r.name, r.own ? tagCount(r.own) : 0, r.kids.length);
+        if (!r.kids.length) b.onclick = (e) => go(r.own.tag, e);
+        else {
+          const key = r.name.toLowerCase();
+          b.setAttribute('aria-expanded', 'false');
+          b.onclick = () => { const was = homeTagOpen === key; for (const o of tiles.querySelectorAll('[aria-expanded="true"]')) shutUnder(o); homeTagOpen = was ? '' : key; if (!was) openUnder(b, kidsPanel(r)); };
+        }
+        tiles.append(b);
+        if (r.kids.length && homeTagOpen === r.name.toLowerCase()) openUnder(b, kidsPanel(r));
+      }
+      const left = all.length - homeTagsRoom;
+      more.hidden = left <= 0;
+      if (left > 0) more.textContent = `show ${Math.min(HOME_TAGS, left)} more (${left} left)`;
+    };
+    find.oninput = draw;
+    more.onclick = () => { homeTagsRoom += HOME_TAGS; draw(); };
+    if (list.length > HOME_TAGS) det.append(find);
+    det.append(tiles, none, more);
+    draw();
+  }));
+}
+// The collections: a grid of the cards every page has (collectionCards), the one last added to first; a card pressed
+// opens out where it is, under its row, to what is in it (collectionPanel: its line says which it is, "open" goes to
+// its page and it shuts there too), and the card's menu begins with "Open" as everywhere.
+function homeColls(box, pane) {
+  const list = collsByLatest(collections);
+  if (!list.length) return;
+  box.append(homeSect('colls', 'Collections', ` · ${list.length}, latest first`, (det) => {
+    const grid = el('div', 'thumbs shelf homeCollGrid'), more = el('button', 'qlink kindMore');
+    more.type = 'button';
+    const panelOf = (card, c) => {
+      const p = collectionPanel(pane, c);   // open already: homeOpen has it
+      p.addEventListener('toggle', () => { if (!p.open) shutUnder(card); });
+      return p;
+    };
+    const draw = () => {
+      const shown = list.slice(0, Math.max(homeCollsRoom, 1 + list.findLastIndex((c) => homeOpen.has('collection:' + c.id))));   // one open is never left out
+      grid.replaceChildren();
+      collectionCards(pane, shown, grid);
+      [...grid.children].forEach((card, i) => {
+        const c = shown[i], key = 'collection:' + c.id;
+        card.setAttribute('aria-expanded', 'false');
+        card.title += ' · press to see what is in it here';
+        const toggle = () => { if (card.getAttribute('aria-expanded') === 'true') { homeOpen.delete(key); shutUnder(card); } else { homeOpen.add(key); openUnder(card, panelOf(card, c)); } };
+        card.onclick = toggle;
+        card.onkeydown = (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === card) { e.preventDefault(); toggle(); } };
+        if (homeOpen.has(key)) openUnder(card, panelOf(card, c));
+      });
+      const left = list.length - shown.length;
+      more.hidden = left <= 0;
+      if (left > 0) more.textContent = `show ${Math.min(HOME_COLLS, left)} more (${left} left)`;
+    };
+    more.onclick = () => { homeCollsRoom += HOME_COLLS; draw(); };
+    det.append(sizeSlider(' auto'), grid, more);   // the slider: for these cards and those inside one opened
+    draw();
+  }));
 }
 // The Books gallery at the foot of the short home (30 November 2026, asked: "On main page add a Book kind gallery, cards
 // in order of latest read/accessed, tags and collections get cards in the same grid as individual books"; "Books
@@ -17110,7 +17395,7 @@ function addLibrary(article, pane, part = 'all') {
     box.append(panels([foldPanel({
       key: 'pins', opened: homeOpen, sign: KIND_ICONS.pin, name: 'Pinned', sub: `${n} item${n === 1 ? '' : 's'}`,
       fill: (det) => {
-        const run = panels([...pins.map((path) => folderPanel(pane, path)), ...pinned.filter((x) => x.kind === 'collection').map((x) => collectionPanel(pane, x.coll))]), grid = innerGrid();
+        const run = panels([...pins.map((path) => pinnedFolderPanel(pane, path)), ...pinned.filter((x) => x.kind === 'collection').map((x) => collectionPanel(pane, x.coll))]), grid = innerGrid();
         for (const x of pinned) if (x.kind !== 'collection') grid.append(inboxCard(x.kind === 'book' ? asItems(docs.filter((d) => inBook(x.path, d.path) && inView(d)))[0] : docOf(x.path), pane));
         if (run.children.length) det.append(run);
         if (grid.children.length) det.append(grid);
@@ -17126,6 +17411,23 @@ function addLibrary(article, pane, part = 'all') {
   }
   for (const [label, list] of groups) box.append(el('h5', '', label), panels(list.map((path) => folderPanel(pane, path))));
   article.append(box);
+}
+// A folder that was pinned, with the folders not shown: the tag that holds it as a panel (tagFoldPanel), or, with no
+// such tag, a panel of the files in it. The pin itself is kept as it was.
+function pinnedFolderPanel(pane, path) {
+  if (foldersShown()) return folderPanel(pane, path);
+  const tag = tagHolding(path), t = tag && tagsShown().find((x) => x.tag === tag);
+  if (t) return tagFoldPanel(pane, t, homeOpen, 'pin:');
+  const files = () => asItems(docs.filter((d) => d.path.startsWith(path + '/') && !isFront(d.path) && !d.gallery && !gateOf(d.path) && inView(d)));
+  return foldPanel({
+    key: 'pin:' + path, opened: homeOpen, sign: KIND_ICONS.pin, name: lineName(path), sub: countOf(files().length, 'item'),
+    go: (e) => openDoc(pageOf(path) || path + '/', { pane, side: aside(e) }), goTitle: 'Open its page: everything added with it',
+    fill: (d) => { const list = files(), grid = innerGrid(); for (const x of list.slice(0, INBOX_MAX)) grid.append(inboxCard(x, pane)); panelRest(d, grid, list.length); },
+  });
+}
+// The tag a folder is under as one item (what an upload's "Tags" box, or Move over, wrote), not one that is locked.
+function tagHolding(folder) {
+  return groups.find((g) => !tagShut(g.tag) && g.items.some((x) => targetKind(x.target) === 'folder' && targetPath(x.target) === folder))?.tag || null;
 }
 // Folder and collection ancestry. Back may also use the collection through which this device entered.
 function placeSteps(path, via = null) {
@@ -17143,7 +17445,7 @@ function placeSteps(path, via = null) {
     return steps;
   }
   const folder = isFront(path) || g ? folderOf(path) : path;
-  for (let f = folderOf(folder); f && (!via || f === via.root || f.startsWith(via.root + '/')); f = folderOf(f)) { const page = pageOf(f); if (page && page !== path && !steps.some((x) => x.page === page)) steps.unshift({ page, name: f.split('/').pop() }); }
+  for (let f = folderOf(folder); f && (!via || f === via.root || f.startsWith(via.root + '/')); f = folderOf(f)) { if (!foldersShown() && !/\.epub$/i.test(f)) continue; const page = pageOf(f); if (page && page !== path && !steps.some((x) => x.page === page)) steps.unshift({ page, name: f.split('/').pop() }); }
   if (via) { const way = collectionChain(collections, via.id); steps.unshift(...way.map((c, i) => ({ page: collPath(c.id), name: c.name + (i === way.length - 1 ? ' (collection)' : ''), coll: true }))); }
   if (config.front && config.front !== path && docOf(config.front)) steps.unshift({ page: config.front, name: config.title || 'Front page' });
   return steps;
@@ -17219,6 +17521,13 @@ function addCrumbs(article, pane, path, quiet = false) {
 function folderBody(article, pane, folder, first) {
   const u = unitOf(folder);
   if (u?.type === 'one') { oneCard(article, folder); return; }
+  if (!foldersShown()) {
+    const tag = tagHolding(folder);
+    if (tag) { const p = el('p', 'sub', 'All of this is under '), b = el('button', 'tag', '#' + tag); b.type = 'button'; b.dataset.chip = tag; b.onclick = () => openDoc(tagPath(tag), { pane }); p.append(b, ', where it is tagged and added to.'); article.append(p); }
+    appendBrowse(article, pane, folder, u ? u.kind : first);
+    addCover(article, folder);
+    return;
+  }
   let at = folder;
   for (let t; (t = tally.get(at)) && !t.files.length && !t.books.size && t.kids.size === 1;) [at] = t.kids;
   const t = tally.get(at), kids = t ? [...t.kids].map((path) => ({ path, unit: unitOf(path) })) : [], own = t ? t.files.length + t.books.size : 0;
@@ -17591,7 +17900,7 @@ function inboxUpload(u, pane, when, article) {
   for (const d of items) { const ts = new Set([...docTags(keyOf(d))].filter((t) => !tagShut(t))); tags = tags ? new Set([...tags].filter((t) => ts.has(t))) : ts; if (!tags.size) break; }
   const names = new Map(tagsShown().map((t) => [t.tag.toLowerCase(), t.tag]));
   const lower = [...(tags || [])].filter((t) => names.has(t)).sort((a, b) => b.split(':').length - a.split(':').length || a.localeCompare(b))[0];
-  const tag = lower && names.get(lower), folders = new Set(items.map((d) => inboxFolderOf(keyOf(d)))), folder = !tag && folders.size === 1 ? [...folders][0] : '';
+  const tag = lower && names.get(lower), folders = new Set(items.map((d) => inboxFolderOf(keyOf(d)))), folder = !tag && foldersShown() && folders.size === 1 ? [...folders][0] : '';
   const latest = Math.max(...items.map((d) => (when(d) === Number.MAX_VALUE ? Date.now() / 1000 : when(d))));
   const fresh = items.filter(inboxJustAdded).length;
   if (fresh) inboxShut.delete(key);
@@ -17712,7 +18021,7 @@ function collectionPanel(pane, c) {
       const colls = [...(tree.kids.get(c.id) || [])], folders = [], files = [], tags = [], as = new Map();   // as: a card's collection, folder or file -> its target
       // A group of tags: what it gathers, as cards (each a file's, named in it as its path), its tags as marks under them.
       if (isGroup(c)) for (const d of asItems([...membersIn(c.id)].map(docOf).filter((d) => d && !d.gallery && !gateOf(d.path) && inView(d) && (asideShown.on || !putAway(d.path))))) { files.push(d); as.set(d, encPath(d.path)); }
-      for (const it of isGroup(c) ? shownItems(c).filter((x) => targetKind(x.target) === 'tag') : c.items) {
+      for (const it of isGroup(c) ? shownItems(c).filter((x) => targetKind(x.target) === 'tag') : flatItems(c.items)) {
         const kind = targetKind(it.target), path = targetPath(it.target);
         if (!targetThere(it.target)) continue;
         if (kind === 'collection') { const x = collById(collIdOf(it.target)); if (x && x.id !== c.id && !colls.includes(x)) { colls.push(x); as.set(x, it.target); } }
@@ -17915,7 +18224,7 @@ const fileSize = (n) => (n < 1024 ? n + ' B' : n < 1 << 20 ? Math.max(1, Math.ro
 // or card pointed at, the context menu on a computer, or a long press on a touch screen. What each action does is the
 // reader's own (keepCopy, dropCopy, keepFolder, dropFolder, chooseCollection, startPick, openDoc, openOut), so the
 // buttons that were there before do the same as the menu.
-const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.tagbox .tick[data-target], .latest.collbox .tick[data-path], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree summary[data-colls], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], table.files tr[data-folder], table.files tr[data-chip], .thumb[data-chip], details.inboxFolder > summary[data-chip], #found .hit[data-path], #seekNow .hit[data-path], .clipLines .clipRow[data-path], #notes .note[data-id], #stampFly .sline[data-id], .tab[title], .tag[data-chip]';
+const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.tagbox .tick[data-target], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree summary[data-colls], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], table.files tr[data-folder], table.files tr[data-chip], .thumb[data-chip], details.inboxFolder > summary[data-chip], #found .hit[data-path], #seekNow .hit[data-path], .tagTile[data-chip], .clipLines .clipRow[data-path], #notes .note[data-id], #stampFly .sline[data-id], .tab[title], .tag[data-chip]';
 // What an element on the page stands for: { kind: 'file' | 'book' | 'folder' | 'collection' | 'note', path | id }.
 function itemOf(node) {
   const e = node.closest?.(ITEM_TARGETS);
@@ -18015,6 +18324,7 @@ function itemActions(it) {
     }
     { const t = pinTarget(it), on = itemPinned(t); put(on ? 'Unpin from the top of the list' : 'Pin to the top of the list', () => setPinned('pinItems', t, !on)); }
     put('Add to a collection…', () => chooseCollection([target(it.path)], (c) => openDoc(collPath(c.id))));
+    if (it.kind === 'file' && sheetPickable(it.path) && !gateOf(it.path)) put('Add to a sheet…', () => askPickSheet([{ path: it.path }]));   // a voice memo or a clip, shown there as a clip (5 December 2026)
     put('Tag…', () => askTag({ label: refLabel(it.kind === 'book' ? givenName(it.path) : isMedia(it.path) ? showName(it.path) : titleOf(docOf(it.path)) || it.path), target: target(it.path) }));
     if (it.kind === 'file' && typedClip(it.path) && !gateOf(it.path)) put('Edit…', () => openClip({ path: it.path }));   // a clip typed in the hub: its words, in the box that wrote it
     if ((it.kind === 'file' || (it.kind === 'book' && !it.page)) && !isPending(it.path) && !gateOf(it.path)) put('Details…', () => askDetails([it.path]));
@@ -18100,6 +18410,7 @@ function itemActions(it) {
     put('Tag…', () => askTag({ label: noteLabel(n), target: `${target(n.doc)}#note:${n.id}` }));
     if (!isStamp(n) && !n.replyTo) put('Send to Writings…', () => wrSendTo(n));   // with its replies, into a piece, under a heading (wrSendTo)
     put('Add to a collection…', () => chooseCollection([`${target(n.doc)}#note:${n.id}`], (c) => { if (it.el?.closest('#stampFly')) sayHere(`Put in “${c.name}”.`); else openDoc(collPath(c.id)); }));
+    if (!gateOf(n.doc)) put('Add to a sheet…', () => askPickSheet([{ id: n.id }]));   // handpicked (5 December 2026): the passage itself, with what is written on it
     if (isStamp(n)) put('Delete timestamp', () => noteOp({ kind: 'del', id: n.id }), true);
   }
   return out;
@@ -18211,7 +18522,7 @@ function collectionOut(it) {
   if (!c) return null;
   const label = `Remove from collection “${c.name}”`, as = it.el.dataset.item;
   if (as && isGroup(c)) return inGroup(c, as) ? [label, () => takeOutOf(c.id, as), true] : null;
-  if (as) return c.items.some((x) => x.target === as) ? [label, () => takeOutOf(c.id, as), true] : null;
+  if (as) return flatItems(c.items).some((x) => x.target === as) ? [label, () => takeOutOf(c.id, as), true] : null;
   if (it.kind === 'collection' && it.id !== c.id && collById(it.id)?.parent === c.id) return [label, () => moveCollection(it.id, c.parent || null), true];
   return null;
 }
@@ -19132,7 +19443,7 @@ function appendBrowse(article, pane, folder, first = null, key = 'browse:' + fol
     }
     if (files.length > 1) bar.append(sortSelect(key, draw));
     // Everything is listed together unless "group by folder" is chosen: offered only where what is listed is in more folders than one.
-    const spread = new Set(files.map((d) => folderOf(d.path))).size > 1, grouped = spread && !!state.grouped;
+    const spread = foldersShown() && new Set(files.map((d) => folderOf(d.path))).size > 1, grouped = spread && !!state.grouped;
     if (spread) {
       // Music is listed by folder unless the flat list is chosen; the rest by the older switch (everything together by default).
       const music = open === 'music', flat = music ? !!state.musicFlat : grouped;
@@ -20560,7 +20871,7 @@ function factsOfPath(path) {
 function forgetMembers() { collMembers = new Map(); collGroups = new Map(); ruleFacts = null; ruleWithin = null; lockIdx = null; }
 // How many things a collection holds, as its line, card and panel say: a group what it gathers, an old one its items
 // and the collections inside it.
-const collCount = (c) => (isGroup(c) ? membersIn(c.id).size : c.items.length + (collectionTree(collections).kids.get(c.id) || []).length);
+const collCount = (c) => (isGroup(c) ? membersIn(c.id).size : itemsCount(c.items) + (collectionTree(collections).kids.get(c.id) || []).length);
 // What a collection lists as its own, for the file list and the panels: a group its tags (as marks) and what it still
 // holds as items; an old one its items.
 const shownItems = (c) => (isGroup(c) ? [...(c.tags || []).map((t) => ({ target: '#' + t })), ...c.items] : c.items);
@@ -20910,7 +21221,7 @@ function takeOutOf(id, target) {
   const c = collById(id);
   if (!c) return;
   if (isGroup(c)) return takeOutOfGroup(c, target);
-  c.items = c.items.filter((x) => x.target !== target);
+  c.items = withoutOne(c.items, target).filter((x) => x.target !== target);
   saveCollections();
 }
 // ---- a collection as a group of tags (21 November 2026; ORGANIZATION.md, step 3) ------------------------------------
@@ -21634,7 +21945,7 @@ function moveRecord(article, pane, rec, report) {
   article.append(ul);
   const sw = el('button', '', state.homeFolders ? 'hide the storage folders' : 'show the storage folders');
   sw.title = 'The folders as the front page listed them before, for anything that cannot be found another way (this device)';
-  sw.onclick = () => { state.homeFolders = !state.homeFolders; save(); showDoc(pane, null, true); };
+  sw.onclick = () => setFoldersShown(!foldersShown());
   const back = el('button', 'danger', 'Put it back as it was…');
   back.title = 'The hub’s settings as they were before this was applied, with every setting changed since';
   back.onclick = () => askMoveBack(pane);
@@ -23588,7 +23899,7 @@ function collectionEntries(id) {
     out.push({ kind: 'collection', target, coll: x, name: x.name, type: 'Collection', rank: 0, sub: count(collCount(x)), changed: x.ts > 1e11 ? x.ts / 1000 : 0 });   // when it was last added to or renamed
   };
   for (const k of t.kids.get(id) || []) coll(k, null);
-  for (const it of c.items) {
+  for (const it of flatItems(c.items)) {
     const kind = targetKind(it.target), path = targetPath(it.target), target = it.target;
     if (!targetThere(target)) { if (kind !== 'collection') gone.push(it); continue; }
     if (kind === 'collection') { coll(collById(collIdOf(target)), target); continue; }
@@ -23598,6 +23909,47 @@ function collectionEntries(id) {
     if (e) out.push(e);
   }
   return { entries: out, gone, away, tags };
+}
+// Folders are where things are kept, never a way of grouping (5 December 2026, asked: "these remaining upload folders
+// as an organization type are annoying, I want the only grouping to be tags and collections and Kinds"; REVIEW.md 262).
+// Nothing draws a folder as a line, a tile, a panel, a result or a step of the way: a folder put under a tag or in a
+// collection (what an upload's "Tags" box writes: one item, the folder: tagFolders) stands for the files in it, each
+// shown as itself. What is stored does not change, so a file added to the folder later is under the tag too. The one
+// way to see the folders again is the settings' "show the storage folders" (`state.homeFolders`, this device, off):
+// ask foldersShown() before drawing a folder anywhere new.
+function foldersShown() { return !!state.homeFolders; }
+// A tag's or a collection's items with each folder among them as the files in it (a book once), each once; one that
+// is under it by itself as well is that item. An item made here carries `via`, the folder's target (untag, takeOutOf).
+// A folder gone from the hub stays as it is, to be said gone.
+function flatItems(items) {
+  if (foldersShown() || !items.some((x) => targetKind(x.target) === 'folder')) return items;
+  const out = [], seen = new Set(items.filter((x) => targetKind(x.target) !== 'folder').map((x) => x.target));
+  for (const it of items) {
+    if (targetKind(it.target) !== 'folder' || !targetThere(it.target)) { out.push(it); continue; }
+    for (const p of expandTarget(it.target)) {
+      const key = /\.epub\//i.test(p) ? bookOf(p) : p, target = encPath(key);
+      if (seen.has(target)) continue;
+      seen.add(target);
+      out.push({ label: refLabel(/\.epub$/i.test(key) ? givenName(key).replace(/\.epub$/i, '') : docName(key)), target, ts: it.ts, via: it.target });
+    }
+  }
+  return out;
+}
+// The items without one file that is among them only through its folder: the folder's item becomes the other files in
+// it, each an item of its own (untag, takeOutOf). The same list when the target is an item itself, or not there.
+function withoutOne(items, target) {
+  if (items.some((x) => x.target === target)) return items;
+  const one = flatItems(items).find((x) => x.target === target && x.via);
+  if (!one) return items;
+  const own = new Set(items.map((x) => x.target));   // a file of the folder that is an item already stays that one
+  return items.flatMap((x) => (x.target === one.via ? flatItems([x]).filter((y) => y.target !== target && !own.has(y.target)).map(({ via, ...y }) => y) : [x]));
+}
+// How many things a tag's or a collection's items are, a folder counting as what is in it (folderCount: no pass over the files).
+function itemsCount(items) {
+  if (foldersShown() || !items.some((x) => targetKind(x.target) === 'folder')) return items.length;
+  const folders = items.filter((x) => targetKind(x.target) === 'folder').map((x) => targetPath(x.target) + '/');
+  // A file that is an item itself and in one of the folders too is counted once, as it is drawn once (flatItems).
+  return items.reduce((n, x) => { const k = targetKind(x.target), p = targetPath(x.target); return n + (k === 'folder' ? (folderCount.get(p)?.[0] ?? 1) : k === 'file' && folders.some((f) => p.startsWith(f)) ? 0 : 1); }, 0);
 }
 // One thing named by a target (a folder, a book, a file, a heading or a note in a document) as an entry of a page's
 // grid or list: collectionCard, collectionTable. A collection, a tag and what is gone are the caller's; null for what
@@ -24055,7 +24407,7 @@ function drawCollections(section, draw, root, counts) {
     k.dataset.inColl = c.id;   // a line's menu: "Remove from collection" (collectionOut), by its `data-item`
     fillOnOpen(d, () => {
       for (const kid of t.kids.get(c.id) || []) { const sec = el('div', 'sect up'); k.append(sec); drawColl(kid, sec); }
-      for (const it of shownItems(c)) {
+      for (const it of flatItems(shownItems(c))) {
         const kind = targetKind(it.target), path = targetPath(it.target);
         if (kind === 'folder' || (kind === 'file' && !docOf(path) && bookSet.has(path))) {
           const node = nodeAt(path);
@@ -24181,7 +24533,7 @@ function sheetRows(sheet, member = null, memoKey = '') {
     // What else it reads: the places its `where` stands for now (a tag's items change with the tags), the hour for a
     // time ("the last 7 days"), and, for words looked for in clips, how many clips' texts this device has read.
     const where = whereOf(sheet.rule), r = sheet.rule;
-    const key = [notesTick, notes.length, JSON.stringify(r), r.days ? Math.floor(Date.now() / 3600000) : '', r.clips && r.words ? clipTextsTick : ''].join('|'), had = rowsMemo.get(memoKey), locks = lockMark();
+    const key = [notesTick, notes.length, JSON.stringify([r, sheet.order, sheet.hidden, sheet.fill]), r.days ? Math.floor(Date.now() / 3600000) : '', r.clips && r.words ? clipTextsTick : ''].join('|'), had = rowsMemo.get(memoKey), locks = lockMark();
     if (had && had.key === key && had.docs === docs && sameSet(had.members, member?.set) && sameSet(had.where, where) && had.locks === locks && locks !== null) return had.rows;
     const rows = sheetRows(sheet, member);
     rowsMemo.set(memoKey, { key, docs, members: member?.set, where, locks: lockMark(), rows });
@@ -24191,6 +24543,8 @@ function sheetRows(sheet, member = null, memoKey = '') {
   const where = whereOf(sheet.rule);
   const ctx = { now: Date.now(), inWhere: (doc) => where.has(doc) || [...where].some((p) => bookSet.has(p) && inBook(p, doc)) };
   if (member) ctx.member = member;
+  if (sheet.rule.memos) ctx.memos = memoList();
+  if (sheet.order?.length) ctx.file = pickedFile;
   if (sheet.rule.clips) {
     ctx.clips = clipList();
     ctx.clipText = (p) => clipWords.get(p) ?? null;   // its words alone: no front matter, no pictures
@@ -24235,18 +24589,28 @@ const clipList = () => docs.filter((d) => isClip(d.path) && /\.md$/i.test(d.path
 // A clip: one of Focus Aid's, or one typed in the Studio's Ideas (Clips/; 24 November 2026, asked: "Clips are built to
 // have replies etc, link to items and apps, etc, and grow incrementally into becoming real"): the same rows in a
 // sheet's clips, the same "reply" under each.
+// The voice memos there are, as clips that play (5 December 2026, asked: "voice memos should show inline with highlights
+// as clips on sheets"), and a file picked for a sheet by hand (its `order`'s { path }): a sound file a clip that plays,
+// a markdown file a clip of text; nothing for one that is not here, or is locked.
+const isMemo = (p) => typeof p === 'string' && p.startsWith(MEMO_DIR + '/') && isAudio(p);
+const fileRowOf = (d) => ({ path: d.path, title: isAudio(d.path) ? showName(d.path) : titleOf(d) || showName(d.path), ts: (d.changed || 0) * 1000, ...(isAudio(d.path) ? { sound: true } : {}) });
+const memoList = () => docs.filter((d) => isMemo(d.path) && !gateOf(d.path)).map(fileRowOf);
+const pickedFile = (path) => { const d = docOf(path); return d && !gateOf(path) && (isAudio(path) || /\.md$/i.test(path)) ? fileRowOf(d) : null; };
+const sheetPickable = (path) => isMemo(path) || (isClip(path) && /\.md$/i.test(path));   // what a file's menu offers a sheet
 const isClip = (p) => typeof p === 'string' && (p.startsWith(CLIPS_DIR) || (p.startsWith(TYPED_CLIPS_DIR) && /\.md$/i.test(p)));
 // The notes a collection shows (step 7): its notes rule (a sheet's, js/sheets.js notesRule) over what it holds, or, when
 // it holds nothing by its tags, its rule, what was kept or its items, over every document.
 function notesRows(id) {
   const c = collById(id);
   if (!c || c.locked || gateOf(collPath(id))) return [];   // locked: sent shut, holding nothing it could be matched over
-  if (!holdsBy(c)) return sheetRows({ rule: notesRule(c) }, null, 'c:' + id);
+  if (!holdsBy(c)) return sheetRows(sheetOf(c), null, 'c:' + id);
   const m = groupIn(id).members, books = [...m].filter((p) => bookSet.has(p));
   const member = (doc) => m.has(doc) || books.some((b) => inBook(b, doc));
   member.set = m;
-  return sheetRows({ rule: notesRule(c) }, member, 'c:' + id);
+  return sheetRows(sheetOf(c), member, 'c:' + id);
 }
+// A collection's notes view as a sheet (js/sheets.js, matching): its rule, and what was arranged by hand.
+const sheetOf = (c) => ({ rule: notesRule(c), ...(c.curated ? { order: c.order || [], hidden: c.hidden || [], ...(c.fill === false ? { fill: false } : {}) } : {}) });
 // A page of notes, the sheet's or the collection's: what it is called, finds and how it is laid out, and how to change that.
 function noteSource(kind, id) {
   if (kind === 'sheet') {
@@ -24254,7 +24618,9 @@ function noteSource(kind, id) {
     return s && { kind, id, name: s.name, rule: s.rule, group: s.group, rows: () => sheetRows(s, null, 's:' + id), setGroup: (v) => changeSheet(id, { group: v }), via: id };
   }
   const c = collById(id);
-  return c && { kind, id, name: c.name, rule: notesRule(c), group: c.group || 'doc', rows: () => notesRows(id), setGroup: (v) => { c.group = v === 'doc' ? undefined : v; if (!c.group) delete c.group; saveCollections(); }, via: id };
+  return c && { kind, id, name: c.name, rule: notesRule(c), group: c.group || 'doc', rows: () => notesRows(id), via: id,
+    setGroup: (v) => { if (v === 'hand' && !c.curated) Object.assign(c, { curated: true, order: [], hidden: [] }); c.group = v === 'doc' ? undefined : v; if (!c.group) delete c.group; saveCollections(); },
+    hand: !c.locked && c.v === 2, only: !!c.curated && c.fill === false, order: c.curated ? c.order || [] : [] };
 }
 const sheetNames = {
   typeName: (id) => types().find((t) => t.id === id)?.name || id,
@@ -24365,7 +24731,7 @@ function askSheet(id = null, from = null, coll = null) {
     };
     const drawSugs = () => {
       const typed = whereBox.value.trim();
-      sugs.replaceChildren(...(typed ? addables(typed, null) : []).filter((o) => !rule.where.includes(o.target)).slice(0, 8).map((o) => {
+      sugs.replaceChildren(...(typed ? addables(typed, null, true, true) : []).filter((o) => !rule.where.includes(o.target)).slice(0, 8).map((o) => {
         const b = el('button', 'sheetSug', o.label);
         b.type = 'button';
         b.append(el('small', '', o.where || ''));
@@ -24407,21 +24773,48 @@ function askSheet(id = null, from = null, coll = null) {
     const drawClips = () => clipsB.setAttribute('aria-pressed', String(!!rule.clips));
     clipsB.onclick = () => { if (rule.clips) delete rule.clips; else rule.clips = true; drawClips(); count(); };
     drawClips();
-    clipsRow.append(clipsB);
-    clipsWrap.append(el('h5', '', 'Clips'), clipsRow);
+    // Voice memos as clips that play (5 December 2026): off unless asked, as the clips are.
+    const memosB = el('button', 'tag', 'include voice memos');
+    memosB.type = 'button';
+    memosB.title = 'Show each voice memo it finds among the passages, to play where it is: counted as a bare highlight';
+    const drawMemos = () => memosB.setAttribute('aria-pressed', String(!!rule.memos));
+    memosB.onclick = () => { if (rule.memos) delete rule.memos; else rule.memos = true; drawMemos(); count(); };
+    drawMemos();
+    clipsRow.append(clipsB, memosB);
+    clipsWrap.append(el('h5', '', 'Clips and voice memos'), clipsRow);
+    // Handpicked (5 December 2026): a sheet that holds only what is added to it, its rule finding nothing; ticked, the
+    // rule's parts are put away. A legacy sheet (hub.json's "sheets") has no such choice: it is made a collection first.
+    const onlyRow = el('label', 'checkRow'), onlyBox = el('input'), ruleParts = el('div', 'sheetParts');
+    onlyBox.type = 'checkbox';
+    onlyBox.checked = coll ? !!s.curated && s.fill === false : false;
+    onlyRow.title = 'It holds only what you add to it: “+ add…” on its page, or “Add to a sheet…” in the menu of a highlight, a note, a voice memo or a clip';
+    onlyRow.append(onlyBox, ' handpicked: only what I add to it');
+    const paintOnly = () => { ruleParts.hidden = onlyBox.checked; found.hidden = onlyBox.checked; };
+    onlyBox.onchange = paintOnly;
     go.onclick = () => {
       if (!name.value.trim()) { name.focus(); return; }
       closeGate();
-      if (coll) { const r = validRule(rule); delete r.where; s.name = name.value.trim().slice(0, 100); if (Object.keys(r).length) s.notes = r; else delete s.notes; saveCollections(); }
+      if (coll) {
+        const r = validRule(rule);
+        delete r.where;
+        s.name = name.value.trim().slice(0, 100);
+        if (Object.keys(r).length) s.notes = r; else delete s.notes;
+        if (onlyBox.checked) Object.assign(s, { curated: true, fill: false, order: s.curated ? s.order || [] : [], hidden: s.curated ? s.hidden || [] : [] });
+        else delete s.fill;
+        saveCollections();
+      }
       else if (s) changeSheet(id, { name: name.value, rule });
-      else openDoc(collPath(makeSheet(name.value, rule).id));
+      else openDoc(collPath((onlyBox.checked ? makePickSheet(name.value) : makeSheet(name.value, rule)).id));
     };
     onEnter(name, () => go.click());
     onEnter(words, () => go.click());
     card.append(nameWrap);
-    if (types().length) card.append(chips('Highlight types', rule.types, types().map((t) => [t.id, t.name, t.color])));
+    if (!id) card.append(onlyRow);
+    if (types().length) ruleParts.append(chips('Highlight types', rule.types, types().map((t) => [t.id, t.name, t.color])));
     const whereNow = el('p', 'sub', holdsBy(s) ? 'Where: what it holds (its tags and rules).' : 'Where: everywhere (it holds nothing by a tag or a rule yet).');
-    card.append(chips('Kinds', rule.kinds, [['note', 'with a note'], ['highlight', 'bare highlights']]), coll ? whereNow : whereWrap, whenWrap, wordsWrap, clipsWrap, found, go);
+    ruleParts.append(chips('Kinds', rule.kinds, [['note', 'with a note'], ['highlight', 'bare highlights']]), coll ? whereNow : whereWrap, whenWrap, wordsWrap, clipsWrap);
+    card.append(ruleParts, found, go);
+    paintOnly();
     drawWhere();
     count();
   }, true);
@@ -24435,6 +24828,7 @@ function askSheet(id = null, from = null, coll = null) {
 // answers a note: a sheet only shows what the user made (CLAUDE.md, "Notes"). A press on the words goes to them in
 // their document (followLink: the way back comes here again). Rows are drawn sixty at a time.
 const SHEET_ROWS_AT_ONCE = CARDS_AT_ONCE;
+const sheetRoom = new Map();   // how many rows a sheet's page shows, by pane and sheet, for the visit
 function sheetBody(article, pane, id) {
   const src = noteSource('sheet', id);
   if (src) return notesView(article, pane, src);
@@ -24445,19 +24839,36 @@ function sheetBody(article, pane, id) {
 function notesView(article, pane, src) {
   const rows = src.rows(), all = rows.flatMap((r) => [...(r.note ? [r.note] : []), ...r.replies]);
   article.classList.add('sheetPage');
-  article.append(el('p', 'sub sheetRule', sheetRuleLine(src.rule, sheetNames) + (src.kind === 'collection' ? ' · among what it holds' : '')));
+  article.append(el('p', 'sub sheetRule', src.only ? 'handpicked: only what was added to it' : sheetRuleLine(src.rule, sheetNames) + (src.kind === 'collection' ? ' · among what it holds' : '') + (src.order?.some((x) => x.heading == null) ? ' · and what was added by hand' : '')));
   const bar = el('div', 'listBar sheetBar'), lay = el('div', 'viewAs');
   lay.setAttribute('role', 'group');
   lay.setAttribute('aria-label', 'Laid out by');
-  for (const [v, t] of [['doc', 'by document'], ['type', 'by type'], ['date', 'by date']]) {
+  for (const [v, t] of [...(src.hand ? [['hand', 'arranged']] : []), ['doc', 'by document'], ['type', 'by type'], ['date', 'by date']]) {
     const b = el('button', '', t);
     b.type = 'button';
     b.dataset.lay = v;
+    if (v === 'hand') b.title = 'In your own order, in groups you name';
     b.setAttribute('aria-pressed', src.group === v);
     b.onclick = () => { if (src.group !== v) src.setGroup(v); };
     lay.append(b);
   }
   bar.append(lay, el('small', 'sub sheetCount', `${rows.length} ${rows.length === 1 ? 'passage' : 'passages'}`));
+  // Handpicking (5 December 2026): "+ add…" finds a highlight, a note, a voice memo or a clip to put on it; arranged,
+  // "+ group" names a group to move them under.
+  if (src.hand) {
+    const add = el('button', 'sheetAdd', '+ add…');
+    add.type = 'button';
+    add.title = 'Find a highlight, a note, a voice memo or a clip and put it on this sheet';
+    add.onclick = () => askAddToSheet(src.id);
+    bar.append(add);
+    if (src.group === 'hand') {
+      const grp = el('button', 'sheetGroupAdd', '+ group');
+      grp.type = 'button';
+      grp.title = 'A group with a name of yours, to move passages under';
+      grp.onclick = () => askGroupName('A new group', '', (name) => sheetEdit(src.id, (c) => { c.order = orderAdd(c.order, { heading: name }); }));
+      bar.append(grp);
+    }
+  }
   if (all.length) {
     const out = el('select', 'exportNotes');
     out.title = 'Save what this page shows, oldest first, with the colour legend on top';
@@ -24481,22 +24892,42 @@ function notesView(article, pane, src) {
     article.append(line);
   }
   if (src.rule.clips && src.rule.words && !net.online) article.append(el('p', 'sub', 'The hub is out of reach: the words are looked for in the text of the clips on this device, and in every clip’s title.'));
-  if (!rows.length) { article.append(el('p', 'sub', src.kind === 'sheet' ? 'Nothing found yet. It fills itself as highlights and notes are made; “change what it finds…” below widens it.' : 'No highlight or note on what it holds yet. It fills itself as they are made; “the notes it finds…” below widens it.')); return; }
+  const hiddenN = src.kind === 'collection' ? (collById(src.id)?.curated && collById(src.id).hidden?.length) || 0 : 0;
+  if (hiddenN) {
+    const line = el('p', 'sub sheetKeep', `${hiddenN} taken off this sheet by hand. `), back = el('button', 'qlink', 'put them back');
+    back.onclick = () => sheetEdit(src.id, (c) => { c.hidden = []; });
+    line.append(back);
+    article.append(line);
+  }
+  if (!rows.length && src.only && !headingsOf(src.order).length) { article.append(el('p', 'sub', 'Nothing on it yet. “+ add…” above finds a highlight, a note, a voice memo or a clip; “Add to a sheet…” in a note’s or a memo’s menu puts it here from where it is.')); return; }
+  if (!rows.length && !headingsOf(src.order).length) { article.append(el('p', 'sub', src.kind === 'sheet' ? 'Nothing found yet. It fills itself as highlights and notes are made; “change what it finds…” below widens it.' : 'No highlight or note on what it holds yet. It fills itself as they are made; “the notes it finds…” below widens it.')); return; }
   const docTitle = (p) => { const d = docOf(p); return d ? (isBinary(p) || isMedia(p) ? showName(p) : titleOf(d) || showName(p)) : p.split('/').pop() + ' (not on the hub now)'; };
   const ctx = { docOrder: docs.map((d) => d.path), docTitle, types: types().map((t) => t.id), typeName: sheetNames.typeName,
     dayLabel: (ms) => new Date(ms).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' }) };
   const go = (n, e) => followLink(n.id, { side: !!e && (e.metaKey || e.ctrlKey || e.altKey) });
   const near = clipWatcher();
-  let room = SHEET_ROWS_AT_ONCE, drawn = 0;
+  // How many are drawn is the page's for the visit: a reply or a move draws the page again, and it must not shrink.
+  const roomKey = pane + '|' + src.via;
+  let room = Math.max(SHEET_ROWS_AT_ONCE, sheetRoom.get(roomKey) || 0), drawn = 0;
   const host = el('div', 'sheetRows');
+  const byHand = src.group === 'hand' && src.hand;
   const draw = () => {
     host.replaceChildren();
     drawn = 0;
-    for (const g of sheetGrouped(rows, src.group, ctx)) {
+    for (const g of byHand ? sheetArranged(rows, src.order) : sheetGrouped(rows, src.group, ctx)) {
       if (drawn >= room) break;
       const sec = el('section', 'sheetGroup'), head = el('h2', '', g.label);
+      if (byHand && !g.label) head.hidden = true;
       head.append(el('small', '', ' · ' + g.rows.length));
-      if (src.group === 'doc' && docOf(g.key)) {
+      if (byHand && g.at != null) {   // a group of the user's: its menu (rename, add, move, take the heading away)
+        sec.dataset.group = String(g.at);
+        const more = el('button', 'quiet sheetDots', '⋯');
+        more.type = 'button';
+        more.title = 'This group: rename it, add to it, move it';
+        more.setAttribute('aria-label', `The group “${g.label}”: rename it, add to it, move it`);
+        more.onclick = (e) => { e.stopPropagation(); const r = more.getBoundingClientRect(); showMenu(sheetGroupActs(src, g.at, g.label), r.left, r.bottom + 4, r.top); menuSource(more); };
+        head.append(more);
+      } else if (src.group === 'doc' && docOf(g.key)) {
         head.classList.add('goes');
         head.tabIndex = 0;
         head.setAttribute('role', 'link');
@@ -24505,17 +24936,19 @@ function notesView(article, pane, src) {
         head.onkeydown = (e) => { if (e.key === 'Enter') openDoc(g.key, { pane }); };
       } else if (src.group === 'type' && g.key) head.style.borderLeft = `10px solid ${typeOf(g.key).color}`;
       sec.append(head);
+      if (byHand && g.at != null && !g.rows.length) sec.append(el('p', 'sub sheetEmpty', 'Nothing in this group yet: “Move to a group…” in a passage’s ⋯, or “Add to this group…” in this one’s.'));
       for (const r of g.rows) {
         if (drawn >= room) break;
         drawn++;
         sec.append(r.clip ? clipRow(r, src, near, docTitle) : noteRow(r, src, go, docTitle));
       }
+      if (byHand && g.rest && g.label) sec.classList.add('sheetRest');
       host.append(sec);
     }
     if (drawn < rows.length) {
       const more = el('button', 'qlink kindMore', `show ${Math.min(SHEET_ROWS_AT_ONCE, rows.length - drawn)} more (${rows.length - drawn} left)`);
       more.type = 'button';
-      more.onclick = () => { room += SHEET_ROWS_AT_ONCE; draw(); };
+      more.onclick = () => { room += SHEET_ROWS_AT_ONCE; sheetRoom.set(roomKey, room); draw(); };
       host.append(more);
     }
   };
@@ -24536,6 +24969,8 @@ function noteRow({ note: n, replies }, src, go, docTitle) {
     row.append(q);
   }
   if (n.text) { const t = noteText(n.text, { at: n.id, chain: [n.id] }); t.classList.add('sheetText'); row.append(t); }
+  const from = backLine(n);   // the notes that link to it, as the notes panel shows them
+  if (from) row.append(from);
   sheetReplies(row, replies);
   const meta = el('div', 'meta');
   meta.append(new Date(n.ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }));
@@ -24546,7 +24981,16 @@ function noteRow({ note: n, replies }, src, go, docTitle) {
   if (isClip(n.doc) && !there) meta.append(' · its clip is not here');
   if (reach && !n.quote && !timed(n)) { const b = el('button', 'qlink', 'go to it'); b.onclick = (e) => go(n, e); meta.append(' · ', b); }
   if (there && !reach) meta.append(' · not on this device');
-  meta.append(' · ', replyButton(row, { doc: n.doc, replyTo: n.id, heading: n.heading, headingText: n.headingText }, src));
+  const reply = replyButton(row, { doc: n.doc, replyTo: n.id, heading: n.heading, headingText: n.headingText }, src);
+  if (!n.text && !isStamp(n)) {   // a bare highlight: its note written where it is shown
+    const write = el('button', 'qlink', 'add a note');
+    write.type = 'button';
+    write.onclick = () => editInRow(row, n, src);
+    meta.append(' · ', write);
+  }
+  if (boxesOpen.has(src.via + '|edit:' + n.id)) queueMicrotask(() => { if (row.querySelector('.meta')) editInRow(row, n, src, true); });   // drawn again while it was being written
+  meta.append(' · ', reply);
+  meta.prepend(rowDots(row, { note: n, replies }, src, { open: reach ? () => go(n) : null, reply: () => reply.click(), edit: () => editInRow(row, n, src) }));
   row.append(meta);
   return row;
 }
@@ -24568,18 +25012,30 @@ function clipRow({ clip: c, replies }, src, near, docTitle) {
   row.dataset.clip = c.path;
   const head = el('button', 'quote', c.title);
   head.type = 'button';
-  head.title = there ? 'Open this clip' : 'This clip is not on the hub now';
-  head.disabled = !there || (!net.online && !kept.has(c.path));
+  const reach = there && (net.online || onDevice(c.path) || isPending(c.path));
+  head.title = !there ? (c.sound ? 'This voice memo is not on the hub now' : 'This clip is not on the hub now') : c.sound ? 'Open this voice memo in the player' : 'Open this clip';
+  head.disabled = !reach;
   head.onclick = (e) => openDoc(c.path, { side: e.metaKey || e.ctrlKey || e.altKey });
-  const body = el('div', 'sheetClipText');
-  body.append(el('small', 'sub', '…'));
-  row.append(head, body);
-  near(row, c.path, body);
+  row.append(head);
+  if (c.sound) {
+    // A voice memo (5 December 2026): played where it is, as one written into a note is (notePicture): the file's own
+    // bytes, nothing fetched until it is played, from this device's copy when it is kept or still waiting to be sent.
+    row.classList.add('sheetMemo');
+    if (reach) { const sound = notePicture(encPath(c.path), c.title); sound.classList.add('sheetSound'); row.append(sound); }
+    else row.append(el('small', 'sub sheetClipText', there ? 'Not on this device: it plays once the hub answers, or once it is kept here.' : 'Not on the hub now.'));
+  } else {
+    const body = el('div', 'sheetClipText');
+    body.append(el('small', 'sub', '…'));
+    row.append(body);
+    near(row, c.path, body);
+  }
   sheetReplies(row, replies);
   const meta = el('div', 'meta');
-  meta.append('clip · ', new Date(c.ts || Date.now()).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }));
-  if (src.group !== 'doc') meta.append(' · ', docTitle(c.path));
-  meta.append(' · ', replyButton(row, { doc: c.path }, src));
+  meta.append(c.sound ? 'voice memo · ' : 'clip · ', new Date(c.ts || Date.now()).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }));
+  if (src.group !== 'doc' && !c.sound) meta.append(' · ', docTitle(c.path));
+  const reply = replyButton(row, { doc: c.path }, src);
+  meta.append(' · ', reply);
+  meta.prepend(rowDots(row, { clip: c, replies }, src, { open: reach ? () => openDoc(c.path) : null, reply: () => reply.click() }));
   row.append(meta);
   return row;
 }
@@ -24628,47 +25084,260 @@ function clipWatcher() {
 // with the page it was written on (`via`), kept on this device at once and sent through the outbox.
 // What is being written in a reply box, kept while the page is drawn again (a note made elsewhere, the list changed):
 // by the page and the row, so the box opens again with its words, and its focus where it had it.
-const replyDrafts = new Map();
+const replyDrafts = new Map(), boxesOpen = new Set();
 let replyFocus = '';
-function replyButton(row, to, src) {
-  const b = el('button', 'qlink', 'reply'), key = src.via + '|' + (to.replyTo || 'clip:' + to.doc);
-  b.type = 'button';
-  const open = (words = '', focus = true, again = false) => {
-    if (row.querySelector('.sheetAnswer')) { row.querySelector('.sheetAnswer textarea').focus(); return; }
-    const box = el('div', 'sheetAnswer'), text = el('textarea'), send = el('button', 'main', 'Reply'), shut = el('button', 'quiet', 'Cancel');
-    text.rows = 3;
-    text.value = words;
-    text.setAttribute('aria-label', 'Your reply');
-    send.type = shut.type = 'button';
-    const done = () => { replyDrafts.delete(key); if (replyFocus === key) replyFocus = ''; box.remove(); };
-    shut.onclick = done;
-    send.onclick = async () => {
-      const t = text.value.trim();
-      if (!t) { text.focus(); return; }
-      if (gateOf(to.doc)) return;   // locked meanwhile: nothing written there
-      send.disabled = true;
-      const n = makeNote({ ...to, text: t, via: { sheet: src.via } });
-      if (!n.replyTo) delete n.replyTo;
-      done();
-      await noteOp({ kind: 'add', note: n });
-    };
-    replyDrafts.set(key, words);
-    text.addEventListener('input', () => replyDrafts.set(key, text.value));
-    text.addEventListener('focus', () => { replyFocus = key; });
-    text.addEventListener('blur', () => { if (replyFocus === key && box.isConnected) setTimeout(() => { if (document.activeElement !== text && box.isConnected) replyFocus = ''; }); });
-    text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send.click(); } });   // a line break is Enter alone
-    const acts = el('div', 'syncActs');
-    acts.append(send, shut);
-    box.append(text, acts);
-    row.querySelector('.meta')?.before(box);
-    if (focus) text.focus({ preventScroll: again });
+// The one box a row opens, in place, for a reply or for the note itself (5 December 2026, asked: "the reply and opening
+// text box should be less janky on phone and desktop, easier, just inline and on the page"): one line that grows with
+// what is typed, its button beside it, where the row's own words end; nothing opens over the page and nothing else
+// moves but what is under it. Enter is a new line and Ctrl/⌘+Enter sends, as in the note box, with its markdown keys.
+// Closed (× or Escape) with words in it, they are kept for the visit and the row says "draft": nothing typed is lost.
+// `send(text)`: what a press of its button does with the words; the box is closed first.
+function rowBox(row, key, { label, act, words = '', focus = true, again = false, send }) {
+  const had = row.querySelector('.sheetAnswer');
+  if (had) { if (had.dataset.key === key) { had.querySelector('textarea').focus(); return; } had._shut(); }
+  const box = el('div', 'sheetAnswer'), text = el('textarea'), go = el('button', 'main', act), shut = el('button', 'quiet', '×');
+  box.dataset.key = key;
+  text.rows = 1;
+  text.value = words;
+  text.placeholder = label;
+  text.setAttribute('aria-label', label);
+  text.enterKeyHint = 'enter';
+  go.type = shut.type = 'button';
+  go.title = act + ' (Ctrl+Enter, ⌘+Enter on a Mac)';
+  shut.title = 'Close. What is written is kept as a draft while the hub is open.';
+  shut.setAttribute('aria-label', 'Close this box');
+  const fit = () => { text.style.height = 'auto'; text.style.height = Math.min(text.scrollHeight + 2, 320) + 'px'; };
+  const close = (keep) => {
+    boxesOpen.delete(key);
+    if (!keep || !text.value.trim()) replyDrafts.delete(key); else replyDrafts.set(key, text.value);
+    if (replyFocus === key) replyFocus = '';
+    box.remove();
+    row._paintDraft?.();
+    barHook?.();   // the note box is back (index.html: it is put away while a row's box is open), a phone's bar with it
   };
+  box._shut = () => close(true);
+  shut.onclick = () => close(true);
+  go.onclick = () => { const t = text.value.trim(); if (!t) { text.focus(); return; } close(false); send(t); };
+  boxesOpen.add(key);
+  replyDrafts.set(key, words);
+  text.addEventListener('input', () => { replyDrafts.set(key, text.value); fit(); });
+  text.addEventListener('focus', () => { replyFocus = key; });
+  text.addEventListener('blur', () => { if (replyFocus === key && box.isConnected) setTimeout(() => { if (document.activeElement !== text && box.isConnected) replyFocus = ''; }); });
+  text.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); go.click(); }   // a line break is Enter alone
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); row.querySelector('.meta .rowReply')?.focus({ preventScroll: true }); }
+  });
+  markdownKeys(text);
+  box.append(text, go, shut);
+  row.querySelector('.meta')?.before(box);
+  barHook?.();   // the note box at the foot is put away while this one is open: one box to write in, and nothing over it
+  fit();
+  if (focus) { text.focus({ preventScroll: true }); text.setSelectionRange(text.value.length, text.value.length); if (!again) box.scrollIntoView({ block: 'nearest' }); }
+}
+// "reply": the box under the passage; what is written is a note answering it (or, under a clip or a voice memo, a note
+// on its file), with the page it was written on (`via`), kept on this device at once and sent through the outbox.
+// What is being written is kept while the page is drawn again (a note made elsewhere, the list changed): by the page
+// and the row, so the box opens again with its words, and its focus where it had it.
+function replyButton(row, to, src) {
+  const b = el('button', 'qlink rowReply', 'reply'), key = src.via + '|' + (to.replyTo || 'clip:' + to.doc);
+  b.type = 'button';
+  row._paintDraft = () => { b.textContent = replyDrafts.get(key)?.trim() && !boxesOpen.has(key) ? 'reply (draft)' : 'reply'; };
+  const open = (focus = true, again = false) => rowBox(row, key, { label: 'Write a reply', act: 'Reply', words: replyDrafts.get(key) || '', focus, again, send: (t) => {
+    if (gateOf(to.doc)) return;   // locked meanwhile: nothing written there
+    const n = makeNote({ ...to, text: t, via: { sheet: src.via } });
+    if (!n.replyTo) delete n.replyTo;
+    noteOp({ kind: 'add', note: n });
+  } });
   b.onclick = () => open();
-  if (replyDrafts.has(key)) {   // drawn again while a reply was being written: open it again as it was
+  row._paintDraft();
+  if (boxesOpen.has(key)) {   // drawn again while a reply was being written: open it again as it was
     const had = replyFocus === key;
-    queueMicrotask(() => { if (row.querySelector('.meta')) open(replyDrafts.get(key), had, true); });
+    queueMicrotask(() => { if (row.querySelector('.meta')) open(had, true); });
   }
   return b;
+}
+// The note itself written or changed where it is shown: the same box, filled with its words ("Write a note on it" for
+// a bare highlight). Saved as any edit of a note is (noteOp `set`).
+function editInRow(row, n, src, again = false) {
+  const key = src.via + '|edit:' + n.id;
+  rowBox(row, key, { label: n.text ? 'The note' : 'Write a note on this passage', act: 'Save', words: replyDrafts.get(key) ?? n.text ?? '', focus: !again || replyFocus === key, again, send: (t) => {
+    if (gateOf(n.doc) || !notes.some((x) => x.id === n.id)) return;
+    noteOp({ kind: 'set', id: n.id, fields: { text: t } });
+  } });
+}
+
+// ---- a sheet arranged by hand: what was picked for it, and its groups (5 December 2026) ------------------------------
+// Asked: "Need to be able to handpick to add to sheets … and allow linking/backlinking and/or grouping within sheets".
+// A sheet is a collection that shows its notes; picked for it by hand are entries of its `order` (js/sheets.js: a
+// note's id, a clip's or a voice memo's path, a group's heading), kept with the collection on the hub and so the same
+// on every device. Every change goes through sheetEdit: the collection changed here first, kept on this device and
+// sent when the hub answers, as any change to a collection is (saveCollections).
+function sheetEdit(id, change) {
+  const c = collById(id);
+  if (!c || c.locked || c.v !== 2 || gateOf(collPath(id))) return false;
+  if (!c.curated) Object.assign(c, { curated: true, order: [], hidden: [] });
+  change(c);
+  c.order = cleanOrder(c.order);
+  c.hidden = [...new Set(c.hidden || [])];
+  saveCollections();
+  return true;
+}
+const rootNoteId = (id) => { const byId = new Map(notes.map((n) => [n.id, n])); let n = byId.get(id); for (let i = 0; n?.replyTo && byId.has(n.replyTo) && i < 50; i++) n = byId.get(n.replyTo); return n?.id || id; };
+// Put on a sheet: each entry ({ id } | { path }) at the end of the group whose heading is at `under`, else at its end.
+// Says how many were not on it already. One taken off before (hidden) is shown again.
+function sheetPick(id, entries, under = -1) {
+  let added = 0;
+  const shown = new Set(notesRows(id).map(rowKey));
+  sheetEdit(id, (c) => {
+    for (const e of entries) {
+      if (!shown.has(entryKey(e)) || c.hidden.includes(e.id)) added++;
+      c.order = orderAdd(c.order, e, under);
+    }
+    c.hidden = c.hidden.filter((h) => !entries.some((e) => e.id === h));
+    c.ts = Date.now();
+  });
+  return added;
+}
+// A new sheet that holds only what is picked for it.
+function makePickSheet(name) {
+  const c = { id: newCollectionId(), name: name.trim().slice(0, 100), ts: Date.now(), v: 2, tags: [], items: [], show: 'notes', group: 'hand', curated: true, fill: false, order: [], hidden: [] };
+  collections = [...collections, c];
+  saveCollections();
+  return c;
+}
+// The sheets something can be picked for: the collections that show their notes, not locked; the last added to first.
+const pickSheets = () => collections.filter((c) => c.v === 2 && c.show === 'notes' && !c.locked && !gateOf(collPath(c.id))).sort((a, b) => (b.ts || 0) - (a.ts || 0));
+// "Add to a sheet…", from the menu of a highlight, a note, a voice memo or a clip, and of a row of another sheet: a
+// sheet there is in one press (then its group, when it has groups), or a new one by name.
+function askPickSheet(entries) {
+  entries = entries.map((e) => (e.id ? { id: rootNoteId(e.id) } : e));
+  showGate('Add to a sheet', (card) => {
+    card.classList.add('sheetAsk', 'pickSheet');
+    const put = (c, under = -1) => {
+      const n = sheetPick(c.id, entries, under), at = collPath(c.id);
+      closeGate();
+      if (activeDoc() !== at) clipTell(n ? `Added to “${c.name}”.` : `Already on “${c.name}”.`, 'open it', () => openDoc(at));
+    };
+    const list = el('div', 'sheetSugs');
+    for (const c of pickSheets()) {
+      const on = new Set(notesRows(c.id).map(rowKey)), all = entries.every((e) => on.has(entryKey(e))), b = el('button', 'sheetSug', c.name);
+      b.type = 'button';
+      b.append(el('small', '', all ? 'already on it' : c.curated && c.fill === false ? 'handpicked' : 'fills itself'));
+      b.disabled = all;
+      b.onclick = () => {
+        const heads = headingsOf(c.curated ? c.order : []);
+        if (!heads.length) return put(c);
+        const groups = el('div', 'sheetSugs'), none = el('button', 'sheetSug', 'No group');
+        none.type = 'button';
+        none.onclick = () => put(c);
+        groups.append(none, ...heads.map((h) => { const g = el('button', 'sheetSug', h.heading); g.type = 'button'; g.onclick = () => put(c, h.at); return g; }));
+        list.replaceWith(el('h5', '', `In “${c.name}”, under`), groups);
+        newWrap.remove(); make.remove();
+        groups.querySelector('button').focus();
+      };
+      list.append(b);
+    }
+    const [newWrap, name] = field(list.children.length ? 'Or a new sheet, by its name' : 'A new sheet, by its name'), make = el('button', 'main', 'Make it and add');
+    name.maxLength = 100;
+    make.onclick = () => { if (!name.value.trim()) { name.focus(); return; } put(makePickSheet(name.value)); };
+    onEnter(name, () => make.click());
+    card.append(list, newWrap, make);
+  }, true);
+}
+// "+ add…" on a sheet's own page: every highlight, note, voice memo and clip this device knows, the newest first,
+// narrowed by words; a press puts one on the sheet (under the group at `under`), the dialog staying for the next.
+function askAddToSheet(id, under = -1) {
+  const c = collById(id);
+  if (!c) return;
+  showGate(`Add to “${c.name}”`, (card) => {
+    card.classList.add('sheetAsk', 'sheetFind');
+    const box = el('input'), list = el('div', 'sheetSugs'), said = el('p', 'sub sheetFound');
+    box.type = 'search';
+    box.placeholder = 'Find a highlight, a note, a voice memo or a clip';
+    box.setAttribute('aria-label', box.placeholder);
+    box.autocomplete = 'off';
+    const every = [...sheetRows({ rule: { clips: true, memos: true } }, null, 'pick:all')].reverse();
+    const words = (r) => (r.clip ? [r.clip.title, r.clip.sound ? 'voice memo' : 'clip'] : [r.note.quote, r.note.text, r.note.headingText, docName(r.note.doc), ...r.replies.map((x) => x.text)]).join(' ').toLowerCase();
+    const draw = () => {
+      const on = new Set(notesRows(id).map(rowKey)), q = box.value.toLowerCase().split(/\s+/).filter(Boolean);
+      const found = q.length ? every.filter((r) => { const w = words(r); return q.every((x) => w.includes(x)); }) : every;
+      list.replaceChildren(...found.slice(0, 40).map((r) => {
+        const n = r.note, label = (n ? n.text || n.quote || (timed(n) ? atLabel(n.media) : 'a highlight') : r.clip.title).replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\s+/g, ' ').slice(0, 90), b = el('button', 'sheetSug', label);
+        b.type = 'button';
+        const there = on.has(rowKey(r));
+        b.append(el('small', '', there ? 'on this sheet' : n ? `${n.text ? 'note' : timed(n) ? 'moment' : 'highlight'} · ${docName(n.doc)}` : r.clip.sound ? 'voice memo' : 'clip'));
+        b.disabled = there;
+        b.onclick = () => { sheetPick(id, [n ? { id: n.id } : { path: r.clip.path }], under); draw(); box.focus(); };
+        return b;
+      }));
+      said.textContent = !every.length ? 'No highlight, note, voice memo or clip on this device yet.' : !found.length ? 'Nothing found by those words.' : found.length > 40 ? `The first 40 of ${found.length}: more words narrow it.` : '';
+    };
+    box.oninput = draw;
+    card.append(box, said, list);
+    draw();
+  }, true);
+}
+// A group's name, asked in a dialog (a new group, or one renamed).
+function askGroupName(title, was, then) {
+  showGate(title, (card) => {
+    const [wrap, name] = field('Its name'), go = el('button', 'main', was ? 'Rename' : 'Add the group');
+    name.value = was;
+    name.maxLength = 60;
+    go.onclick = () => { const v = name.value.trim(); if (!v) { name.focus(); return; } closeGate(); then(v); };
+    onEnter(name, () => go.click());
+    card.append(wrap, go);
+  }, true);
+}
+// A group's menu, on an arranged sheet (`at`: its heading's place in the order).
+function sheetGroupActs(src, at, label) {
+  const edit = (fn) => () => sheetEdit(src.id, (c) => { c.order = fn(c.order); });
+  const heads = headingsOf(src.order), k = heads.findIndex((h) => h.at === at);
+  return [
+    ['Add to this group…', () => askAddToSheet(src.id, at)],
+    ['Rename…', () => askGroupName(`Rename “${label}”`, label, (name) => edit((o) => orderRename(o, at, name))())],
+    ['Move the group up', k > 0 ? edit((o) => orderMoveGroup(o, at, -1)) : null],
+    ['Move the group down', k >= 0 && k < heads.length - 1 ? edit((o) => orderMoveGroup(o, at, 1)) : null],
+    ['Take the heading away (what is under it stays)', edit((o) => orderRename(o, at, ''))],
+  ];
+}
+// A passage's ⋯ on a sheet: what the line under it does (go to it, reply), the note written where it is, a link to
+// another passage, another sheet, and, on a sheet arranged by hand, its place and its group; last, off this sheet.
+function rowDots(row, r, src, fns) {
+  const b = el('button', 'quiet sheetDots', '⋯');
+  b.type = 'button';
+  b.title = 'More: write on it, link it, add it to a sheet' + (src.hand ? ', move it, take it off this sheet' : '');
+  b.setAttribute('aria-label', b.title);
+  b.onclick = (e) => { e.stopPropagation(); const at = b.getBoundingClientRect(); showMenu(sheetRowActs(row, r, src, fns), at.left, at.bottom + 4, at.top); menuSource(b); };
+  return b;
+}
+function sheetRowActs(row, r, src, fns) {
+  const n = r.note, key = rowKey(r), entry = n ? { id: n.id } : { path: r.clip.path }, acts = [];
+  if (fns.open) acts.push([OPEN, fns.open]);
+  acts.push(['Reply', fns.reply]);
+  if (n && !isStamp(n)) acts.push([n.text ? 'Edit the note' : 'Write a note on it', fns.edit]);
+  if (n) acts.push(['Link to another passage…', () => askLink({ into: n.id, by: row })]);
+  acts.push([src.hand ? 'Add to another sheet…' : 'Add to a sheet…', () => askPickSheet([entry])]);
+  if (!src.hand) return acts;
+  const edit = (fn) => () => sheetEdit(src.id, fn), order = src.order, picked = inOrder(order, key), heads = headingsOf(order);
+  if (src.group === 'hand') {
+    const items = order.filter((x) => x.heading == null), i = items.findIndex((x) => entryKey(x) === key), at = order.findIndex((x) => x.heading == null && entryKey(x) === key);
+    if (picked) acts.push(['Move up', at > 0 ? edit((c) => { c.order = orderMove(c.order, key, -1); }) : null], ['Move down', at < order.length - 1 && (i < items.length - 1 || order.slice(at + 1).some((x) => x.heading != null)) ? edit((c) => { c.order = orderMove(c.order, key, 1); }) : null]);
+    else acts.push(['Place it by hand', edit((c) => { c.order = orderAdd(c.order, entry); })]);
+    if (heads.length) acts.push(['Move to a group…', () => showGate('Move to a group', (card) => {
+      card.classList.add('sheetAsk');
+      const list = el('div', 'sheetSugs');
+      const to = (under) => { closeGate(); sheetEdit(src.id, (c) => { c.order = inOrder(c.order, key) ? orderInto(c.order, key, under) : orderAdd(c.order, entry, under); }); };
+      const none = el('button', 'sheetSug', 'No group');
+      none.type = 'button';
+      none.onclick = () => to(-1);
+      list.append(none, ...heads.map((h) => { const g = el('button', 'sheetSug', h.heading); g.type = 'button'; g.onclick = () => to(h.at); return g; }));
+      card.append(list);
+    }, true)]);
+  }
+  // Off this sheet: what was picked is let go of; what its rule finds is hidden from it (a note; "put them back" over the page).
+  const found = !src.only && (!picked || !!n);
+  if (picked || n) acts.push(['Take off this sheet', edit((c) => { c.order = orderTake(c.order, key); if (n && found && c.fill !== false) c.hidden = [...c.hidden, n.id]; })]);
+  return acts;
 }
 // What is done to a sheet, under its page.
 function sheetActs(id) {
@@ -24740,7 +25409,7 @@ function drawSheets(section) {
   const live = all.filter((s) => !s.curated), curated = all.filter((s) => s.curated);
   if (!all.length) { const none = el('button', 'qlink', 'Highlights and notes from anywhere, on one page. Make the first…'); none.onclick = () => askSheet(); kids.append(none); }
   if (live.length) kind('live', 'Live', 'Filled by a rule: each shows whatever its rule finds now', live);
-  if (curated.length) kind('curated', 'Curated', 'Arranged by hand', curated);
+  if (curated.length) kind('curated', 'Handpicked', 'Arranged by hand: what was added to them, in groups', curated);
   if (sheets.length) {
     const line = el('button', 'qlink', `move ${sheets.length === 1 ? 'the sheet' : `the ${sheets.length} sheets`} into collections…`);
     line.title = 'Each becomes the note view of a collection, its id kept, finding the same notes; nothing about a note changes';
@@ -24761,6 +25430,14 @@ function drawSheets(section) {
 // loose files at the top) that are in no collection, so nothing is out of reach for not having been filed; the kinds
 // live on as the tiles on every page.
 const uploadsShown = () => view.uploads !== false;
+function setFoldersShown(on) {
+  state.homeFolders = !!on;
+  save();
+  renderTree();
+  renderNet();
+  drawNow();
+  for (let i = 0; i < views.length; i++) if (state.panes[i]?.active) showDoc(i, null, true);   // any page may have drawn one
+}
 function setUploadsShown(on) {
   view.uploads = on;
   store.set('view', view);
@@ -24881,7 +25558,7 @@ function tagsShown(recent = false) {
   own.sort((a, b) => a.tag.localeCompare(b.tag));
   return recent ? [...out, ...own].sort((a, b) => b.ts - a.ts) : [...out, ...own];   // the sort keeps the groups' order where times tie
 }
-const tagCount = (t) => t.items.length + t.files.length;
+const tagCount = (t) => itemsCount(t.items) + t.files.length;
 // The tags offered as one types a tag's name (js/tagsuggest.js; 24 November 2026, asked: "All the UIs to add a tag to
 // an item, to anything, need to auto-suggest in the input field to existing tags"): those this device holds, so with
 // the hub out of reach too, #fav first, then the most recently used, then those only files give themselves; never one
@@ -25539,6 +26216,9 @@ function fileTarget(target) {
 function untag(tag, target, keep = false) {
   const g = groups.find((x) => x.tag === tag);
   if (!g) return;
+  // One file of a folder that is under the tag (flatItems): the folder's item becomes the other files in it, each an
+  // item of its own, so only this one goes. A file added to that folder later is then not under the tag by itself.
+  g.items = withoutOne(g.items, target);
   g.items = g.items.filter((x) => x.target !== target);
   if (!g.items.length && !keep) groups = groups.filter((x) => x !== g);
   saveGroups();
@@ -25603,12 +26283,12 @@ function tagBody(article, pane, tag) {
   const t = tagsShown().find((x) => x.tag === tag), g = t ? t.group || t : null;   // a tag only files give has no group (fileTagged)
   if (!g) { article.append(el('p', 'say', 'This tag is gone.')); return; }
   tagFrontBox(article, g.tag);
-  const sortKey = 'tag:' + g.tag, rule = sortFor(sortKey);
-  const shown = sortTagItems(g.items.filter((item) => { try { return !gateOf(decodeURIComponent(item.target.split('#')[0])); } catch { return true; } }), rule, g.items);
+  const sortKey = 'tag:' + g.tag, rule = sortFor(sortKey), items = flatItems(g.items);   // a folder under it: the files in it
+  const shown = sortTagItems(items.filter((item) => { try { return !gateOf(decodeURIComponent(item.target.split('#')[0])); } catch { return true; } }), rule, items);
   const files = t.files.length ? ` ${t.files.length === 1 ? 'One more is' : `${t.files.length} more are`} tagged so in the file itself (its front matter), listed after them: it keeps the tag while the file does.` : '';
-  article.append(el('p', 'sub', !g.items.length && !t.files.length ? 'Nothing under it yet. “+ Add…” puts things under it by name, from the lists, or as files from this device; “#” on the note box, or “Tag…” in any item’s menu, puts one thing there.'
-    : !g.items.length ? `${t.files.length} tagged so in ${t.files.length === 1 ? 'the file itself' : 'the files themselves'} (their front matter): they keep the tag while the files do. “+ Add…” puts more under it.`
-    : `${g.items.length} under it${shown.length < g.items.length ? ` (${g.items.length - shown.length} in locked folders, not named)` : ''}, ${rule.by === 'added' && rule.desc ? 'the latest put here first' : 'in the order chosen below'}.${files}`));
+  article.append(el('p', 'sub', !items.length && !t.files.length ? 'Nothing under it yet. “+ Add…” puts things under it by name, from the lists, or as files from this device; “#” on the note box, or “Tag…” in any item’s menu, puts one thing there.'
+    : !items.length ? `${t.files.length} tagged so in ${t.files.length === 1 ? 'the file itself' : 'the files themselves'} (their front matter): they keep the tag while the files do. “+ Add…” puts more under it.`
+    : `${items.length} under it${shown.length < items.length ? ` (${items.length - shown.length} locked, not named)` : ''}, ${rule.by === 'added' && rule.desc ? 'the latest put here first' : 'in the order chosen below'}.${files}`));
   // "+ Add…" first, where it is seen at once, as on a collection's page (askAddTag).
   article.append(tagAddBtn(g.tag, 'collAddB', '+ Add\u2026'));
   // A nested tag (ORGANIZATION.md, step 2): the tags it is under, and those under it, each to its page. What is under
@@ -25710,7 +26390,7 @@ function tagBody(article, pane, tag) {
     find.onclick = () => findTagged(g.tag);
     foot.append(find);
   }
-  const plays = g.items.map((x) => fileTarget(x.target)).filter((p) => p && (isAudio(p) || isVideo(p)));
+  const plays = items.map((x) => fileTarget(x.target)).filter((p) => p && (isAudio(p) || isVideo(p)));
   if (plays.length) {
     const play = el('button', 'qlink', 'add to the queue');
     play.onclick = () => { enqueue(plays); saveQueue(); renderPlayers(); };
@@ -25726,7 +26406,7 @@ function startPickInto(tag) {
 function tagActs(tag, pane) {
   const g = groups.find((x) => x.tag === tag);
   const add = el('button', '', 'add things…'), rename = el('button', '', 'rename…'), drop = el('button', '', 'delete tag');
-  add.title = `Press + on files, folders, headings, notes or collections anywhere in the reader; they go under #${tag}`;
+  add.title = `Press + on files, headings, notes or collections anywhere in the reader; they go under #${tag}`;
   add.onclick = () => startPickInto(tag);
   // Everything under it kept on this device (or the copies removed), as on its chip's menu and its list in the nav.
   const act = tagKeepAct(tag), keep = act && el('button', '', act[0].toLowerCase());
@@ -25924,7 +26604,7 @@ function askAdd(id, at = null) {
   pick.title = 'Press + on files, folders, headings, notes or tags anywhere in the reader; they go in here';
   pick.onclick = () => { closeTagAsk(); startPick([], id); };
   openAsk({
-    what: `Add to “${c.name}”`, label: 'Find what to add', sign: '+', placeholder: 'a file, folder, tag or collection',
+    what: `Add to “${c.name}”`, label: 'Find what to add', sign: '+', placeholder: 'a file, book, tag or collection',
     offer: (typed) => addables(typed, id).map((o) => ({ ...o, text: o.label, small: inIt(o.target) ? 'in it already' : o.where, in: inIt(o.target), inSays: `“${o.label}” is in it already.` })),
     take: (o) => { putInCollection(id, [o.target]); return `Added “${o.label}”.`; },
     said: () => [`${collCount(c)} in it.`],
@@ -25938,12 +26618,12 @@ function askAdd(id, at = null) {
 function askAddTag(tag, at = null) {
   const under = () => groups.find((g) => g.tag === tag)?.items || [], inIt = (target) => under().some((x) => x.target === target);
   const pickB = el('button', 'qlink', 'pick from the lists…'), up = el('button', 'qlink', 'files from this device…');
-  pickB.title = `Press + on files, folders, headings, notes or collections anywhere in the reader; they go under #${tag}`;
+  pickB.title = `Press + on files, headings, notes or collections anywhere in the reader; they go under #${tag}`;
   pickB.onclick = () => { closeTagAsk(); startPickInto(tag); };
   up.title = `Choose files on this device: they are added to the inbox and put under #${tag}`;
   up.onclick = () => { closeTagAsk(); pickFiles([tag]); };
   openAsk({
-    what: `Add under #${tag}`, label: 'Find what to add', sign: '+', placeholder: 'a file, folder, book or collection',
+    what: `Add under #${tag}`, label: 'Find what to add', sign: '+', placeholder: 'a file, book or collection',
     offer: (typed) => addables(typed, null, false).map((o) => ({ ...o, text: o.label, small: inIt(o.target) ? 'under it already' : o.where, in: inIt(o.target), inSays: `“${o.label}” is under #${tag} already.` })),
     take: (o) => { addToTag(tag, [{ label: refLabel(o.label) + (o.kind === 'folder' ? '/' : ''), target: o.target }]); return `Put “${o.label}” under #${tag}.`; },
     said: () => [`${under().length} under it.`],
@@ -25960,7 +26640,9 @@ function tagAddBtn(tag, cls, text) {
 }
 // What may be added to a collection, by a name typed: [{ label, target, where, kind }], ten at most, those whose name
 // begins with it first, then folders, collections, tags and files in that order. Nothing typed: what was opened lately.
-function addables(typed, id, withTags = true) {
+// `folders`: whether folders are offered: only while they are shown (foldersShown), and to a rule's "place" (a sheet's,
+// a collection of notes'), which names where a highlight was made and is no list of things.
+function addables(typed, id, withTags = true, folders = foldersShown()) {
   const low = typed.toLowerCase(), out = [];
   const docLine = (d) => ({ kind: 'file', label: isBinary(d.path) || isMedia(d.path) ? showName(d.path) : titleOf(d) || showName(d.path), target: encPath(d.path), where: folderOf(d.path).replace(/\//g, ' / ') || 'top level' });
   if (!low) {
@@ -25970,7 +26652,7 @@ function addables(typed, id, withTags = true) {
   const named = (...names) => names.some((n) => n && n.toLowerCase().includes(low));
   const begins = (o) => o.label.replace(/^#/, '').toLowerCase().startsWith(low);
   for (const f of tally.keys()) {
-    if (f.includes('.epub/') || gateOf(frontOf(f)) || !named(givenName(f), lineName(f))) continue;
+    if (f.includes('.epub/') || gateOf(frontOf(f)) || !named(givenName(f), lineName(f)) || (!folders && !/\.epub$/i.test(f))) continue;
     const book = /\.epub$/i.test(f), up = folderOf(f).replace(/\//g, ' / ');
     out.push({ kind: book ? 'book' : 'folder', label: book ? givenName(f).replace(/\.epub$/i, '') : lineName(f), target: encPath(f) + (book ? '' : '/'), where: (book ? 'book' : 'folder') + (up ? ' in ' + up : '') });
   }
@@ -26077,7 +26759,7 @@ function collInside(pane, body, id, seen, top) {
   const c = collById(id);
   if (!c) return;
   for (const k of collectionTree(collections).kids.get(id) || []) if (!seen.has(k.id)) body.append(accColl(pane, k, seen));
-  for (const it of shownItems(c)) {
+  for (const it of flatItems(shownItems(c))) {
     const kind = targetKind(it.target), path = targetPath(it.target);
     if (!targetThere(it.target)) continue;
     if (kind === 'collection') { const x = collById(collIdOf(it.target)); if (x && !seen.has(x.id)) { const line = accColl(pane, x, seen); line.querySelector('summary').title = 'In here as well'; body.append(line); } }
@@ -26199,7 +26881,7 @@ function drawGroups(section, redraw = renderTree, subset = null) {
     kids.setAttribute('role', 'group');
     kids.setAttribute('aria-label', `What is under #${g.tag}`);
     holdTagScroll(kids, `${where}|items|${g.tag}`, 'scrollTop');
-    for (const item of g.items) {
+    for (const item of flatItems(g.items)) {
       // What is in a locked folder is not named while the folder is locked; it is still in the group.
       let inFolder = '';
       try { inFolder = decodeURIComponent(item.target.split('#')[0]); } catch { /* as it is */ }
@@ -26628,7 +27310,7 @@ function askLink(ask) {
   if (phone.matches) away();   // the note box in sight, the picker over it
   paintIdle();
   if (ask.into) wrLocal().catch(() => {});   // the pieces, read for the Writings tab
-  (ask.into ? notePicker : picker).open(composerEl);
+  (ask.into ? notePicker : picker).open(ask.by?.isConnected ? ask.by : composerEl);   // `by`: a sheet's row, where the link was asked for
 }
 // Documents, for the picker: this document's headings, then documents (those opened lately first), then folders.
 function documentRows(query) {
@@ -26642,7 +27324,7 @@ function documentRows(query) {
   const rank = (d) => { const i = recent.indexOf(d.path); return i < 0 ? 1e6 : i; };
   found.sort((a, b) => rank(a) - rank(b) || docName(a.path).localeCompare(docName(b.path)));
   for (const d of found.slice(0, 60)) rows.push({ label: linkLabel(docName(d.path), 'document'), target: encPath(d.path), doc: folderOf(d.path) || '', group: recent.includes(d.path) ? 'Opened lately' : 'Documents' });
-  if (q.length) {
+  if (q.length && foldersShown()) {
     const folders = new Set();
     for (const d of docs) for (let f = folderOf(d.path); f; f = folderOf(f)) if (!gateOf(d.path)) folders.add(f);
     for (const f of [...folders].filter((f) => has(f)).sort().slice(0, 20)) rows.push({ label: linkLabel(f.split('/').pop()) + '/', target: encPath(f) + '/', doc: folderOf(f) || '', group: 'Folders' });
@@ -26659,6 +27341,7 @@ async function writeLink(ask, token) {
     renderNotes();
     await loadNotes({ quiet: true });
     notesEl.querySelector(`.note[data-id="${CSS.escape(n.id)}"]`)?.scrollIntoView({ block: 'nearest' });
+    paintIdle();   // the note box as it was: the link was asked for elsewhere (the notes, a sheet's row)
     return;
   }
   const put = putLink(input.value, ask.at ?? input.value.length, ask.len || 0, token);
@@ -28058,6 +28741,8 @@ function chooseFrontPics() {
     paint();
   }, true);
 }
+const FRONT_TAGS = 18, FRONT_TAG_LINES = 8;   // the front page's Tags box: marks before "more…", lines of a tag before "show more"
+let frontTagsWhole = false;   // every mark shown, while the reader is open
 const LATEST_OPEN = { where: true, recent: true, colls: true, tags: false };
 function latestBox(box, id, label, count, rows) {
   const open = { ...LATEST_OPEN, ...(state.latestOpen || {}) }[id];
@@ -28077,7 +28762,7 @@ function renderLatest() {
     box.hidden = !parts.length;
     latestBox(box, 'where', 'Where you were', 0, parts.map((p) => whereRow(p)));
   }
-  for (const box of document.querySelectorAll('.latest:not(.favs, .where, .collbox)')) {
+  for (const box of document.querySelectorAll('.latest:not(.favs, .where, .tagbox)')) {
     const recent = notes.filter((n) => docOf(n.doc) && !gateOf(n.doc)).sort((x, y) => (y.ts > x.ts ? 1 : y.ts < x.ts ? -1 : 0)).slice(0, 15);
     box.hidden = !recent.length;   // an empty box says nothing worth its room
     latestBox(box, 'recent', 'Recent annotations', recent.length, recent.map((n) => {
@@ -28093,71 +28778,95 @@ function renderLatest() {
       return row;
     }));
   }
-  // Before the tags, the collections, open (24 November 2026, asked: "Collections should show more prominent and first
-  // on pages before tags"): each a line with its picture and how much is in it, to its page, the one last added to first.
-  for (const box of document.querySelectorAll('.latest.collbox')) {
-    const list = collsByLatest(collections);
-    box.hidden = !list.length;
-    if (!list.length) continue;
-    latestBox(box, 'colls', 'Collections', list.length, list.map((c) => {
-      const r = el('div', 'tick tagged'), n = collCount(c);
-      r.tabIndex = 0;
-      r.setAttribute('role', 'button');
-      r.dataset.path = collPath(c.id);
-      r.append(targetThumb('collection:' + c.id), el('div', 'said', c.name), el('small', 'n', String(n)));
-      r.title = `${c.name} · ${countOf(n, 'item')}`;
-      r.onclick = (e) => openDoc(collPath(c.id), { side: e.metaKey || e.ctrlKey || e.altKey });
-      r.onkeydown = (e) => { if (e.key === 'Enter' && e.target === r) r.onclick(e); };
-      return r;
-    }));
-  }
+  // The collections' box that stood before the tags here was taken out on 5 December 2026 (asked: "yes remove"; REVIEW.md
+  // 264): the short home's Collections section under the title shows them, as cards.
   // Beside them, the tags (asked: in the place #fav had): every tag a mark, #fav first, then from the tag last added to
   // (tagLatest; 19 November 2026, asked, as in the file list); pressing one lists what is under it (its picture, its
   // name, keep and →), pressing it again puts the list away. The mark open is kept.
+  // Since 5 December 2026 (asked: "The quick tag viewer at the top of the home page should also be easier to view, its
+  // janky rn"; REVIEW.md 264) a press changes nothing but the list under the marks. Before, the whole box was drawn
+  // again and the marks went from a cloud to one line scrolled sideways, so the mark pressed left the finger (84 px up
+  // on a phone), a long name took the whole line and hid the others, and the box held three things that scrolled: the
+  // marks, the list, and the page round them. Now the marks stay where they are, a dozen and a half with "more" for
+  // the rest, a long name cut in its middle (whole in its title and over the list); the list is its first lines with
+  // "show more", and nothing in the box scrolls by itself.
   for (const box of document.querySelectorAll('.latest.tagbox')) {
     const every = byLatestAdded(tagsShown());
     box.hidden = !every.length;
     if (!every.length) continue;
     const fav = every.find((x) => x.tag === FAV), marks = [...(fav ? [fav] : []), ...every.filter((x) => x !== fav)];
     const chips = el('div', 'chips'), listing = el('div', 'listing');
-    const open = marks.find((x) => x.tag === state.frontTag) ? state.frontTag : null;
-    for (const t of marks) {
-      const c = el('button', '', '#' + t.tag);
-      c.type = 'button';
-      c.dataset.tag = t.tag;
-      c.setAttribute('aria-pressed', t.tag === open);
-      c.append(el('small', '', ' ' + tagCount(t)));
-      c.onclick = () => { forgetTagScrolls('front'); state.frontTag = t.tag === open ? null : t.tag; save(); renderLatest(); };
-      chips.append(c);
-    }
-    const t = marks.find((x) => x.tag === open);
-    if (t) {
-      const g = t.group || t, items = el('div', 'tag-items'), pressed = [...chips.children].find((c) => c.dataset.tag === open);
-      // As in the file list (holdTagScroll): the marks on one line, the list under them scrolled by itself, its foot under it.
-      chips.classList.add('one-row');
-      holdTagScroll(chips, `front|marks|${g.tag}`, 'scrollLeft', () => showMark(chips, pressed));
+    if (!marks.find((x) => x.tag === state.frontTag)) state.frontTag = null;
+    let lines = FRONT_TAG_LINES;
+    const short = (name) => (name.length > 30 ? name.slice(0, 13) + '…' + name.slice(-14) : name);
+    const fillList = () => {
+      const t = marks.find((x) => x.tag === state.frontTag);
+      listing.replaceChildren();
+      if (!t) return;
+      const g = t.group || t, items = el('div', 'tag-items'), head = el('div', 'tagHead'), shut = el('button', 'qlink', '×');
+      head.append(el('b', '', '#' + g.tag), el('small', '', countOf(tagCount(t), 'thing')), shut);
+      shut.type = 'button';
+      shut.title = 'Put this list away';
+      shut.setAttribute('aria-label', shut.title);
+      shut.onclick = () => press(t.tag);
       items.setAttribute('role', 'group');
       items.setAttribute('aria-label', `What is under #${g.tag}`);
-      holdTagScroll(items, `front|items|${g.tag}`, 'scrollTop');
       const row = (item, label, tag) => {
         const r = el('div', 'tick tagged'), acts = el('span', 'acts');
         r.tabIndex = 0;
         r.setAttribute('role', 'button');
         Object.assign(r.dataset, { target: item.target, label: item.label || '' }, tag ? { tag } : {});
-        acts.append(...tagLineButtons(item, renderLatest));
+        acts.append(...tagLineButtons(item, fillList));
         r.append(targetThumb(item.target), el('div', 'said', label), acts);
         r.onclick = (e) => openRef(item.target, e.metaKey || e.ctrlKey || e.altKey);
         return r;
       };
       const shown = [...g.items].reverse().filter((item) => { try { return !gateOf(decodeURIComponent(item.target.split('#')[0])); } catch { return true; } });
-      items.append(...shown.map((item) => row(item, shownLabel(item), g.tag)), ...(t.files || []).map((p) => row({ target: encPath(p) }, titleOf(docOf(p)))));
+      const all = [...shown.map((item) => () => row(item, shownLabel(item) || titleOf(docOf(targetPath(item.target))) || item.target, g.tag)), ...(t.files || []).map((p) => () => row({ target: encPath(p) }, titleOf(docOf(p))))];
+      items.append(...all.slice(0, lines).map((make) => make()));
+      listing.append(head);
       if (items.children.length) listing.append(items);
-      const page = el('button', 'qlink', `#${g.tag}'s page`), more = tagAddBtn(g.tag, 'qlink', '+ add…');
+      const page = el('button', 'qlink', `#${g.tag}'s page`), add = tagAddBtn(g.tag, 'qlink', '+ add…'), foot = el('div', 'foot');
       page.onclick = () => openDoc(tagPath(g.tag));
-      const foot = el('div', 'foot');
-      foot.append(page, ' ', more);
+      if (all.length > lines) {
+        const more = el('button', 'qlink tagMoreLines', `show ${Math.min(FRONT_TAG_LINES, all.length - lines)} more (${all.length - lines} left)`);
+        more.type = 'button';
+        more.onclick = () => { lines += FRONT_TAG_LINES; fillList(); };
+        foot.append(more, ' ');
+      }
+      foot.append(page, ' ', add);
       listing.append(foot);
-    }
+    };
+    const press = (tag) => {
+      state.frontTag = tag === state.frontTag ? null : tag;
+      lines = FRONT_TAG_LINES;
+      save();
+      for (const c of chips.querySelectorAll('button[data-tag]')) c.setAttribute('aria-pressed', c.dataset.tag === state.frontTag);
+      fillList();
+    };
+    const drawMarks = () => {
+      const at = marks.findIndex((x) => x.tag === state.frontTag), room = frontTagsWhole ? marks.length : Math.max(FRONT_TAGS, at + 1);   // the one open is never left out
+      chips.replaceChildren();
+      for (const t of marks.slice(0, room)) {
+        const c = el('button', '', '#' + short(t.tag));
+        c.type = 'button';
+        c.dataset.tag = t.tag;
+        c.title = `#${t.tag} · ${countOf(tagCount(t), 'thing')}`;
+        c.setAttribute('aria-pressed', t.tag === state.frontTag);
+        c.append(el('small', '', ' ' + tagCount(t)));
+        c.onclick = () => press(t.tag);
+        chips.append(c);
+      }
+      if (marks.length > FRONT_TAGS) {
+        const more = el('button', 'qlink tagMoreMarks', frontTagsWhole ? 'fewer' : `${marks.length - room} more…`);
+        more.type = 'button';
+        more.setAttribute('aria-expanded', frontTagsWhole);
+        more.onclick = () => { frontTagsWhole = !frontTagsWhole; drawMarks(); };
+        if (frontTagsWhole || marks.length > room) chips.append(more);
+      }
+    };
+    drawMarks();
+    fillList();
     latestBox(box, 'tags', 'Tags', marks.length, [chips, listing]);
   }
 }
@@ -28325,7 +29034,7 @@ async function applyChanges() {
   // made elsewhere may touch only the tags or the collections: neither redraws the pages. Redrawing them threw away
   // what was being done there, a drag along a timeline among them (REVIEW.md 74).
   const settings = others.includes('hub.json') && rest() !== was;
-  if (others.includes('hub.json')) { groupsChanged(); collectionsChanged(); sheetsChanged(); thumbsOffChanged(); folderPicksChanged(); autoKeepChanged(); alikeIdx = null; }
+  if (others.includes('hub.json')) { groupsChanged(); collectionsChanged(); sheetsChanged(); thumbsOffChanged(); folderPicksChanged(); autoKeepChanged(); takeOwnReg(config.ownLook); alikeIdx = null; }
   if (others.every((f) => f === 'hub.json') && !settings) return;
   await loadDocs();
   if (editing) return;
@@ -28374,7 +29083,7 @@ async function refreshHub({ quiet = false } = {}) {
     const rest = () => JSON.stringify({ ...config, tags: 0, groups: 0, collections: 0 }), was = rest();
     await loadConfig();
     const settings = rest() !== was;
-    groupsChanged(); collectionsChanged(); sheetsChanged(); thumbsOffChanged(); folderPicksChanged(); autoKeepChanged(); alikeIdx = null;
+    groupsChanged(); collectionsChanged(); sheetsChanged(); thumbsOffChanged(); folderPicksChanged(); autoKeepChanged(); takeOwnReg(config.ownLook); alikeIdx = null;
     const fromHub = await loadDocs();
     if (!fromHub || !net.online) return sayRefresh('⚠ The hub stopped answering part way. Showing what is kept on this device.', true);
     await loadNotes({ quiet: true });
@@ -28456,7 +29165,7 @@ $('moved').onclick = () => { location.href = '/'; };
 // ---- keyboard shortcuts (22 November 2026, asked) ----------------------------------------------------------------
 // One list of keys (js/keys.js: what each is, how it is written here, which press a keydown is); what each does is
 // here (runKey). ⌘ on a Mac, Ctrl elsewhere. Some keys asked for are the system's or the browser's and never reach a
-// page (⌘Tab, ⌘Space; ⌘1…⌘8 and Ctrl+Tab in a browser's tab; Ctrl+N on Windows and Linux): each has a second key
+// page (⌘Tab, ⌘Space; ⌘1…⌘9 and Ctrl+Tab in a browser's tab; Ctrl+N on Windows and Linux): each has a second key
 // that does, said beside it in the list ("?", showKeys). Over the flyout (words selected, a highlight pressed) the
 // keys are its own (flyKey): Enter highlights, the arrows choose a colour, A, N, Tab or Ctrl+N write a note, V
 // records; on a computer small letters over its buttons say so (paintFlyKeys), unless turned off in the list.
@@ -28569,7 +29278,7 @@ function shortcutKey(e) {
   if (menuKey(e)) return;   // a menu up: its arrows first, ⌘ or Ctrl held or not
   const id = shortcutOf(e, MAC, typingIn(e));
   if (!id || ['find', 'search'].includes(id)) return;   // ⌘F and ⌘K, / are the find's and the search's own listeners
-  if (gateOpen() && !(id === 'help' && keysShown())) return;   // a dialog is up: its keys are its own ("?" closes only the list it opened)
+  if (gateOpen() && !(id === 'help' && keysShown()) && !(id === 'kept' && keptShown())) return;   // a dialog is up: its keys are its own ("?" closes only the list it opened)
   if (id.startsWith('zoom') && !zoomable()) return;   // nothing here follows the size: the browser's own zoom
   if (id === 'back' && gallery) return;   // the gallery's arrows are its own pictures (it takes ← with or without a modifier)
   e.preventDefault();
@@ -28605,6 +29314,15 @@ function runKey(id) {
     case 'prevTab': return cycleTab(-1);
     case 'apps': return showApps();
     case 'otherSide': if (a && !phone.matches) openDoc(a, { pane: state.active, side: true }); return;
+    // ⌘⇧> and ⌘⇧< (5 December 2026, asked): the tab in front of the pane in focus to the side named, as "to the right →"
+    // and "← main" on the tab bars; on that side already, it says so and nothing moves.
+    case 'tabRight': case 'tabMain': {
+      if (!a || phone.matches) return;
+      const right = state.active === 1 && state.panes.length > 1;
+      if (right === (id === 'tabRight')) return sayHere(right ? `This tab is on the right already: ${keyLabel('mod+shift+,', MAC)} moves it to the main pane.` : `This tab is in the main pane already: ${keyLabel('mod+shift+.', MAC)} moves it to the right.`);
+      return openDoc(a, { pane: state.active, side: true });
+    }
+    case 'kept': if (keptShown()) return closeGate(); if (!gateOpen()) showKept(); return;   // ⌘9: as "everything on this device…" in the settings
     case 'closeTab': if (a) closeTab(state.active, a); return;
     case 'closeRight': return closeRightPane();
     case 'memo': return openMemo({ now: true });   // as the quick memo's microphone (#quickMemoBtn)
@@ -28874,6 +29592,7 @@ function showApps() {
 // "?": every key, as written on this computer, with what it does and, where the browser or the system keeps it, the
 // key that reaches the page; and the two switches of the flyout's keys.
 $('keysBtn').onclick = () => showKeys();
+const keptShown = () => gateOpen() && gate.querySelector('h2')?.textContent === 'On this device';   // ⌘9 again closes it
 const keysShown = () => gateOpen() && !!gate.querySelector('.keysCard');   // "?" again closes this list, and no other dialog
 function showKeys() {
   showGate('Keyboard shortcuts', (card) => {

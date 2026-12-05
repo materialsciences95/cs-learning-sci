@@ -17,6 +17,17 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { covered } from './cover.mjs';   // HUB_TEST_COVER=<folder>: which code this suite runs (test:map)
 
+// The folders are not drawn anywhere unless the settings' "show the storage folders" is on (foldersShown in app.js; 5
+// December 2026): pressed here, for the checks of what is drawn only then (the old lists by folder, the versions on the
+// front page).
+const foldersOn = (p) => p.evaluate(async () => {
+  const wait = (f) => new Promise((ok) => { const t = setInterval(() => { if (f()) { clearInterval(t); ok(); } }, 50); });
+  const sb = document.getElementById('settingsBtn'), sw = () => document.getElementById('foldersSwitch');
+  if (!sw()) sb.click();
+  await wait(sw);
+  if (/^show/.test(sw().textContent)) { sw().click(); await wait(() => /^hide/.test(sw()?.textContent || '')); }
+  sb.click();
+});
 const here = dirname(fileURLToPath(import.meta.url)), hubDir = resolve(here, '..'), repo = resolve(hubDir, '..');
 const work = join(repo, 'server-cpp', 'build', 'versions-test'), ws = join(work, 'ws');
 const port = Number(process.env.HUB_TEST_PORT || 4433), base = `http://localhost:${port}`;
@@ -130,8 +141,8 @@ try {
   const p = ph.p, until = ph.until;
   await ph.start('FRONTPAGE.md');
   // The short front page (21 November 2026) has the versions behind "Folders, as before…".
-  await until(() => document.querySelector('.pane.active .homeFolders button'));
-  await p.evaluate(() => { const b = document.querySelector('.pane.active .homeFolders button'); if (/Folders, as before/.test(b.textContent)) b.click(); });
+  await until(() => document.getElementById('settingsBtn'));
+  await foldersOn(p);
   await until(() => document.querySelector('.pane.active details.alike .item .versions'));
   await p.evaluate(() => { const d = document.querySelector('.pane.active details.alike'); d.open = true; d.scrollIntoView(); d.querySelector('.item .versions').click(); });
   await until(() => document.querySelectorAll('.pane.active .versionsStrip .version').length === 3);

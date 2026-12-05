@@ -1,3 +1,91 @@
+## What is held at a bar's end covers what is under it (5 December 2026, asked; `REVIEW.md` 258)
+
+Asked: "To the right button on upper tab bar shouldnt be fighting with tab names, it should overlay cleanly and block whats behind it from view", then "Look for other UI jankiness like this".
+
+- [x] The tab bar's held ends (back at the left; "to the right →", the right pane's "← main" and "× close", a phone's +) have a ground that is never see-through: the bar's colour laid over the paper. `--shade` alone is see-through in Sun Sound and Your colour, and soft edges took the buttons' ground away altogether (`background: none`), so a tab's name read through the button. They lie over the tabs (`z-index: 2`), carry the line over the pane in focus (it stopped at the button before), have square corners in every theme, and a rule parts "to the right →" from the tabs.
+- [x] The same ground for the other things held over what scrolls or lies under them with `--shade` alone: the pinned folder's line and "next pinned" in the file list, Organize's heading, the small counts at a button's corner (a phone's count of tabs has a ring of paper round it, as it lies over the tabs' names).
+- [x] A phone's note box, flush at the screen's foot, is the paper and not see-through: the page's words read through its last line, under the note field. The box floating on a computer is glass as before.
+- [x] `npm run test:held` (`hub/test/held.mjs`, no server and no browser; in CI). `test:scale` and `test:phonebar` pass.
+- [x] Seen drawn in Chromium, the hub's own server on a scratch copy: a computer's width and a phone's, Plain, Panel Dark, Eva Night, Sun Sound and Your colour, each square and with soft edges. Nothing here fetches or keeps anything, so the server stopped changes nothing of it.
+- [ ] Seen on the iPhone, or in any WebKit.
+- [ ] Left as they are, on purpose: the note box floating over a computer's page (glass, by design: words pass under it blurred), the full-screen toggle over a phone's page (`#bareBar`, see-through by design), and a phone's tabs cut mid-letter at the rail's two ends (no fade there). Say if any of these should cover too.
+## Keys to move a tab to the side named, and for what is on the device (5 December 2026, asked; `REVIEW.md` 260)
+
+Asked: "Need shortcuts to move the focused tab to the other side, maybe cmd shift < or > , Also a shortcut to pull up whats on the device".
+
+- [x] ⌘⇧> (`tabRight`) moves the tab in front of the pane in focus to the right pane, opening it; ⌘⇧< (`tabMain`) brings it back to the main pane. On that side already, a line says so and nothing moves. They go through `openDoc(…, { side: true })` as "to the right →" and "← main" do (so a pane's last tab joins the other side, as there); ⌥\\ stays, going to whichever side the tab is not on. Matched by the keys' places (Period, Comma) with Shift and written ⌘⇧> and ⌘⇧< (`keyLabel`); ⌘, and ⌘. are as they were. The tab bars' buttons name the new keys.
+- [x] ⌘9, and ⌥9 in a browser's tab (`kept`): "On this device" (`showKept`, as the settings' "everything on this device…"), pressed again put away (`keptShown`). ⌘9 because ⌘7 and ⌘8 are beside it and ⌘⇧D is every browser's own (bookmarks, the reading list). It calls `showKept`, wherever the settings come to put its button (another thread is reordering them, 5 December).
+- [x] Both in `SHORTCUTS`, `SCOPES` (`pane`, `pane`, `global`) and `TOUCH` (not on a phone: one pane; the settings), so "?" lists them.
+- [x] Checked: `npm run test:keys` (195 checks); `npm run test:offline` parts `movekeys` (new: a computer's size, the server's process stopped; `HUB_TEST_SHOTS` leaves `move-keys-right-desktop.png`, `on-this-device-key-desktop.png`, `move-keys-list-desktop.png`) and `focus`, in Chromium on Linux.
+- [ ] Not tried on a Mac, in Safari or Firefox, or in the installed window: whether any of them keeps ⌘⇧< or ⌘⇧> for itself is from what is known of their keys, not seen.
+- [ ] No quick-row button on a phone for "On this device" (the row is full; it is in the settings).
+## The settings reordered: this device first; "last connected" is the last answer (5 December 2026, asked; `REVIEW.md` 259)
+
+Asked: "At the top should be the controls for whats on the device and syncing devices - and give everything more space … not have to read a paragraph to find buttons. Easy to find whats on the device first off, online/offline indicator, last online (also last online seems to update to the latest time it tries even if its still offline…)".
+
+- [x] "Last connected" in the settings, from when the hub last answered (`lastSeen`); "offline since", which moved to now at each reload out of reach (`net.lostAt`), taken out; a gateway's 502/503/504 is not the hub's answer.
+- [x] The order: On this device (`#setDevice`), Syncing and devices (`#setSync`), Library (`#setLibrary`), Text, Getting around, Look (one button that opens Look; the themes' controls held hidden in `#lookHeld` for `showLook` to lend).
+- [x] Lines as `setRow` (what, says, buttons), real buttons, 44 px on a phone; "everything on this device…" the filled one; the browser's own room (`navigator.storage.estimate`) and whether it is kept until removed, on the Room line.
+- [x] `showDeviceSettings(part)` for a shortcut to what is on this device (the key itself is another thread's).
+- [x] The checks that pressed `#net button` or `#hubsBox button` press `#settings button` (Organize and Move over moved to Library).
+- [ ] Seen on the iPhone.
+- [ ] A `test:offline` check of the settings' "Last connected" after a reload out of reach (done by hand here, Chromium, the process stopped).
+- [ ] Errors (no room, a refusal) drawn over the copies rather than under them.
+## Your colour, its favourites and its ripples on every device (5 December 2026, asked; `REVIEW.md` 263)
+
+Asked: "theme color/saved colors and saved ripples etc should save and sync across devices".
+
+- [x] The register (`hub/js/looksync.js`): `{ k, v, ts }` a key, the later kept, a removal an empty value; `test/looksync.mjs` in `quicktest`, `package.json`, CI; the module in the service worker's `SHELL`.
+- [x] The reader (`app.js`, "The register"): the colour (`setOwn`), the switches, the hue and the ripple in use (`setOwnHow`), a favourite added or taken out, a ripple kept or forgotten all go through `regPut`; kept on the device first, due until the hub answers (`sendOwnReg`; `cameBack`; `takeOwnReg` at the start, when `hub.json` changes and in `refreshHub`).
+- [x] The server: `"ownLook"` in `PUT /api/config` is merged with what is held, never replaced (`hub.cpp`; `server-cpp/API.md`; the contract's "own look: …").
+- [x] A device's own colours from before join (`regFrom`), stamped old.
+- [x] `npm run test:ownsync`: two devices, the hub's process stopped and started again.
+- [ ] Seen on the iPhone (not in any WebKit yet). Not built on Windows.
+- [ ] The hub needs a restart to keep the register; until then a device keeps its changes as due and sends them to the newer hub when it answers.
+- [ ] Open, the user's: should the theme in use (and high contrast, the typeface) follow from device to device too? Left each device's own.
+
+## The short home's Tags and Collections fold; the Tags box holds still (5 December 2026, asked; `REVIEW.md` 264)
+
+Asked: "On home page, under learner server, Collections should be collapsible, actually should be cards grid, not long wide cards stacked, but cards like other items, still expandable. Also tags above that also collapsible, easy to navigate. The quick tag viewer at the top of the home page should also be easier to view, its janky rn. investigate". What was found is in `REVIEW.md` 264.
+
+- [x] The front page's Tags box (`renderLatest`): a press changes only the list under the marks; 18 marks then "more…"; a long name cut in its middle; a tag's first 8 lines then "show more"; nothing in it scrolls by itself; the tag's whole name and × over its list.
+- [x] "Tags" over "Collections" under the title, each folded by its heading, kept on the device (`homeSect`, `state.homeShut`).
+- [x] Tags as tiles by first name, nested ones opened under their row, "Find a tag…" and "show more" past 12 (`homeTags`).
+- [x] Collections as the cards every page has, in rows; a card opens out under its row to what the panel showed (`homeColls`, `openUnder`, `collectionPanel`).
+- [x] Checks: `test:offline` part `kinds`, the browser suite's "a tag’s list scrolls by itself", `test:scale`; seen with the hub's process stopped at a phone's size and a computer's (pictures: `docs/ux-context/home-tags-collections/`).
+- [ ] Seen on the iPhone or any WebKit.
+- [x] The Collections box over the title taken out (asked: "yes remove"): the section under the title shows them.
+
+## Sheets handpicked, voice memos on them, written in place, links and groups (5 December 2026, asked; `REVIEW.md` 261)
+
+Asked: "Need to be able to handpick to add to sheets - voice memos should show inline with highlights as clips on sheets, and the reply and opening text box should be less janky on phone and desktop, easier, just inline and on the page, and allow linking/backlinking and/or grouping within sheets". Built on the plan's step 2 ("Curated", below), on a sheet that is a collection showing its notes (step 7).
+
+- [x] Handpicked: a collection's `order` names notes (`{ id }`) and now files (`{ path }`: a voice memo or a typed clip); `"fill": false` holds only what was picked (`matching` in `hub/js/sheets.js`; `cleanOrder`, `orderAdd`, `orderTake`, `orderMove`, `orderInto`, `orderRename`, `orderMoveGroup`, `arranged`). "Add to a sheet…" in a note's, a highlight's, a memo's and a clip's menu (`askPickSheet`), "+ add…" on the page (`askAddToSheet`), "handpicked: only what I add to it" in the new sheet's dialog (`askSheet`, `makePickSheet`); every change through `sheetEdit` → `saveCollections`.
+- [x] Voice memos as clips that play: picked, or by a rule's `"memos": true` (`memoList`, `pickedFile`; `clipRow`'s `sound`), the player `notePicture`'s.
+- [x] Writing in place: one box in the row for a reply or the note itself (`rowBox`, `replyButton`, `editInRow`), the note box at the foot put away meanwhile (`index.html`, `#work:has(… .sheetAnswer) > #composer`), drafts kept for the visit (`replyDrafts`, `boxesOpen`), how many rows are shown kept for the visit (`sheetRoom`).
+- [x] Links: "Link to another passage…" in a row's ⋯ (`askLink` with `by`, the picker at the row), "↩ linked from" under a row (`backLine`).
+- [x] Groups: the layout "arranged" (`"group": "hand"`), "+ group", a group's ⋯ (`sheetGroupActs`), a row's ⋯ (`rowDots`, `sheetRowActs`: move up, down, to a group, take off).
+- [x] Server: `{ path }`, `fill`, `hand`, `memos` kept; a reader under 7 keeps an arranged view as stored (`READER_PICKS`); `server-cpp/API.md`; contract.
+- [x] Checks: `test:sheets`, `make test` (both profiles), `test:offline` part `handpicked` (server stopped, phone, Chromium and an iPhone's user agent).
+- [ ] Seen on the iPhone and in WebKit (the memo's player in a row, the keyboard over the row's box).
+- [ ] Dragging a passage to its place, beside up / down / "Move to a group…".
+- [ ] A sheet's groups in its export (`exportNotes` still writes the passages oldest first, without the groups).
+
+## Folders are not a grouping: only tags, collections and Kinds (5 December 2026, asked; `REVIEW.md` 262)
+
+Asked: "How did I add a folder to a tag and now its a folder inside a tag, these remaining upload folders as an organization type are annoying, I want the only grouping to be tags and collections and Kinds".
+
+- [x] A folder under a tag or in a collection is drawn as the files in it, on the tag's page (table and cards), a collection's page and panel, and in the file list (`flatItems`, `itemsCount`); what is stored is unchanged (one item, the folder).
+- [x] "Take out of #tag" and "Remove from collection" work on one such file (`withoutOne`).
+- [x] Out of the default view: the file list's Folders, Unfiled and starter lines; the short home's "Folders, as before…"; the inbox's folder names; a Kind's Untagged by folder; folders in "+ Add…" and the link picker; "group by folder"; folder steps over a title and in "up".
+- [x] A pinned folder is a line (and a panel on the home) to the tag that holds it, else to one list of what is in it (`tagHolding`, `pinnedFolderPanel`).
+- [x] A folder's own page is one list, saying its tag.
+- [x] One switch in the settings, "show the storage folders" (`foldersShown`, `setFoldersShown`), off; the old checks press it (`foldersOn`).
+- [ ] Seen on the iPhone.
+- [ ] Open: inner folders that were not ticked as tags at upload are shown nowhere; offer them as tags after the fact (Organize's "Folders → tags" does the top level only).
+- [ ] Open: whether the switch should go altogether once nothing is found only through it; the folder's menu (lock, picture, keep) is reached only with it on or from a pin.
+- [ ] Open: the search's lines still say the path a file is kept at, as where it is (not a grouping; left).
+
 ## Music its own app; one Music card in the inbox (3 December 2026, asked; `REVIEW.md` 257)
 
 Asked: "Make music its own App, reinforce that, and don't show all every song I add to the hub in the inbox, just show a music card, to link to the music app and indicate its been updated, that's all. I want mostly other file types to show in inbox".
