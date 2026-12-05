@@ -3480,9 +3480,14 @@ function renderLib() {
   const box = $('libBox');
   if (!box) return;
   // The uploads under their kinds, shown or hidden (see uploadsShown); and the uploads in no collection filed by kind in one press.
+  // Before either: the folders themselves, off unless asked for here (foldersShown; 5 December 2026). The uploads'
+  // switch and the filing by kind are about folders, so they are offered only while the folders are shown.
+  const fsw = setAct(foldersShown() ? 'hide the storage folders' : 'show the storage folders', () => setFoldersShown(!foldersShown()),
+    foldersShown() ? 'Back to tags, collections and Kinds alone' : 'The folders things are kept in, listed last in the file list and on the front page as they were, for anything that cannot be found another way (this device)');
+  fsw.id = 'foldersSwitch';
   const ups = setAct(uploadsShown() ? 'hide the uploads' : 'show the uploads', () => setUploadsShown(!uploadsShown()),
     uploadsShown() ? 'Take the uploads under their kinds out of the file list and the library: the collections, the tags and the inbox remain, with Unfiled for what is in no collection' : 'List the uploads under their kinds again, below the collections');
-  const left = unfiled().folders.length;
+  const left = foldersShown() ? unfiled().folders.length : 0;
   const file = left ? setAct(`file the ${left} unfiled upload${left === 1 ? '' : 's'} by kind…`, fileByKind, 'One collection per kind, each upload put in the one of its kind; undone in one press') : null;
   const asideB = setAct(`put away…${(state.aside || []).length ? ` (${state.aside.length})` : ''}`, showAside, 'What was put away on this device: out of the lists for a while, still on the hub. Bring it back, or remove its copies too');
   const removed = setAct('removed files and folders…', showRemoved, 'Folders removed from this workspace in the last seven days: put one back, or let it go for good');
@@ -3492,7 +3497,7 @@ function renderLib() {
   const waiting = orgWaiting();
   const organize = setAct(waiting ? `organize… (${countOf(waiting, 'change')} waiting)` : 'organize…', () => { setSettingsOpen(false); openOrganize(); }, 'Every file of the hub in one table: rename, tag and file them, the changes a draft until applied');
   const move = setAct(config.moveOver?.state === 'applied' ? 'moved over: its record' : 'move over', () => { setSettingsOpen(false); openDoc(MOVEOVER); }, 'This workspace moved over to tags and collections');
-  box.replaceChildren(setRow('Uploads', '', ups, file), setRow('Out of the lists', '', asideB, removed), setRow('This workspace', '', organize, move, indexB));
+  box.replaceChildren(...[setRow('Folders', '', fsw), foldersShown() && setRow('Uploads', '', ups, file), setRow('Out of the lists', '', asideB, removed), setRow('This workspace', '', organize, move, indexB)].filter(Boolean));
 }
 function renderPrivacy() {
   const box = $('privacy');
@@ -7939,7 +7944,21 @@ function renderTree() {
     det.addEventListener('toggle', () => { pinNext(); state.pinsShut = !det.open; if (!det.open) for (const inner of det.querySelectorAll('details[open]')) inner.open = false; stickFolders(); save(); });
     det.append(sum, kids);
     fillOnOpen(det, () => {
-      for (const f of pins) { const s = el('div', 'sect up'), cut = f.lastIndexOf('/'); kids.append(s); draw({ dirs: { [f.slice(cut + 1)]: nodeAt(f) }, files: [] }, s, f.slice(0, cut + 1)); }
+      for (const f of pins) {
+        if (foldersShown()) { const s = el('div', 'sect up'), cut = f.lastIndexOf('/'); kids.append(s); draw({ dirs: { [f.slice(cut + 1)]: nodeAt(f) }, files: [] }, s, f.slice(0, cut + 1)); continue; }
+        // The folders not shown: a pinned one is a line to the tag that holds it, or to the one list of what is in it.
+        const tag = tagHolding(f), to = tag ? tagPath(tag) : pageOf(f) || f + '/', row = el('div', 'file');
+        row.tabIndex = 0;
+        row.setAttribute('role', 'button');
+        row.dataset.path = to;
+        row.dataset.folder = f;   // its menu is the folder's, where the pin is taken off
+        row.title = tag ? `#${tag} (pinned as “${lineName(f)}”)` : lineName(f);
+        if (activeDoc() === to) row.classList.add('active');
+        row.append(kindIcon('pin'), el('span', 'name', tag ? '#' + tag : lineName(f)));
+        row.onclick = (e) => openDoc(to, { side: aside(e) });
+        row.onkeydown = (e) => { if (e.key === 'Enter' && e.target === row) openDoc(to, { side: aside(e) }); };
+        kids.append(row);
+      }
       for (const it of pinned) {
         if (it.kind === 'file') { kids.append(fileRow(docOf(it.path), undefined, counts)); continue; }
         if (it.kind === 'book') { kids.append(bookRow(it.path, docs.filter((d) => inBook(it.path, d.path) && inView(d)), counts)); continue; }
@@ -7970,7 +7989,7 @@ function renderTree() {
   drawSheets(section);
   drawKinds(section);
   // With the uploads hidden: what is in no collection, as a section of its own, and nothing under the kinds.
-  if (!uploadsShown() && !finding) {
+  if (!uploadsShown() && !finding && foldersShown()) {
     const u = unfiled(), n = u.folders.length + u.files.length;
     if (n) {
       const det = el('details'), sum = el('summary', '', 'Unfiled'), kids = el('div', 'kids');
@@ -7989,6 +8008,8 @@ function renderTree() {
   }
   // The starter material is one folder's line, "cs-learning", closed until it is pressed like any other folder: until it
   // is a collection of its own (loadCollections), after which its folders are uploads like the others.
+  // None of what follows is drawn unless the folders are asked for (foldersShown): the list ends with the Kinds and the apps.
+  if (!foldersShown()) { treeEl.append(nextPin); for (const key of getting.keys()) paintGot(key); trimTree(); stickFolders(); treeEl.scrollTop = y; pinNext(); try { keepTrackFly(); } catch {} return; }
   const starterLine = uploadsShown() && !collById(STARTER_ID);
   if (starterLine) for (const [name, sub] of Object.entries(root.dirs)) if (starter.has(name)) base.dirs[name] = sub;
   if (Object.keys(base.dirs).length || base.files.length) {
@@ -8864,7 +8885,7 @@ function upFrom(path) {
   // A folder's own page (its front page, or the one made for it: an album's, a set's) goes up from the folder above.
   if (isFront(path) || docOf(path)?.gallery) { if (!folder) return null; folder = folderOf(folder); }
   for (;;) {
-    const front = folder ? pageOf(folder) : config.front;
+    const front = folder ? (foldersShown() || /\.epub$/i.test(folder) ? pageOf(folder) : null) : config.front;   // a folder is not a place to go up to (a book is)
     if (front && front !== path && docOf(front)) return front;
     if (!folder) return null;
     folder = folderOf(folder);
@@ -15873,7 +15894,7 @@ function kindBody(article, pane, id) {
     run.append(tagPanel(top.get(first)));
   }
   if (g.untagged.length) {
-    const folders = g.untagged.length > FOLDERS_OVER ? byFolder(g.untagged) : [];
+    const folders = foldersShown() && g.untagged.length > FOLDERS_OVER ? byFolder(g.untagged) : [];
     const det = foldPanel({
       key: `kind:${id}:untagged`, opened: kindOpen, sign: KIND_ICONS[k.sign], name: 'Untagged', sub: countOf(g.untagged.length, k.one) + (folders.length > 1 ? `, by the ${countOf(folders.length, 'folder')} they are kept in` : ''),
       fill: (d) => {
@@ -16689,7 +16710,7 @@ function wrPick() {
       };
       whereBox.oninput = () => {
         const typed = whereBox.value.trim();
-        sugs.replaceChildren(...(typed ? addables(typed, null) : []).filter((o) => !rule.where.includes(o.target)).slice(0, 6).map((o) => {
+        sugs.replaceChildren(...(typed ? addables(typed, null, true, true) : []).filter((o) => !rule.where.includes(o.target)).slice(0, 6).map((o) => {
           const b = el('button', 'sheetSug', o.label);
           b.type = 'button';
           b.append(el('small', '', o.where || ''));
@@ -17043,17 +17064,10 @@ function shortHome(article, pane) {
   add.onclick = () => askApp(() => { showDoc(pane, null, true); renderTree(); });
   row.append(add);
   article.append(apps);
-  // The folders, as the front page had them: one press away, and it stays as it is set on this device.
-  const foot = el('div', 'homeFolders'), sw = el('button', 'qlink');
-  sw.type = 'button';
-  sw.textContent = state.homeFolders ? 'hide the folders' : 'Folders, as before…';
-  sw.title = state.homeFolders ? 'Back to the short front page' : 'Every folder at the top of the hub, by what is in it, as this page listed them';
-  sw.setAttribute('aria-expanded', !!state.homeFolders);
-  sw.onclick = () => { state.homeFolders = !state.homeFolders; save(); showDoc(pane, null, true); };
-  foot.append(sw);
+  // The folders, as the front page had them, only while the settings' "show the storage folders" is on (foldersShown:
+  // until 5 December 2026 a switch stood here, "Folders, as before…"; taken out, asked: folders are not a grouping).
   homeBooks(article, pane);   // the Books gallery, last on the short home (30 November 2026, asked)
-  article.append(foot);
-  if (state.homeFolders) { addLibrary(article, pane, 'rest'); appendAlike(article, pane); appendBrowse(article, pane, '', frontTile('')); }
+  if (foldersShown()) { addLibrary(article, pane, 'rest'); appendAlike(article, pane); appendBrowse(article, pane, '', frontTile('')); }
 }
 // ---- the short home's Tags and Collections (5 December 2026, asked; REVIEW.md 264) -------------------------------
 // A section of the short home that folds: its heading is the line that folds it, and whether it is shut is kept on
@@ -17381,7 +17395,7 @@ function addLibrary(article, pane, part = 'all') {
     box.append(panels([foldPanel({
       key: 'pins', opened: homeOpen, sign: KIND_ICONS.pin, name: 'Pinned', sub: `${n} item${n === 1 ? '' : 's'}`,
       fill: (det) => {
-        const run = panels([...pins.map((path) => folderPanel(pane, path)), ...pinned.filter((x) => x.kind === 'collection').map((x) => collectionPanel(pane, x.coll))]), grid = innerGrid();
+        const run = panels([...pins.map((path) => pinnedFolderPanel(pane, path)), ...pinned.filter((x) => x.kind === 'collection').map((x) => collectionPanel(pane, x.coll))]), grid = innerGrid();
         for (const x of pinned) if (x.kind !== 'collection') grid.append(inboxCard(x.kind === 'book' ? asItems(docs.filter((d) => inBook(x.path, d.path) && inView(d)))[0] : docOf(x.path), pane));
         if (run.children.length) det.append(run);
         if (grid.children.length) det.append(grid);
@@ -17397,6 +17411,23 @@ function addLibrary(article, pane, part = 'all') {
   }
   for (const [label, list] of groups) box.append(el('h5', '', label), panels(list.map((path) => folderPanel(pane, path))));
   article.append(box);
+}
+// A folder that was pinned, with the folders not shown: the tag that holds it as a panel (tagFoldPanel), or, with no
+// such tag, a panel of the files in it. The pin itself is kept as it was.
+function pinnedFolderPanel(pane, path) {
+  if (foldersShown()) return folderPanel(pane, path);
+  const tag = tagHolding(path), t = tag && tagsShown().find((x) => x.tag === tag);
+  if (t) return tagFoldPanel(pane, t, homeOpen, 'pin:');
+  const files = () => asItems(docs.filter((d) => d.path.startsWith(path + '/') && !isFront(d.path) && !d.gallery && !gateOf(d.path) && inView(d)));
+  return foldPanel({
+    key: 'pin:' + path, opened: homeOpen, sign: KIND_ICONS.pin, name: lineName(path), sub: countOf(files().length, 'item'),
+    go: (e) => openDoc(pageOf(path) || path + '/', { pane, side: aside(e) }), goTitle: 'Open its page: everything added with it',
+    fill: (d) => { const list = files(), grid = innerGrid(); for (const x of list.slice(0, INBOX_MAX)) grid.append(inboxCard(x, pane)); panelRest(d, grid, list.length); },
+  });
+}
+// The tag a folder is under as one item (what an upload's "Tags" box, or Move over, wrote), not one that is locked.
+function tagHolding(folder) {
+  return groups.find((g) => !tagShut(g.tag) && g.items.some((x) => targetKind(x.target) === 'folder' && targetPath(x.target) === folder))?.tag || null;
 }
 // Folder and collection ancestry. Back may also use the collection through which this device entered.
 function placeSteps(path, via = null) {
@@ -17414,7 +17445,7 @@ function placeSteps(path, via = null) {
     return steps;
   }
   const folder = isFront(path) || g ? folderOf(path) : path;
-  for (let f = folderOf(folder); f && (!via || f === via.root || f.startsWith(via.root + '/')); f = folderOf(f)) { const page = pageOf(f); if (page && page !== path && !steps.some((x) => x.page === page)) steps.unshift({ page, name: f.split('/').pop() }); }
+  for (let f = folderOf(folder); f && (!via || f === via.root || f.startsWith(via.root + '/')); f = folderOf(f)) { if (!foldersShown() && !/\.epub$/i.test(f)) continue; const page = pageOf(f); if (page && page !== path && !steps.some((x) => x.page === page)) steps.unshift({ page, name: f.split('/').pop() }); }
   if (via) { const way = collectionChain(collections, via.id); steps.unshift(...way.map((c, i) => ({ page: collPath(c.id), name: c.name + (i === way.length - 1 ? ' (collection)' : ''), coll: true }))); }
   if (config.front && config.front !== path && docOf(config.front)) steps.unshift({ page: config.front, name: config.title || 'Front page' });
   return steps;
@@ -17490,6 +17521,13 @@ function addCrumbs(article, pane, path, quiet = false) {
 function folderBody(article, pane, folder, first) {
   const u = unitOf(folder);
   if (u?.type === 'one') { oneCard(article, folder); return; }
+  if (!foldersShown()) {
+    const tag = tagHolding(folder);
+    if (tag) { const p = el('p', 'sub', 'All of this is under '), b = el('button', 'tag', '#' + tag); b.type = 'button'; b.dataset.chip = tag; b.onclick = () => openDoc(tagPath(tag), { pane }); p.append(b, ', where it is tagged and added to.'); article.append(p); }
+    appendBrowse(article, pane, folder, u ? u.kind : first);
+    addCover(article, folder);
+    return;
+  }
   let at = folder;
   for (let t; (t = tally.get(at)) && !t.files.length && !t.books.size && t.kids.size === 1;) [at] = t.kids;
   const t = tally.get(at), kids = t ? [...t.kids].map((path) => ({ path, unit: unitOf(path) })) : [], own = t ? t.files.length + t.books.size : 0;
@@ -17862,7 +17900,7 @@ function inboxUpload(u, pane, when, article) {
   for (const d of items) { const ts = new Set([...docTags(keyOf(d))].filter((t) => !tagShut(t))); tags = tags ? new Set([...tags].filter((t) => ts.has(t))) : ts; if (!tags.size) break; }
   const names = new Map(tagsShown().map((t) => [t.tag.toLowerCase(), t.tag]));
   const lower = [...(tags || [])].filter((t) => names.has(t)).sort((a, b) => b.split(':').length - a.split(':').length || a.localeCompare(b))[0];
-  const tag = lower && names.get(lower), folders = new Set(items.map((d) => inboxFolderOf(keyOf(d)))), folder = !tag && folders.size === 1 ? [...folders][0] : '';
+  const tag = lower && names.get(lower), folders = new Set(items.map((d) => inboxFolderOf(keyOf(d)))), folder = !tag && foldersShown() && folders.size === 1 ? [...folders][0] : '';
   const latest = Math.max(...items.map((d) => (when(d) === Number.MAX_VALUE ? Date.now() / 1000 : when(d))));
   const fresh = items.filter(inboxJustAdded).length;
   if (fresh) inboxShut.delete(key);
@@ -17983,7 +18021,7 @@ function collectionPanel(pane, c) {
       const colls = [...(tree.kids.get(c.id) || [])], folders = [], files = [], tags = [], as = new Map();   // as: a card's collection, folder or file -> its target
       // A group of tags: what it gathers, as cards (each a file's, named in it as its path), its tags as marks under them.
       if (isGroup(c)) for (const d of asItems([...membersIn(c.id)].map(docOf).filter((d) => d && !d.gallery && !gateOf(d.path) && inView(d) && (asideShown.on || !putAway(d.path))))) { files.push(d); as.set(d, encPath(d.path)); }
-      for (const it of isGroup(c) ? shownItems(c).filter((x) => targetKind(x.target) === 'tag') : c.items) {
+      for (const it of isGroup(c) ? shownItems(c).filter((x) => targetKind(x.target) === 'tag') : flatItems(c.items)) {
         const kind = targetKind(it.target), path = targetPath(it.target);
         if (!targetThere(it.target)) continue;
         if (kind === 'collection') { const x = collById(collIdOf(it.target)); if (x && x.id !== c.id && !colls.includes(x)) { colls.push(x); as.set(x, it.target); } }
@@ -18484,7 +18522,7 @@ function collectionOut(it) {
   if (!c) return null;
   const label = `Remove from collection “${c.name}”`, as = it.el.dataset.item;
   if (as && isGroup(c)) return inGroup(c, as) ? [label, () => takeOutOf(c.id, as), true] : null;
-  if (as) return c.items.some((x) => x.target === as) ? [label, () => takeOutOf(c.id, as), true] : null;
+  if (as) return flatItems(c.items).some((x) => x.target === as) ? [label, () => takeOutOf(c.id, as), true] : null;
   if (it.kind === 'collection' && it.id !== c.id && collById(it.id)?.parent === c.id) return [label, () => moveCollection(it.id, c.parent || null), true];
   return null;
 }
@@ -19405,7 +19443,7 @@ function appendBrowse(article, pane, folder, first = null, key = 'browse:' + fol
     }
     if (files.length > 1) bar.append(sortSelect(key, draw));
     // Everything is listed together unless "group by folder" is chosen: offered only where what is listed is in more folders than one.
-    const spread = new Set(files.map((d) => folderOf(d.path))).size > 1, grouped = spread && !!state.grouped;
+    const spread = foldersShown() && new Set(files.map((d) => folderOf(d.path))).size > 1, grouped = spread && !!state.grouped;
     if (spread) {
       // Music is listed by folder unless the flat list is chosen; the rest by the older switch (everything together by default).
       const music = open === 'music', flat = music ? !!state.musicFlat : grouped;
@@ -20833,7 +20871,7 @@ function factsOfPath(path) {
 function forgetMembers() { collMembers = new Map(); collGroups = new Map(); ruleFacts = null; ruleWithin = null; lockIdx = null; }
 // How many things a collection holds, as its line, card and panel say: a group what it gathers, an old one its items
 // and the collections inside it.
-const collCount = (c) => (isGroup(c) ? membersIn(c.id).size : c.items.length + (collectionTree(collections).kids.get(c.id) || []).length);
+const collCount = (c) => (isGroup(c) ? membersIn(c.id).size : itemsCount(c.items) + (collectionTree(collections).kids.get(c.id) || []).length);
 // What a collection lists as its own, for the file list and the panels: a group its tags (as marks) and what it still
 // holds as items; an old one its items.
 const shownItems = (c) => (isGroup(c) ? [...(c.tags || []).map((t) => ({ target: '#' + t })), ...c.items] : c.items);
@@ -21183,7 +21221,7 @@ function takeOutOf(id, target) {
   const c = collById(id);
   if (!c) return;
   if (isGroup(c)) return takeOutOfGroup(c, target);
-  c.items = c.items.filter((x) => x.target !== target);
+  c.items = withoutOne(c.items, target).filter((x) => x.target !== target);
   saveCollections();
 }
 // ---- a collection as a group of tags (21 November 2026; ORGANIZATION.md, step 3) ------------------------------------
@@ -21907,7 +21945,7 @@ function moveRecord(article, pane, rec, report) {
   article.append(ul);
   const sw = el('button', '', state.homeFolders ? 'hide the storage folders' : 'show the storage folders');
   sw.title = 'The folders as the front page listed them before, for anything that cannot be found another way (this device)';
-  sw.onclick = () => { state.homeFolders = !state.homeFolders; save(); showDoc(pane, null, true); };
+  sw.onclick = () => setFoldersShown(!foldersShown());
   const back = el('button', 'danger', 'Put it back as it was…');
   back.title = 'The hub’s settings as they were before this was applied, with every setting changed since';
   back.onclick = () => askMoveBack(pane);
@@ -23861,7 +23899,7 @@ function collectionEntries(id) {
     out.push({ kind: 'collection', target, coll: x, name: x.name, type: 'Collection', rank: 0, sub: count(collCount(x)), changed: x.ts > 1e11 ? x.ts / 1000 : 0 });   // when it was last added to or renamed
   };
   for (const k of t.kids.get(id) || []) coll(k, null);
-  for (const it of c.items) {
+  for (const it of flatItems(c.items)) {
     const kind = targetKind(it.target), path = targetPath(it.target), target = it.target;
     if (!targetThere(target)) { if (kind !== 'collection') gone.push(it); continue; }
     if (kind === 'collection') { coll(collById(collIdOf(target)), target); continue; }
@@ -23871,6 +23909,47 @@ function collectionEntries(id) {
     if (e) out.push(e);
   }
   return { entries: out, gone, away, tags };
+}
+// Folders are where things are kept, never a way of grouping (5 December 2026, asked: "these remaining upload folders
+// as an organization type are annoying, I want the only grouping to be tags and collections and Kinds"; REVIEW.md 262).
+// Nothing draws a folder as a line, a tile, a panel, a result or a step of the way: a folder put under a tag or in a
+// collection (what an upload's "Tags" box writes: one item, the folder: tagFolders) stands for the files in it, each
+// shown as itself. What is stored does not change, so a file added to the folder later is under the tag too. The one
+// way to see the folders again is the settings' "show the storage folders" (`state.homeFolders`, this device, off):
+// ask foldersShown() before drawing a folder anywhere new.
+function foldersShown() { return !!state.homeFolders; }
+// A tag's or a collection's items with each folder among them as the files in it (a book once), each once; one that
+// is under it by itself as well is that item. An item made here carries `via`, the folder's target (untag, takeOutOf).
+// A folder gone from the hub stays as it is, to be said gone.
+function flatItems(items) {
+  if (foldersShown() || !items.some((x) => targetKind(x.target) === 'folder')) return items;
+  const out = [], seen = new Set(items.filter((x) => targetKind(x.target) !== 'folder').map((x) => x.target));
+  for (const it of items) {
+    if (targetKind(it.target) !== 'folder' || !targetThere(it.target)) { out.push(it); continue; }
+    for (const p of expandTarget(it.target)) {
+      const key = /\.epub\//i.test(p) ? bookOf(p) : p, target = encPath(key);
+      if (seen.has(target)) continue;
+      seen.add(target);
+      out.push({ label: refLabel(/\.epub$/i.test(key) ? givenName(key).replace(/\.epub$/i, '') : docName(key)), target, ts: it.ts, via: it.target });
+    }
+  }
+  return out;
+}
+// The items without one file that is among them only through its folder: the folder's item becomes the other files in
+// it, each an item of its own (untag, takeOutOf). The same list when the target is an item itself, or not there.
+function withoutOne(items, target) {
+  if (items.some((x) => x.target === target)) return items;
+  const one = flatItems(items).find((x) => x.target === target && x.via);
+  if (!one) return items;
+  const own = new Set(items.map((x) => x.target));   // a file of the folder that is an item already stays that one
+  return items.flatMap((x) => (x.target === one.via ? flatItems([x]).filter((y) => y.target !== target && !own.has(y.target)).map(({ via, ...y }) => y) : [x]));
+}
+// How many things a tag's or a collection's items are, a folder counting as what is in it (folderCount: no pass over the files).
+function itemsCount(items) {
+  if (foldersShown() || !items.some((x) => targetKind(x.target) === 'folder')) return items.length;
+  const folders = items.filter((x) => targetKind(x.target) === 'folder').map((x) => targetPath(x.target) + '/');
+  // A file that is an item itself and in one of the folders too is counted once, as it is drawn once (flatItems).
+  return items.reduce((n, x) => { const k = targetKind(x.target), p = targetPath(x.target); return n + (k === 'folder' ? (folderCount.get(p)?.[0] ?? 1) : k === 'file' && folders.some((f) => p.startsWith(f)) ? 0 : 1); }, 0);
 }
 // One thing named by a target (a folder, a book, a file, a heading or a note in a document) as an entry of a page's
 // grid or list: collectionCard, collectionTable. A collection, a tag and what is gone are the caller's; null for what
@@ -24328,7 +24407,7 @@ function drawCollections(section, draw, root, counts) {
     k.dataset.inColl = c.id;   // a line's menu: "Remove from collection" (collectionOut), by its `data-item`
     fillOnOpen(d, () => {
       for (const kid of t.kids.get(c.id) || []) { const sec = el('div', 'sect up'); k.append(sec); drawColl(kid, sec); }
-      for (const it of shownItems(c)) {
+      for (const it of flatItems(shownItems(c))) {
         const kind = targetKind(it.target), path = targetPath(it.target);
         if (kind === 'folder' || (kind === 'file' && !docOf(path) && bookSet.has(path))) {
           const node = nodeAt(path);
@@ -24652,7 +24731,7 @@ function askSheet(id = null, from = null, coll = null) {
     };
     const drawSugs = () => {
       const typed = whereBox.value.trim();
-      sugs.replaceChildren(...(typed ? addables(typed, null) : []).filter((o) => !rule.where.includes(o.target)).slice(0, 8).map((o) => {
+      sugs.replaceChildren(...(typed ? addables(typed, null, true, true) : []).filter((o) => !rule.where.includes(o.target)).slice(0, 8).map((o) => {
         const b = el('button', 'sheetSug', o.label);
         b.type = 'button';
         b.append(el('small', '', o.where || ''));
@@ -25351,6 +25430,14 @@ function drawSheets(section) {
 // loose files at the top) that are in no collection, so nothing is out of reach for not having been filed; the kinds
 // live on as the tiles on every page.
 const uploadsShown = () => view.uploads !== false;
+function setFoldersShown(on) {
+  state.homeFolders = !!on;
+  save();
+  renderTree();
+  renderNet();
+  drawNow();
+  for (let i = 0; i < views.length; i++) if (state.panes[i]?.active) showDoc(i, null, true);   // any page may have drawn one
+}
 function setUploadsShown(on) {
   view.uploads = on;
   store.set('view', view);
@@ -25471,7 +25558,7 @@ function tagsShown(recent = false) {
   own.sort((a, b) => a.tag.localeCompare(b.tag));
   return recent ? [...out, ...own].sort((a, b) => b.ts - a.ts) : [...out, ...own];   // the sort keeps the groups' order where times tie
 }
-const tagCount = (t) => t.items.length + t.files.length;
+const tagCount = (t) => itemsCount(t.items) + t.files.length;
 // The tags offered as one types a tag's name (js/tagsuggest.js; 24 November 2026, asked: "All the UIs to add a tag to
 // an item, to anything, need to auto-suggest in the input field to existing tags"): those this device holds, so with
 // the hub out of reach too, #fav first, then the most recently used, then those only files give themselves; never one
@@ -26129,6 +26216,9 @@ function fileTarget(target) {
 function untag(tag, target, keep = false) {
   const g = groups.find((x) => x.tag === tag);
   if (!g) return;
+  // One file of a folder that is under the tag (flatItems): the folder's item becomes the other files in it, each an
+  // item of its own, so only this one goes. A file added to that folder later is then not under the tag by itself.
+  g.items = withoutOne(g.items, target);
   g.items = g.items.filter((x) => x.target !== target);
   if (!g.items.length && !keep) groups = groups.filter((x) => x !== g);
   saveGroups();
@@ -26193,12 +26283,12 @@ function tagBody(article, pane, tag) {
   const t = tagsShown().find((x) => x.tag === tag), g = t ? t.group || t : null;   // a tag only files give has no group (fileTagged)
   if (!g) { article.append(el('p', 'say', 'This tag is gone.')); return; }
   tagFrontBox(article, g.tag);
-  const sortKey = 'tag:' + g.tag, rule = sortFor(sortKey);
-  const shown = sortTagItems(g.items.filter((item) => { try { return !gateOf(decodeURIComponent(item.target.split('#')[0])); } catch { return true; } }), rule, g.items);
+  const sortKey = 'tag:' + g.tag, rule = sortFor(sortKey), items = flatItems(g.items);   // a folder under it: the files in it
+  const shown = sortTagItems(items.filter((item) => { try { return !gateOf(decodeURIComponent(item.target.split('#')[0])); } catch { return true; } }), rule, items);
   const files = t.files.length ? ` ${t.files.length === 1 ? 'One more is' : `${t.files.length} more are`} tagged so in the file itself (its front matter), listed after them: it keeps the tag while the file does.` : '';
-  article.append(el('p', 'sub', !g.items.length && !t.files.length ? 'Nothing under it yet. “+ Add…” puts things under it by name, from the lists, or as files from this device; “#” on the note box, or “Tag…” in any item’s menu, puts one thing there.'
-    : !g.items.length ? `${t.files.length} tagged so in ${t.files.length === 1 ? 'the file itself' : 'the files themselves'} (their front matter): they keep the tag while the files do. “+ Add…” puts more under it.`
-    : `${g.items.length} under it${shown.length < g.items.length ? ` (${g.items.length - shown.length} in locked folders, not named)` : ''}, ${rule.by === 'added' && rule.desc ? 'the latest put here first' : 'in the order chosen below'}.${files}`));
+  article.append(el('p', 'sub', !items.length && !t.files.length ? 'Nothing under it yet. “+ Add…” puts things under it by name, from the lists, or as files from this device; “#” on the note box, or “Tag…” in any item’s menu, puts one thing there.'
+    : !items.length ? `${t.files.length} tagged so in ${t.files.length === 1 ? 'the file itself' : 'the files themselves'} (their front matter): they keep the tag while the files do. “+ Add…” puts more under it.`
+    : `${items.length} under it${shown.length < items.length ? ` (${items.length - shown.length} locked, not named)` : ''}, ${rule.by === 'added' && rule.desc ? 'the latest put here first' : 'in the order chosen below'}.${files}`));
   // "+ Add…" first, where it is seen at once, as on a collection's page (askAddTag).
   article.append(tagAddBtn(g.tag, 'collAddB', '+ Add\u2026'));
   // A nested tag (ORGANIZATION.md, step 2): the tags it is under, and those under it, each to its page. What is under
@@ -26300,7 +26390,7 @@ function tagBody(article, pane, tag) {
     find.onclick = () => findTagged(g.tag);
     foot.append(find);
   }
-  const plays = g.items.map((x) => fileTarget(x.target)).filter((p) => p && (isAudio(p) || isVideo(p)));
+  const plays = items.map((x) => fileTarget(x.target)).filter((p) => p && (isAudio(p) || isVideo(p)));
   if (plays.length) {
     const play = el('button', 'qlink', 'add to the queue');
     play.onclick = () => { enqueue(plays); saveQueue(); renderPlayers(); };
@@ -26316,7 +26406,7 @@ function startPickInto(tag) {
 function tagActs(tag, pane) {
   const g = groups.find((x) => x.tag === tag);
   const add = el('button', '', 'add things…'), rename = el('button', '', 'rename…'), drop = el('button', '', 'delete tag');
-  add.title = `Press + on files, folders, headings, notes or collections anywhere in the reader; they go under #${tag}`;
+  add.title = `Press + on files, headings, notes or collections anywhere in the reader; they go under #${tag}`;
   add.onclick = () => startPickInto(tag);
   // Everything under it kept on this device (or the copies removed), as on its chip's menu and its list in the nav.
   const act = tagKeepAct(tag), keep = act && el('button', '', act[0].toLowerCase());
@@ -26514,7 +26604,7 @@ function askAdd(id, at = null) {
   pick.title = 'Press + on files, folders, headings, notes or tags anywhere in the reader; they go in here';
   pick.onclick = () => { closeTagAsk(); startPick([], id); };
   openAsk({
-    what: `Add to “${c.name}”`, label: 'Find what to add', sign: '+', placeholder: 'a file, folder, tag or collection',
+    what: `Add to “${c.name}”`, label: 'Find what to add', sign: '+', placeholder: 'a file, book, tag or collection',
     offer: (typed) => addables(typed, id).map((o) => ({ ...o, text: o.label, small: inIt(o.target) ? 'in it already' : o.where, in: inIt(o.target), inSays: `“${o.label}” is in it already.` })),
     take: (o) => { putInCollection(id, [o.target]); return `Added “${o.label}”.`; },
     said: () => [`${collCount(c)} in it.`],
@@ -26528,12 +26618,12 @@ function askAdd(id, at = null) {
 function askAddTag(tag, at = null) {
   const under = () => groups.find((g) => g.tag === tag)?.items || [], inIt = (target) => under().some((x) => x.target === target);
   const pickB = el('button', 'qlink', 'pick from the lists…'), up = el('button', 'qlink', 'files from this device…');
-  pickB.title = `Press + on files, folders, headings, notes or collections anywhere in the reader; they go under #${tag}`;
+  pickB.title = `Press + on files, headings, notes or collections anywhere in the reader; they go under #${tag}`;
   pickB.onclick = () => { closeTagAsk(); startPickInto(tag); };
   up.title = `Choose files on this device: they are added to the inbox and put under #${tag}`;
   up.onclick = () => { closeTagAsk(); pickFiles([tag]); };
   openAsk({
-    what: `Add under #${tag}`, label: 'Find what to add', sign: '+', placeholder: 'a file, folder, book or collection',
+    what: `Add under #${tag}`, label: 'Find what to add', sign: '+', placeholder: 'a file, book or collection',
     offer: (typed) => addables(typed, null, false).map((o) => ({ ...o, text: o.label, small: inIt(o.target) ? 'under it already' : o.where, in: inIt(o.target), inSays: `“${o.label}” is under #${tag} already.` })),
     take: (o) => { addToTag(tag, [{ label: refLabel(o.label) + (o.kind === 'folder' ? '/' : ''), target: o.target }]); return `Put “${o.label}” under #${tag}.`; },
     said: () => [`${under().length} under it.`],
@@ -26550,7 +26640,9 @@ function tagAddBtn(tag, cls, text) {
 }
 // What may be added to a collection, by a name typed: [{ label, target, where, kind }], ten at most, those whose name
 // begins with it first, then folders, collections, tags and files in that order. Nothing typed: what was opened lately.
-function addables(typed, id, withTags = true) {
+// `folders`: whether folders are offered: only while they are shown (foldersShown), and to a rule's "place" (a sheet's,
+// a collection of notes'), which names where a highlight was made and is no list of things.
+function addables(typed, id, withTags = true, folders = foldersShown()) {
   const low = typed.toLowerCase(), out = [];
   const docLine = (d) => ({ kind: 'file', label: isBinary(d.path) || isMedia(d.path) ? showName(d.path) : titleOf(d) || showName(d.path), target: encPath(d.path), where: folderOf(d.path).replace(/\//g, ' / ') || 'top level' });
   if (!low) {
@@ -26560,7 +26652,7 @@ function addables(typed, id, withTags = true) {
   const named = (...names) => names.some((n) => n && n.toLowerCase().includes(low));
   const begins = (o) => o.label.replace(/^#/, '').toLowerCase().startsWith(low);
   for (const f of tally.keys()) {
-    if (f.includes('.epub/') || gateOf(frontOf(f)) || !named(givenName(f), lineName(f))) continue;
+    if (f.includes('.epub/') || gateOf(frontOf(f)) || !named(givenName(f), lineName(f)) || (!folders && !/\.epub$/i.test(f))) continue;
     const book = /\.epub$/i.test(f), up = folderOf(f).replace(/\//g, ' / ');
     out.push({ kind: book ? 'book' : 'folder', label: book ? givenName(f).replace(/\.epub$/i, '') : lineName(f), target: encPath(f) + (book ? '' : '/'), where: (book ? 'book' : 'folder') + (up ? ' in ' + up : '') });
   }
@@ -26667,7 +26759,7 @@ function collInside(pane, body, id, seen, top) {
   const c = collById(id);
   if (!c) return;
   for (const k of collectionTree(collections).kids.get(id) || []) if (!seen.has(k.id)) body.append(accColl(pane, k, seen));
-  for (const it of shownItems(c)) {
+  for (const it of flatItems(shownItems(c))) {
     const kind = targetKind(it.target), path = targetPath(it.target);
     if (!targetThere(it.target)) continue;
     if (kind === 'collection') { const x = collById(collIdOf(it.target)); if (x && !seen.has(x.id)) { const line = accColl(pane, x, seen); line.querySelector('summary').title = 'In here as well'; body.append(line); } }
@@ -26789,7 +26881,7 @@ function drawGroups(section, redraw = renderTree, subset = null) {
     kids.setAttribute('role', 'group');
     kids.setAttribute('aria-label', `What is under #${g.tag}`);
     holdTagScroll(kids, `${where}|items|${g.tag}`, 'scrollTop');
-    for (const item of g.items) {
+    for (const item of flatItems(g.items)) {
       // What is in a locked folder is not named while the folder is locked; it is still in the group.
       let inFolder = '';
       try { inFolder = decodeURIComponent(item.target.split('#')[0]); } catch { /* as it is */ }
@@ -27232,7 +27324,7 @@ function documentRows(query) {
   const rank = (d) => { const i = recent.indexOf(d.path); return i < 0 ? 1e6 : i; };
   found.sort((a, b) => rank(a) - rank(b) || docName(a.path).localeCompare(docName(b.path)));
   for (const d of found.slice(0, 60)) rows.push({ label: linkLabel(docName(d.path), 'document'), target: encPath(d.path), doc: folderOf(d.path) || '', group: recent.includes(d.path) ? 'Opened lately' : 'Documents' });
-  if (q.length) {
+  if (q.length && foldersShown()) {
     const folders = new Set();
     for (const d of docs) for (let f = folderOf(d.path); f; f = folderOf(f)) if (!gateOf(d.path)) folders.add(f);
     for (const f of [...folders].filter((f) => has(f)).sort().slice(0, 20)) rows.push({ label: linkLabel(f.split('/').pop()) + '/', target: encPath(f) + '/', doc: folderOf(f) || '', group: 'Folders' });

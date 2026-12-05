@@ -114,17 +114,10 @@
       "where": "test/offline.mjs, after the timestamps' checks (the inbox's page)"
     },
     {
-      "suite": "browser",
-      "check": "shuffle and clear",
-      "since": "2026-12-05",
-      "seen": "locator.click: Timeout 30000ms exceeded, waiting for locator('#trackFly .item').filter({ hasText: 'Add last' }) (browser.mjs:3261); fails run alone on the base (012665e) too",
-      "where": "test/browser.mjs"
-    },
-    {
       "suite": "offline",
       "check": "way",
       "since": "2026-12-05",
-      "seen": "[the way back] two pages on by their links: the way back over the title is 'Learner-servr › way', then a 20 s wait (as a computer and as an iPhone); fails run alone on the base (012665e) too",
+      "seen": "[the way back] two pages on by their links: the way back over the title, its last step where back goes (Learner-servr › way; Back to Beta …); then 'back pressed: one step shorter' and a 20 s wait (as a computer and as an iPhone); fails run alone on the base (012665e) too: the line over a title is the page's place (parentSteps), not the back trail the part expects",
       "where": "test/offline.mjs, wayOff"
     }
   ]

@@ -71,6 +71,21 @@ Asked: "Need to be able to handpick to add to sheets - voice memos should show i
 - [ ] Dragging a passage to its place, beside up / down / "Move to a group…".
 - [ ] A sheet's groups in its export (`exportNotes` still writes the passages oldest first, without the groups).
 
+## Folders are not a grouping: only tags, collections and Kinds (5 December 2026, asked; `REVIEW.md` 262)
+
+Asked: "How did I add a folder to a tag and now its a folder inside a tag, these remaining upload folders as an organization type are annoying, I want the only grouping to be tags and collections and Kinds".
+
+- [x] A folder under a tag or in a collection is drawn as the files in it, on the tag's page (table and cards), a collection's page and panel, and in the file list (`flatItems`, `itemsCount`); what is stored is unchanged (one item, the folder).
+- [x] "Take out of #tag" and "Remove from collection" work on one such file (`withoutOne`).
+- [x] Out of the default view: the file list's Folders, Unfiled and starter lines; the short home's "Folders, as before…"; the inbox's folder names; a Kind's Untagged by folder; folders in "+ Add…" and the link picker; "group by folder"; folder steps over a title and in "up".
+- [x] A pinned folder is a line (and a panel on the home) to the tag that holds it, else to one list of what is in it (`tagHolding`, `pinnedFolderPanel`).
+- [x] A folder's own page is one list, saying its tag.
+- [x] One switch in the settings, "show the storage folders" (`foldersShown`, `setFoldersShown`), off; the old checks press it (`foldersOn`).
+- [ ] Seen on the iPhone.
+- [ ] Open: inner folders that were not ticked as tags at upload are shown nowhere; offer them as tags after the fact (Organize's "Folders → tags" does the top level only).
+- [ ] Open: whether the switch should go altogether once nothing is found only through it; the folder's menu (lock, picture, keep) is reached only with it on or from a pin.
+- [ ] Open: the search's lines still say the path a file is kept at, as where it is (not a grouping; left).
+
 ## Music its own app; one Music card in the inbox (3 December 2026, asked; `REVIEW.md` 257)
 
 Asked: "Make music its own App, reinforce that, and don't show all every song I add to the hub in the inbox, just show a music card, to link to the music app and indicate its been updated, that's all. I want mostly other file types to show in inbox".
