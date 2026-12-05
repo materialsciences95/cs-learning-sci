@@ -1273,15 +1273,14 @@ const checks = [
     try {
       const p = await page(t);
       await home(p);
-      await until(p, () => document.querySelector('.latest.tagbox summary') && !document.querySelector('.latest.tagbox').hidden && document.querySelector('.latest:not(.tagbox):not(.where):not(.collbox) .tick'));
+      await until(p, () => document.querySelector('.latest.tagbox summary') && !document.querySelector('.latest.tagbox').hidden && document.querySelector('.latest:not(.tagbox):not(.where) .tick'));
       const boxes = () => p.evaluate(() => Object.fromEntries([...document.querySelectorAll('.latest:not([hidden])')].map((b) => [b.classList.contains('tagbox') ? 'tags' : b.classList.contains('where') ? 'where' : b.classList.contains('collbox') ? 'colls' : 'recent', [b.querySelector('summary').textContent, b.querySelector('details').open]])));
       const first = await boxes();
-      const said = await p.evaluate(() => document.querySelector('.latest:not(.tagbox):not(.where):not(.collbox) .tick .said')?.textContent);
+      const said = await p.evaluate(() => document.querySelector('.latest:not(.tagbox):not(.where) .tick .said')?.textContent);
       check(t, /^Tags\d/.test(first.tags?.[0]) && first.tags[1] === false && first.recent?.[0].startsWith('Recent annotations') && first.recent[1] === true && (!first.where || first.where[1] === true),
         `the front page's boxes each fold under their name and count: the tags (in #fav's place) folded, the others open (${JSON.stringify(first)})`);
-      // The collections before the tags, open (24 November 2026, asked: "Collections should show more prominent and first on pages before tags").
-      const collBox = await p.evaluate(() => { const boxes = [...document.querySelectorAll('.latestRow > .latest')]; return { before: boxes.findIndex((b) => b.classList.contains('collbox')) < boxes.findIndex((b) => b.classList.contains('tagbox')), lines: [...document.querySelectorAll('.latest.collbox .tick[data-path^="collection:"]')].length, pics: document.querySelectorAll('.latest.collbox .tick .tthumb').length }; });
-      check(t, first.colls?.[1] === true && collBox.before && collBox.lines > 0 && collBox.pics === collBox.lines, `  the collections' box before the tags', open, a line with its picture for each (${JSON.stringify(collBox)})`);
+      // The collections' box over the title was taken out (5 December 2026, asked; REVIEW.md 259): the section under it shows them.
+      check(t, !first.colls && await p.evaluate(() => !document.querySelector('.latestRow .collbox')), '  no collections\' box over the title: the Collections section under it has them');
       check(t, said === 'Why it works Each choice is independent, see the rule', `a note's markdown is shown as plain words there ("${said}")`);
       await p.click('.latest.tagbox summary');
       await until(p, () => document.querySelector('.latest.tagbox .chips button'));
@@ -1289,7 +1288,7 @@ const checks = [
       await p.click('.latest.tagbox .chips button[data-tag="fav"]');
       await until(p, () => document.querySelector('.latest.tagbox .tick[data-target="discrete-math/lessons/4-relations.md"] .tthumb'));
       check(t, true, '  a mark pressed lists what is under it, with its picture');
-      await p.click('.latest:not(.tagbox):not(.where):not(.collbox) summary');
+      await p.click('.latest:not(.tagbox):not(.where) summary');
       await p.waitForTimeout(200);
       await p.reload();
       await until(p, () => document.querySelector('.latest.tagbox summary') && !document.querySelector('.latest.tagbox').hidden);

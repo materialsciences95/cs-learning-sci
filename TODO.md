@@ -8,7 +8,7 @@ Asked: "On home page, under learner server, Collections should be collapsible, a
 - [x] Collections as the cards every page has, in rows; a card opens out under its row to what the panel showed (`homeColls`, `openUnder`, `collectionPanel`).
 - [x] Checks: `test:offline` part `kinds`, the browser suite's "a tag’s list scrolls by itself", `test:scale`; seen with the hub's process stopped at a phone's size and a computer's (pictures: `docs/ux-context/home-tags-collections/`).
 - [ ] Seen on the iPhone or any WebKit.
-- [ ] Open, the user's to say: the Collections box at the top of the front page repeats the section under the title, and scrolls inside the page; take it out, or keep it closed until pressed.
+- [x] The Collections box over the title taken out (asked: "yes remove"): the section under the title shows them.
 
 ## Music its own app; one Music card in the inbox (3 December 2026, asked; `REVIEW.md` 257)
 

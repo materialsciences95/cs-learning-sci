@@ -9765,7 +9765,7 @@ async function drawDoc(pane, hash, keepScroll) {
   // two across, in the page's flow (25 October 2026; REVIEW.md 79; they were a column at the right, which pushed the
   // folders' cards down below them). Outside the article, so they are not themselves highlighted.
   // Its pictures first (up to five, chosen from those on the hub; drawFrontPics), then the boxes.
-  if (docOf(path)?.front) { const pics = el('div', 'frontPics'), row = el('div', 'latestRow'); row.append(el('aside', 'latest where'), el('aside', 'latest'), el('aside', 'latest collbox'), el('aside', 'latest tagbox')); scroller.classList.add('has-latest'); scroller.append(pics, row); drawFrontPics(pics); }
+  if (docOf(path)?.front) { const pics = el('div', 'frontPics'), row = el('div', 'latestRow'); row.append(el('aside', 'latest where'), el('aside', 'latest'), el('aside', 'latest tagbox')); scroller.classList.add('has-latest'); scroller.append(pics, row); drawFrontPics(pics); }
   scroller.append(article);
   v.body.replaceChildren(scroller);
   Object.assign(v, { scroller, article, surface: article });
@@ -18059,7 +18059,7 @@ const fileSize = (n) => (n < 1024 ? n + ' B' : n < 1 << 20 ? Math.max(1, Math.ro
 // or card pointed at, the context menu on a computer, or a long press on a touch screen. What each action does is the
 // reader's own (keepCopy, dropCopy, keepFolder, dropFolder, chooseCollection, startPick, openDoc, openOut), so the
 // buttons that were there before do the same as the menu.
-const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.tagbox .tick[data-target], .latest.collbox .tick[data-path], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree summary[data-colls], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], table.files tr[data-folder], table.files tr[data-chip], .thumb[data-chip], details.inboxFolder > summary[data-chip], #found .hit[data-path], #seekNow .hit[data-path], .tagTile[data-chip], .clipLines .clipRow[data-path], #notes .note[data-id], #stampFly .sline[data-id], .tab[title], .tag[data-chip]';
+const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.tagbox .tick[data-target], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree summary[data-colls], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], table.files tr[data-folder], table.files tr[data-chip], .thumb[data-chip], details.inboxFolder > summary[data-chip], #found .hit[data-path], #seekNow .hit[data-path], .tagTile[data-chip], .clipLines .clipRow[data-path], #notes .note[data-id], #stampFly .sline[data-id], .tab[title], .tag[data-chip]';
 // What an element on the page stands for: { kind: 'file' | 'book' | 'folder' | 'collection' | 'note', path | id }.
 function itemOf(node) {
   const e = node.closest?.(ITEM_TARGETS);
@@ -28223,7 +28223,7 @@ function renderLatest() {
     box.hidden = !parts.length;
     latestBox(box, 'where', 'Where you were', 0, parts.map((p) => whereRow(p)));
   }
-  for (const box of document.querySelectorAll('.latest:not(.favs, .where, .collbox)')) {
+  for (const box of document.querySelectorAll('.latest:not(.favs, .where, .tagbox)')) {
     const recent = notes.filter((n) => docOf(n.doc) && !gateOf(n.doc)).sort((x, y) => (y.ts > x.ts ? 1 : y.ts < x.ts ? -1 : 0)).slice(0, 15);
     box.hidden = !recent.length;   // an empty box says nothing worth its room
     latestBox(box, 'recent', 'Recent annotations', recent.length, recent.map((n) => {
@@ -28239,24 +28239,8 @@ function renderLatest() {
       return row;
     }));
   }
-  // Before the tags, the collections, open (24 November 2026, asked: "Collections should show more prominent and first
-  // on pages before tags"): each a line with its picture and how much is in it, to its page, the one last added to first.
-  for (const box of document.querySelectorAll('.latest.collbox')) {
-    const list = collsByLatest(collections);
-    box.hidden = !list.length;
-    if (!list.length) continue;
-    latestBox(box, 'colls', 'Collections', list.length, list.map((c) => {
-      const r = el('div', 'tick tagged'), n = collCount(c);
-      r.tabIndex = 0;
-      r.setAttribute('role', 'button');
-      r.dataset.path = collPath(c.id);
-      r.append(targetThumb('collection:' + c.id), el('div', 'said', c.name), el('small', 'n', String(n)));
-      r.title = `${c.name} · ${countOf(n, 'item')}`;
-      r.onclick = (e) => openDoc(collPath(c.id), { side: e.metaKey || e.ctrlKey || e.altKey });
-      r.onkeydown = (e) => { if (e.key === 'Enter' && e.target === r) r.onclick(e); };
-      return r;
-    }));
-  }
+  // The collections' box that stood before the tags here was taken out on 5 December 2026 (asked: "yes remove"; REVIEW.md
+  // 259): the short home's Collections section under the title shows them, as cards.
   // Beside them, the tags (asked: in the place #fav had): every tag a mark, #fav first, then from the tag last added to
   // (tagLatest; 19 November 2026, asked, as in the file list); pressing one lists what is under it (its picture, its
   // name, keep and →), pressing it again puts the list away. The mark open is kept.
