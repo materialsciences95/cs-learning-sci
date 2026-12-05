@@ -1,4 +1,4 @@
-## Keys to move a tab to the side named, and for what is on the device (5 December 2026, asked; `REVIEW.md` 258)
+## Keys to move a tab to the side named, and for what is on the device (5 December 2026, asked; `REVIEW.md` 260)
 
 Asked: "Need shortcuts to move the focused tab to the other side, maybe cmd shift < or > , Also a shortcut to pull up whats on the device".
 
