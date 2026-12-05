@@ -1,3 +1,16 @@
+## The settings reordered: this device first; "last connected" is the last answer (5 December 2026, asked; `REVIEW.md` 259)
+
+Asked: "At the top should be the controls for whats on the device and syncing devices - and give everything more space … not have to read a paragraph to find buttons. Easy to find whats on the device first off, online/offline indicator, last online (also last online seems to update to the latest time it tries even if its still offline…)".
+
+- [x] "Last connected" in the settings, from when the hub last answered (`lastSeen`); "offline since", which moved to now at each reload out of reach (`net.lostAt`), taken out; a gateway's 502/503/504 is not the hub's answer.
+- [x] The order: On this device (`#setDevice`), Syncing and devices (`#setSync`), Library (`#setLibrary`), Text, Getting around, Look (one button that opens Look; the themes' controls held hidden in `#lookHeld` for `showLook` to lend).
+- [x] Lines as `setRow` (what, says, buttons), real buttons, 44 px on a phone; "everything on this device…" the filled one; the browser's own room (`navigator.storage.estimate`) and whether it is kept until removed, on the Room line.
+- [x] `showDeviceSettings(part)` for a shortcut to what is on this device (the key itself is another thread's).
+- [x] The checks that pressed `#net button` or `#hubsBox button` press `#settings button` (Organize and Move over moved to Library).
+- [ ] Seen on the iPhone.
+- [ ] A `test:offline` check of the settings' "Last connected" after a reload out of reach (done by hand here, Chromium, the process stopped).
+- [ ] Errors (no room, a refusal) drawn over the copies rather than under them.
+
 ## Music its own app; one Music card in the inbox (3 December 2026, asked; `REVIEW.md` 257)
 
 Asked: "Make music its own App, reinforce that, and don't show all every song I add to the hub in the inbox, just show a music card, to link to the music app and indicate its been updated, that's all. I want mostly other file types to show in inbox".

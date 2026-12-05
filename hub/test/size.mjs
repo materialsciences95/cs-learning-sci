@@ -153,10 +153,10 @@ async function main() {
     await p.evaluate(() => document.querySelector('.pane.active .lockbox button.main').click());
     await until(p, () => !document.querySelector('.pane.active .lockbox') && document.querySelector('.pane.active article h1'));
   }
-  const settings = async () => { if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.evaluate(() => document.getElementById('settingsBtn').click()); await until(p, () => [...document.querySelectorAll('#hubsBox button')].some((b) => /^organize…/.test(b.textContent))); };
+  const settings = async () => { if (await p.evaluate(() => document.getElementById('settings').hidden)) await p.evaluate(() => document.getElementById('settingsBtn').click()); await until(p, () => [...document.querySelectorAll('#settings button')].some((b) => /^organize…/.test(b.textContent))); };
   await settings();
   const total = () => p.evaluate(() => Number(/([\d,]+) files?/.exec(document.querySelector('#organize .orgCount')?.textContent || '')?.[1]?.replace(/,/g, '') || 0));
-  timed('open', await clock(async () => { await p.evaluate(() => [...document.querySelectorAll('#hubsBox button')].find((b) => /^organize…/.test(b.textContent)).click()); await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length > 5); }));
+  timed('open', await clock(async () => { await p.evaluate(() => [...document.querySelectorAll('#settings button')].find((b) => /^organize…/.test(b.textContent)).click()); await until(p, () => document.querySelectorAll('#organize .orgSpace > .orgRow').length > 5); }));
   await until(p, () => !/sizes:/.test(document.querySelector('#organize .orgCount').textContent), undefined, 120000);
   const all = await total();
   check(all >= SIZE.files - 5, `Organize's table has every file (${all} of ${SIZE.files})`);

@@ -143,7 +143,9 @@ async function call(url, opts = {}) {
     const r = await fetch(hub.url + url, { ...(url === '/api/docs' ? { cache: 'no-cache' } : {}), ...opts, headers, signal: ctl.signal });
     clearTimeout(timer);
     setOnline(true);
-    sawServer();
+    // "Last connected" is when the hub last answered, never when it was last asked: an answer that is a gateway's or a
+    // proxy's own (502, 503, 504 with no JSON of the hub's in it) is not the hub's (5 December 2026, asked; REVIEW.md).
+    if (!([502, 503, 504].includes(r.status) && !(r.headers.get('content-type') || '').includes('json'))) sawServer();
     if (opts.method && opts.method !== 'GET' && opts.method !== 'HEAD') invalidateStorage();
     if (r.status === 412 && r.headers.get('X-Hub-Workspace')) workspaceMoved();
     // 401: this device is not (or no longer) paired with the server.
@@ -1219,10 +1221,11 @@ function setSettingsOpen(open) {
   document.getElementById('seek')?.classList.toggle('settingsOn', open);
   $('settingsBtn').setAttribute('aria-expanded', open);
   $('seekGear')?.setAttribute('aria-expanded', open);   // the search's own, when getting around by search
-  if (open) { storageAt = 0; renderPrivacy(); }
+  if (open) { storageAt = 0; devRoomAt = 0; renderNet(); }   // renderNet draws the device's part, the library's and (the settings open) renderPrivacy
   paintTocBtn();   // on a phone the contents button is the settings' while they are up
 }
 $('settingsBtn').onclick = () => setSettingsOpen($('settings').hidden);
+$('lookBtn').onclick = () => showLook();   // the themes have a panel of their own: the settings only open it
 $('netBrief').onclick = () => (heldSaid && $('netBrief').textContent === heldSaid ? openHeld() : setSettingsOpen(true));   // a file that cannot be read: its dialog
 $('sideEdge').onclick = () => { setSideOpen(true); save(); focusTree(); };
 $('sideEdge').addEventListener('mouseenter', () => { if (!document.body.classList.contains('side-peek')) focusTree(); document.body.classList.add('side-peek'); });
@@ -2533,7 +2536,6 @@ function saveLocal() {
 function setOnline(on) {
   if (net.online === on) return;
   net.online = on;
-  net.lostAt = on ? 0 : Date.now();
   document.body.classList.toggle('offline', !on);
   renderNet();
   renderPlayers();
@@ -2894,12 +2896,11 @@ function renderHubs() {
   sel.hidden = !hubs.length;
   sel.onchange = () => switchHub(sel.value);
   // In the settings: the list, with a way to add to it and take from it.
-  const box = $('hubsBox'), link = (text, fn) => { const b = el('button', '', text); b.onclick = fn; return b; };
+  const box = $('hubsBox'), link = setAct;
   const row = (h) => {
-    const d = el('div', ''), on = h.url === hub.url;
-    d.append(el('b', '', h.name + ' '), el('span', 'sub', h.url ? new URL(h.url).host + ' ' : ''));
-    if (on) d.append(el('span', 'sub', '(viewing) ')); else d.append(link('view', () => switchHub(h.url)), ' ');
-    if (h.url && !hubToken(h.url)) d.append(el('span', 'sub', 'not paired here yet '));
+    const d = el('div', 'setRow'), on = h.url === hub.url;
+    d.append(el('b', 'setK', h.name), el('span', 'setV sub', (h.url ? new URL(h.url).host + ' ' : '') + (on ? '(viewing) ' : '') + (h.url && !hubToken(h.url) ? 'not paired here yet' : '')));
+    if (!on) d.append(link('view', () => switchHub(h.url)));
     if (h.url) d.append(link('remove', async () => {
       try { await saveHubs(hubs.filter((x) => x.url !== h.url)); } catch (e) { net.said = e.offline ? 'This hub is not reachable, and it keeps the list of hubs.' : e.message; return renderNet(); }
       const { [h.url]: gone, ...rest } = store.get('hub:tokens') || {};
@@ -2908,13 +2909,9 @@ function renderHubs() {
     }));
     return d;
   };
-  // This workspace's Move over page (ORGANIZATION.md, step 5), from here as from the short home.
-  const move = el('div', '');
-  move.append(el('span', 'sub', 'This workspace: '), link(config.moveOver?.state === 'applied' ? 'moved over: its record' : 'move over', () => { setSettingsOpen(false); openDoc(MOVEOVER); }));
-  // Organize (TODO.md, "Organize: the migration dialog"): every file in a table, the changes a draft until applied.
-  const waiting = orgWaiting();
-  move.append(el('span', 'sub', ' · '), link(waiting ? `organize… (${countOf(waiting, 'change')} waiting)` : 'organize…', () => { setSettingsOpen(false); openOrganize(); }));
-  box.replaceChildren(row(HOME), ...hubs.map(row), link('add a hub…', addHub), move);
+  // (Organize and Move over, here until 5 December 2026, are the library's: renderLib.)
+  box.replaceChildren(el('div', 'setHead', 'Hubs'), row(HOME), ...hubs.map(row), setRow('', '', link('add a hub…', addHub, 'Another reader server, on a different machine, to look at from this device')));
+  renderLib();
 }
 function addHub() {
   showGate('Add a hub', (card) => {
@@ -3341,7 +3338,7 @@ async function askDurable() {
   if (askedDurable || !navigator.storage?.persist) return;
   askedDurable = true;
   try { durable = (await navigator.storage.persisted()) || (await navigator.storage.persist()); } catch { return; }
-  renderPrivacy();
+  renderNet();
 }
 // A size as said in a sentence, small ones in KB (holdUpload's dialogs).
 const kbmb = (n) => (n < 1 << 20 ? Math.max(1, Math.round(n / 1024)) + ' KB' : mb(n));
@@ -3355,13 +3352,76 @@ function invalidateStorage() {
     if (!document.hidden && !$('settings')?.hidden) { storageAt = 0; renderPrivacy(); }
   }, 300); // one refresh after a burst of writes, no periodic polling
 }
+// ---- the settings' lines (5 December 2026, asked: "give everything more space ... not have to read a paragraph to
+// find buttons") ---------------------------------------------------------------------------------------------
+// The settings are four parts in this order: "On this device" (#net: online or offline, when the hub last answered,
+// what is copied here, the room it takes), "Syncing and devices" (#privacy, #hubsBox), "Library" (#libBox) and the
+// reader's own (#sideTools: text, getting around, and one button for Look, which has the themes). Every line is a
+// setRow: what it is, what it says, and its buttons, real buttons (the plain outline), never links in a sentence.
+function setRow(k, v, ...acts) {
+  const r = el('div', 'setRow');
+  if (k) r.append(el('b', 'setK', k));
+  if (v instanceof Node) r.append(v); else if (v) r.append(el('span', 'setV', v));
+  const a = acts.filter(Boolean);
+  if (a.length) { const box = el('span', 'setActs'); box.append(...a); r.append(box); }
+  return r;
+}
+function setAct(text, fn, title) { const b = el('button', '', text); b.type = 'button'; b.onclick = fn; if (title) b.title = title; return b; }
+// The settings opened at what is on this device, for a key or a button elsewhere (`#setDevice` is that part's heading;
+// `#setSync` and `#setLibrary` the next two).
+function showDeviceSettings(part = 'setDevice') {
+  if (seekOn()) openSeek();
+  else { if (phone.matches) document.body.classList.add('m-side'); else if (!state.sideOpen) setSideOpen(true); }
+  if ($('settings').hidden) setSettingsOpen(true);
+  const at = $(part) || $('setDevice');
+  at.scrollIntoView({ block: 'start' });
+  (at.nextElementSibling?.querySelector('button:not([disabled])') || $('settingsBtn')).focus({ preventScroll: true });
+}
+// Ask the hub now ("check now"): the look for it while out of reach, at once; in reach, whether it still is.
+async function checkNow() {
+  if (net.checking) return;
+  net.checking = true;
+  renderNet();
+  await call('/api/config', { cache: 'no-store', probe: true, quiet: true, wait: 4000 }).catch(() => {});
+  net.checking = false;
+  renderNet();
+}
+// The room this browser reports for the reader (navigator.storage.estimate), read when the settings open and after a
+// write, not at every redraw.
+let devRoom = null, devRoomAt = 0, lastEl = null;
+function readRoom() {
+  if (!navigator.storage?.estimate || Date.now() - devRoomAt < 5000) return;
+  devRoomAt = Date.now();
+  navigator.storage.estimate().then((e) => { devRoom = e; if (!$('settings').hidden) renderNet(); }, () => {});
+}
+// "Last connected … minutes ago" goes on counting while the settings stay open out of reach.
+setInterval(() => { if (lastEl?.isConnected && !net.online && !document.hidden) lastEl.textContent = agoSaid(lastSeen()); }, 30000);
+// The library's part: the uploads, what was put away or removed, the hub's index, Organize and Move over.
+function renderLib() {
+  const box = $('libBox');
+  if (!box) return;
+  // The uploads under their kinds, shown or hidden (see uploadsShown); and the uploads in no collection filed by kind in one press.
+  const ups = setAct(uploadsShown() ? 'hide the uploads' : 'show the uploads', () => setUploadsShown(!uploadsShown()),
+    uploadsShown() ? 'Take the uploads under their kinds out of the file list and the library: the collections, the tags and the inbox remain, with Unfiled for what is in no collection' : 'List the uploads under their kinds again, below the collections');
+  const left = unfiled().folders.length;
+  const file = left ? setAct(`file the ${left} unfiled upload${left === 1 ? '' : 's'} by kind…`, fileByKind, 'One collection per kind, each upload put in the one of its kind; undone in one press') : null;
+  const asideB = setAct(`put away…${(state.aside || []).length ? ` (${state.aside.length})` : ''}`, showAside, 'What was put away on this device: out of the lists for a while, still on the hub. Bring it back, or remove its copies too');
+  const removed = setAct('removed files and folders…', showRemoved, 'Folders removed from this workspace in the last seven days: put one back, or let it go for good');
+  const indexB = setAct('the hub\u2019s index…', () => showIndex(), 'How far the hub has got reading every file once (so the same bytes are one item), pause it, and the copies it found');
+  // Organize (TODO.md, "Organize: the migration dialog"): every file in a table, the changes a draft until applied.
+  // This workspace's Move over page (ORGANIZATION.md, step 5), from here as from the short home.
+  const waiting = orgWaiting();
+  const organize = setAct(waiting ? `organize… (${countOf(waiting, 'change')} waiting)` : 'organize…', () => { setSettingsOpen(false); openOrganize(); }, 'Every file of the hub in one table: rename, tag and file them, the changes a draft until applied');
+  const move = setAct(config.moveOver?.state === 'applied' ? 'moved over: its record' : 'move over', () => { setSettingsOpen(false); openDoc(MOVEOVER); }, 'This workspace moved over to tags and collections');
+  box.replaceChildren(setRow('Uploads', '', ups, file), setRow('Out of the lists', '', asideB, removed), setRow('This workspace', '', organize, move, indexB));
+}
 function renderPrivacy() {
   const box = $('privacy');
   if (!box) return;
   const identity = storageIdentity();
   if (storageFor !== identity) { storageFor = identity; storage = null; storageAt = 0; storageDirty = true; }
-  const line = (label, text, cls) => { const d = el('div', cls || ''); d.append(el('b', '', label + ' '), text); return d; };
-  const link = (text, fn, title) => { const b = el('button', '', text); b.onclick = fn; if (title) b.title = title; return b; };
+  const line = (label, text, cls) => { const d = el('div', 'setRow ' + (cls || '')); d.append(el('b', 'setK', label), el('span', 'setV', text)); return d; };
+  const link = setAct;
   const rows = [];
   // How the page reached the server.
   const at = new URL(hub.url || location.href), here = /^(localhost|127\.|\[::1\])/.test(at.host);
@@ -3390,12 +3450,7 @@ function renderPrivacy() {
   else if (local.mode === 'open') copies.append(link('lock', () => local.lock()), ' ', link('turn off', turnOffProtection));
   else copies.append(link('unlock', () => location.reload()));
   rows.push(copies);
-  // Whether the browser has agreed to keep what is stored here until it is removed by hand.
-  if (durable != null) {
-    const d = line('Kept here', durable ? 'until you remove it' : 'for now: the browser may clear it if the device runs short of space', durable ? '' : 'sub');
-    if (!durable) d.title = 'Browsers keep an installed app\'s storage (Add to Home Screen, or Install) and that of sites you use often. Nothing here expires by itself.';
-    rows.push(d);
-  }
+  // (Whether the browser has agreed to keep what is stored here is said with the room, under "On this device": renderNet.)
   if (storage) rows.push(line('Server storage', mb(storage.used) + ' used' + (storage.quota ? ' of ' + mb(storage.quota) : '') + (storage.free != null ? ', ' + mb(storage.free) + ' free on its disk' : '')));
   box.replaceChildren(...rows);
   // Read on first use, opening settings, or after a storage-change event.
@@ -3564,9 +3619,11 @@ let partlyOpen = false;   // the list under "partly on this device", open or not
 const savedEl = $('saved');
 function paintSaved() {
   const s = savedEl;
-  const waiting = outbox.length, since = net.lostAt ? new Date(net.lostAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : '';
+  // (Until 5 December 2026 this line also said "offline since <time>", the time the page first failed to reach the hub:
+  // each reload out of reach moved it to now, and it read as when the hub was last connected. That is its own line
+  // now, "Last connected" in renderNet, from when the hub last answered: lastSeen.)
+  const waiting = outbox.length;
   s.textContent = refused.length ? `${refused.length} not saved` : flushing && waiting && net.online ? 'saving…' : waiting ? `${waiting} to send` : net.online ? 'saved' : 'all sent';
-  if (!net.online) s.textContent += ' · offline' + (since ? ' since ' + since : '');
   s.className = refused.length ? 'say' : waiting || !net.online ? 'wait' : '';
   s.title = refused.length ? 'The server refused some changes: they are listed below'
     : waiting ? `${waiting} change${waiting > 1 ? 's are' : ' is'} kept on this device and will be sent when the server answers`
@@ -3581,9 +3638,15 @@ function renderNet() {
   const box = $('net');
   if (!box) return;
   box.textContent = '';
-  box.append(el('span', 'dot'), el('b', '', net.online ? 'Connected to the server' : 'Server not reachable'), savedEl);
-  if (!net.online) box.append(el('div', 'sub', 'Working from the copies on this device. New notes and files are held here and sent when it is back.'));
-  if (outbox.length) box.append(el('div', 'sub', `${outbox.length} change${outbox.length > 1 ? 's' : ''} waiting to be sent`));
+  // First: online or offline, and when the hub last answered (lastSeen: an answer of the hub's, never an attempt).
+  const st = el('div', 'setStatus'), again = setAct(net.checking ? 'checking…' : 'check now', checkNow, 'Ask the server now');
+  again.disabled = !!net.checking;
+  st.append(el('span', 'dot'), el('b', '', net.online ? 'Online' : 'Offline'), el('span', 'sub', net.online ? 'Connected to the server' : 'Server not reachable'), savedEl, again);
+  const last = setRow('Last connected', net.online ? 'now' : agoSaid(lastSeen()));
+  lastEl = last.querySelector('.setV');
+  box.append(st, last);
+  if (!net.online) box.append(el('div', 'sub', 'Working from the copies here. Changes are held and sent when it is back.'));
+  if (outbox.length) box.append(setRow('To send', `${outbox.length} change${outbox.length > 1 ? 's' : ''} waiting to be sent`));
   // Auto-download at work (autoGo), or stopped for want of room (the reason is said under it, roomSaid).
   if (keeping?.label === AUTO_LABEL) box.append(el('div', 'sub', `Auto-downloading what is new under your tags and collections: ${keeping.done} of ${keeping.total}…`));
   else if (autoRoom) box.append(el('div', 'say', 'Auto-download stopped: this browser has no room left. Remove copies under “On this device”, and it goes on.'));
@@ -3592,14 +3655,12 @@ function renderNet() {
   // left, they are named quietly here, still waiting.
   if (heldFiles.length) {
     const left = heldFiles.length - toSay(heldFiles).length;
-    const line = heldSaid ? el('div', 'say', heldSaid + ' ') : el('div', 'sub', `${left} file${left > 1 ? 's' : ''} added on this device cannot be read and ${left > 1 ? 'are' : 'is'} left waiting. `);
-    const fix = el('button', '', heldSaid ? 'choose what to do…' : 'see them…');
-    fix.onclick = openHeld;
-    line.append(fix);
+    const line = heldSaid ? el('div', 'say setRow', heldSaid + ' ') : el('div', 'sub setRow', `${left} file${left > 1 ? 's' : ''} added on this device cannot be read and ${left > 1 ? 'are' : 'is'} left waiting. `);
+    line.append(setAct(heldSaid ? 'choose what to do…' : 'see them…', openHeld));
     box.append(line);
   }
   if (refused.length) {
-    const list = el('div', 'say', `${refused.length} change${refused.length > 1 ? 's were' : ' was'} refused by the server and not saved: ` + refused.map((x) => `${x.what} (${x.why})`).join('; ') + '. ');
+    const list = el('div', 'say setRow', `${refused.length} change${refused.length > 1 ? 's were' : ' was'} refused by the server and not saved: ` + refused.map((x) => `${x.what} (${x.why})`).join('; ') + '. ');
     const ok = el('button', '', 'dismiss');
     ok.onclick = () => { refused = []; store.set('refused:' + config.root, refused); renderNet(); };
     list.append(ok);
@@ -3608,16 +3669,20 @@ function renderNet() {
   // Copies on this device, counted and kept separately: documents (text and
   // HTML pages) are small; music can be large, so it is never fetched along with them.
   const keepable = docs.filter((d) => canKeep(d.path) && !isPending(d.path));
+  box.append(el('div', 'setHead', 'Copies on this device'));
+  // Everything kept here; and the lists narrowed to it (what opens without the server), or showing everything.
+  const everything = setAct('everything on this device…', showKept, 'What is kept here from every hub and workspace, by folder: open it, or remove it to free the room (it stays on the server)');
+  const only = setAct(view.onlyKept ? 'show everything' : 'show only what is on this device', () => setOnlyKept(!view.onlyKept),
+    view.onlyKept ? 'The lists are showing only what is kept on this device' : 'Narrow the file list, the playlist and the front-page lists to what is kept on this device');
+  everything.className = 'main';   // what is on this device: the first thing looked for here
+  box.append(setRow('', '', everything, only));
   const keepLine = (label, items) => {
     if (!items.length) return;
     const missing = items.filter((d) => !kept.has(d.path)), units = asItems(items);   // a book counts once, and is here when all of it is
-    const line = el('div', 'sub', `${units.filter(hereOf).length} of ${units.length} ${label} copied to this device `);
-    if (keeping?.label === label) line.append(`(copying ${keeping.done} of ${keeping.total}…)`);
-    else if (net.online && missing.length && !keeping) {
-      const all = el('button', '', 'keep all ' + label);
-      all.onclick = () => keepAll(label, missing);
-      line.append(all);
-    }
+    const line = el('div', 'sub setRow');
+    line.append(el('span', 'setV', `${units.filter(hereOf).length} of ${units.length} ${label} copied `));
+    if (keeping?.label === label) line.append(el('span', 'setActs', `(copying ${keeping.done} of ${keeping.total}…)`));
+    else if (net.online && missing.length && !keeping) line.append(setAct('keep all ' + label, () => keepAll(label, missing), `Copy the ${missing.length} not here yet to this device`));
     box.append(line);
   };
   keepLine('documents', keepable.filter((d) => !isMedia(d.path)));
@@ -3652,38 +3717,21 @@ function renderNet() {
     box.append(det);
   }
   paintKeepBtns();
-  // Show everything, or only what is on this device (what opens without the server).
-  const only = el('button', '', view.onlyKept ? 'show everything' : 'show only what is on this device');
-  only.title = view.onlyKept ? 'The lists are showing only what is kept on this device' : 'Narrow the file list, the playlist and the front-page lists to what is kept on this device';
-  only.onclick = () => setOnlyKept(!view.onlyKept);
-  box.append(el('div', 'sub', '').appendChild(only).parentNode);
-  // The uploads under their kinds, shown or hidden (see uploadsShown); and the uploads in no collection filed by kind in one press.
-  const ups = el('button', '', uploadsShown() ? 'hide the uploads' : 'show the uploads'), left = unfiled().folders.length;
-  ups.title = uploadsShown() ? 'Take the uploads under their kinds out of the file list and the library: the collections, the tags and the inbox remain, with Unfiled for what is in no collection' : 'List the uploads under their kinds again, below the collections';
-  ups.onclick = () => setUploadsShown(!uploadsShown());
-  const row = el('div', 'sub', '');
-  row.append(ups);
-  if (left) { const file = el('button', '', `file the ${left} unfiled upload${left === 1 ? '' : 's'} by kind…`); file.title = 'One collection per kind, each upload put in the one of its kind; undone in one press'; file.onclick = fileByKind; row.append(' ', file); }
-  box.append(row);
-  const everything = el('button', '', 'everything on this device…');
-  everything.title = 'What is kept here from every hub and workspace, by folder: open it, or remove it to free the room (it stays on the server)';
-  everything.onclick = showKept;
-  const space = el('button', '', 'space on this device…');
-  space.title = 'How much each kept copy takes on this device, and remove copies to free the space (they stay on the server)';
-  space.onclick = showSpace;
-  const asideB = el('button', '', `put away…${(state.aside || []).length ? ` (${state.aside.length})` : ''}`);
-  asideB.title = 'What was put away on this device: out of the lists for a while, still on the hub. Bring it back, or remove its copies too';
-  asideB.onclick = showAside;
-  const removed = el('button', '', 'removed files and folders…');
-  removed.title = 'Folders removed from this workspace in the last seven days: put one back, or let it go for good';
-  removed.onclick = showRemoved;
-  const indexB = el('button', '', 'the hub\u2019s index…');
-  indexB.title = 'How far the hub has got reading every file once (so the same bytes are one item), pause it, and the copies it found';
-  indexB.onclick = () => showIndex();
-  box.append(el('div', 'sub', '● on this device   ○ server only   ↑ waiting to be sent'), everything, ' ', space, ' ', asideB, ' ', removed, ' ', indexB);
+  // The room the copies take, as the browser reports it, and whether it has agreed to keep them until removed by hand.
+  try {
+    if (!$('settings').hidden) readRoom();
+    const room = devRoom?.usage != null ? mb(devRoom.usage) + ' used' + (devRoom.quota ? ' of ' + mb(devRoom.quota) : '') : '';
+    const stay = durable == null ? '' : durable ? 'kept until you remove it' : 'may be cleared if the device runs short';
+    const r = setRow('Room', [room, stay].filter(Boolean).join(' · ') || 'not reported by this browser', setAct('space on this device…', showSpace, 'How much each kept copy takes on this device, and remove copies to free the space (they stay on the server)'));
+    r.title = 'What this browser reports for the reader: the page, the copies and what waits to be sent.';
+    if (durable === false) r.title += ' Browsers keep an installed app\'s storage (Add to Home Screen, or Install) and that of sites you use often. Nothing here expires by itself.';
+    box.append(r);
+  } catch {}   // at a first failure, before the rest of this file has run
+  box.append(el('div', 'sub setKey', '● on this device   ○ server only   ↑ waiting to be sent'));
+  try { renderLib(); } catch {}   // the library's part (the uploads, put away, removed, the index, Organize)
   if (net.said) box.append(el('div', 'say', net.said));
   if (roomSaid) {
-    const full = el('div', 'say', roomSaid + ' '), ok = el('button', '', 'dismiss'), see = el('button', '', 'on this device…');
+    const full = el('div', 'say setRow', roomSaid + ' '), ok = el('button', '', 'dismiss'), see = el('button', '', 'on this device…');
     ok.onclick = () => { roomSaid = ''; renderNet(); };
     see.onclick = () => showSpace();
     full.append(see, ' ', ok);
@@ -4354,7 +4402,7 @@ async function pinFront() {
 // When the server last answered this device (for the hub being looked at), kept on the device so it outlives a reload.
 // Written at most every half minute: every request goes through call().
 function seenAll() { return (net.seen ??= store.get('hub:seen') || {}); }
-const lastSeen = () => seenAll()[hub.url || ''] || 0;
+function lastSeen() { return seenAll()[hub.url || ''] || 0; }
 function sawServer() {
   const now = Date.now(), at = hub.url || '';
   seenAll()[at] = now;
