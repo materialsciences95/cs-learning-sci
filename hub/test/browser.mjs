@@ -1279,7 +1279,7 @@ const checks = [
       const said = await p.evaluate(() => document.querySelector('.latest:not(.tagbox):not(.where) .tick .said')?.textContent);
       check(t, /^Tags\d/.test(first.tags?.[0]) && first.tags[1] === false && first.recent?.[0].startsWith('Recent annotations') && first.recent[1] === true && (!first.where || first.where[1] === true),
         `the front page's boxes each fold under their name and count: the tags (in #fav's place) folded, the others open (${JSON.stringify(first)})`);
-      // The collections' box over the title was taken out (5 December 2026, asked; REVIEW.md 259): the section under it shows them.
+      // The collections' box over the title was taken out (5 December 2026, asked; REVIEW.md 264): the section under it shows them.
       check(t, !first.colls && await p.evaluate(() => !document.querySelector('.latestRow .collbox')), '  no collections\' box over the title: the Collections section under it has them');
       check(t, said === 'Why it works Each choice is independent, see the rule', `a note's markdown is shown as plain words there ("${said}")`);
       await p.click('.latest.tagbox summary');
@@ -3578,7 +3578,7 @@ const checks = [
       await api('/api/config', 'PUT', { collections: [...cfg.collections, { id: 'c9', name: 'Spare', ts: 3, items: [{ target: 'discrete-math/' }, { target: 'linked-list.md' }, { target: '#review' }] }, { id: 'c10', name: 'Spare inside', parent: 'c9', ts: 3, items: [] }] });
       const front = cfg.front;
       await open(p, front);
-      // Since 5 December 2026 (REVIEW.md 259) the front page's collections are cards in rows; one pressed opens out under its row.
+      // Since 5 December 2026 (REVIEW.md 264) the front page's collections are cards in rows; one pressed opens out under its row.
       const c9 = '.pane.active .homeCollGrid .thumb.coll[data-path="collection:c9/"]';
       await until(p, () => document.querySelector('.pane.active .homeCollGrid .thumb.coll'));
       for (let i = 0; i < 5 && !(await p.evaluate((q) => !!document.querySelector(q), c9)); i++) await p.evaluate(() => document.querySelector('.pane.active .homeSect[data-sect="colls"] .kindMore')?.click());
@@ -4192,7 +4192,7 @@ const checks = [
       await open(p, (await api('/api/config')).front);
       await until(p, () => document.querySelector('.latest.tagbox summary'));
       if (!(await p.evaluate(() => document.querySelector('.latest.tagbox details')?.open))) await p.click('.latest.tagbox summary');
-      // Since 5 December 2026 (REVIEW.md 259) a press changes only the list under the marks: the marks stay a cloud, the
+      // Since 5 December 2026 (REVIEW.md 264) a press changes only the list under the marks: the marks stay a cloud, the
       // one pressed where it was; 18 marks, then "more…"; a tag's first 8 lines, then "show more"; nothing scrolls by itself.
       await until(p, () => document.querySelector('.latest.tagbox .chips .tagMoreMarks'));
       const few = await p.evaluate(() => ({ n: document.querySelectorAll('.latest.tagbox .chips button[data-tag]').length, last: !!document.querySelector('.latest.tagbox .chips button[data-tag="zlong"]'), more: document.querySelector('.latest.tagbox .tagMoreMarks').textContent }));

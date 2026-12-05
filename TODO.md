@@ -1,6 +1,6 @@
-## The short home's Tags and Collections fold; the Tags box holds still (5 December 2026, asked; `REVIEW.md` 259)
+## The short home's Tags and Collections fold; the Tags box holds still (5 December 2026, asked; `REVIEW.md` 264)
 
-Asked: "On home page, under learner server, Collections should be collapsible, actually should be cards grid, not long wide cards stacked, but cards like other items, still expandable. Also tags above that also collapsible, easy to navigate. The quick tag viewer at the top of the home page should also be easier to view, its janky rn. investigate". What was found is in `REVIEW.md` 259.
+Asked: "On home page, under learner server, Collections should be collapsible, actually should be cards grid, not long wide cards stacked, but cards like other items, still expandable. Also tags above that also collapsible, easy to navigate. The quick tag viewer at the top of the home page should also be easier to view, its janky rn. investigate". What was found is in `REVIEW.md` 264.
 
 - [x] The front page's Tags box (`renderLatest`): a press changes only the list under the marks; 18 marks then "more…"; a long name cut in its middle; a tag's first 8 lines then "show more"; nothing in it scrolls by itself; the tag's whole name and × over its list.
 - [x] "Tags" over "Collections" under the title, each folded by its heading, kept on the device (`homeSect`, `state.homeShut`).

@@ -16859,7 +16859,7 @@ function shortHome(article, pane) {
   }
   // The tags, then the collections, each a section that folds (5 December 2026, asked: "Collections should be
   // collapsible, actually should be cards grid, not long wide cards stacked, but cards like other items, still
-  // expandable. Also tags above that also collapsible, easy to navigate"; REVIEW.md 259). Until then the collections
+  // expandable. Also tags above that also collapsible, easy to navigate"; REVIEW.md 264). Until then the collections
   // were six wide lines one under another, and the tags were not here at all.
   homeTags(box, pane);
   homeColls(box, pane);
@@ -16928,7 +16928,7 @@ function shortHome(article, pane) {
   article.append(foot);
   if (state.homeFolders) { addLibrary(article, pane, 'rest'); appendAlike(article, pane); appendBrowse(article, pane, '', frontTile('')); }
 }
-// ---- the short home's Tags and Collections (5 December 2026, asked; REVIEW.md 259) -------------------------------
+// ---- the short home's Tags and Collections (5 December 2026, asked; REVIEW.md 264) -------------------------------
 // A section of the short home that folds: its heading is the line that folds it, and whether it is shut is kept on
 // this device (`state.homeShut`). What is in it is drawn when it is first open.
 function homeSect(key, label, says, fill) {
@@ -28240,12 +28240,12 @@ function renderLatest() {
     }));
   }
   // The collections' box that stood before the tags here was taken out on 5 December 2026 (asked: "yes remove"; REVIEW.md
-  // 259): the short home's Collections section under the title shows them, as cards.
+  // 264): the short home's Collections section under the title shows them, as cards.
   // Beside them, the tags (asked: in the place #fav had): every tag a mark, #fav first, then from the tag last added to
   // (tagLatest; 19 November 2026, asked, as in the file list); pressing one lists what is under it (its picture, its
   // name, keep and →), pressing it again puts the list away. The mark open is kept.
   // Since 5 December 2026 (asked: "The quick tag viewer at the top of the home page should also be easier to view, its
-  // janky rn"; REVIEW.md 259) a press changes nothing but the list under the marks. Before, the whole box was drawn
+  // janky rn"; REVIEW.md 264) a press changes nothing but the list under the marks. Before, the whole box was drawn
   // again and the marks went from a cloud to one line scrolled sideways, so the mark pressed left the finger (84 px up
   // on a phone), a long name took the whole line and hid the others, and the box held three things that scrolled: the
   // marks, the list, and the page round them. Now the marks stay where they are, a dozen and a half with "more" for
