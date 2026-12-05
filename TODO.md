@@ -9,6 +9,16 @@ Asked: "To the right button on upper tab bar shouldnt be fighting with tab names
 - [x] Seen drawn in Chromium, the hub's own server on a scratch copy: a computer's width and a phone's, Plain, Panel Dark, Eva Night, Sun Sound and Your colour, each square and with soft edges. Nothing here fetches or keeps anything, so the server stopped changes nothing of it.
 - [ ] Seen on the iPhone, or in any WebKit.
 - [ ] Left as they are, on purpose: the note box floating over a computer's page (glass, by design: words pass under it blurred), the full-screen toggle over a phone's page (`#bareBar`, see-through by design), and a phone's tabs cut mid-letter at the rail's two ends (no fade there). Say if any of these should cover too.
+## Keys to move a tab to the side named, and for what is on the device (5 December 2026, asked; `REVIEW.md` 260)
+
+Asked: "Need shortcuts to move the focused tab to the other side, maybe cmd shift < or > , Also a shortcut to pull up whats on the device".
+
+- [x] ⌘⇧> (`tabRight`) moves the tab in front of the pane in focus to the right pane, opening it; ⌘⇧< (`tabMain`) brings it back to the main pane. On that side already, a line says so and nothing moves. They go through `openDoc(…, { side: true })` as "to the right →" and "← main" do (so a pane's last tab joins the other side, as there); ⌥\\ stays, going to whichever side the tab is not on. Matched by the keys' places (Period, Comma) with Shift and written ⌘⇧> and ⌘⇧< (`keyLabel`); ⌘, and ⌘. are as they were. The tab bars' buttons name the new keys.
+- [x] ⌘9, and ⌥9 in a browser's tab (`kept`): "On this device" (`showKept`, as the settings' "everything on this device…"), pressed again put away (`keptShown`). ⌘9 because ⌘7 and ⌘8 are beside it and ⌘⇧D is every browser's own (bookmarks, the reading list). It calls `showKept`, wherever the settings come to put its button (another thread is reordering them, 5 December).
+- [x] Both in `SHORTCUTS`, `SCOPES` (`pane`, `pane`, `global`) and `TOUCH` (not on a phone: one pane; the settings), so "?" lists them.
+- [x] Checked: `npm run test:keys` (195 checks); `npm run test:offline` parts `movekeys` (new: a computer's size, the server's process stopped; `HUB_TEST_SHOTS` leaves `move-keys-right-desktop.png`, `on-this-device-key-desktop.png`, `move-keys-list-desktop.png`) and `focus`, in Chromium on Linux.
+- [ ] Not tried on a Mac, in Safari or Firefox, or in the installed window: whether any of them keeps ⌘⇧< or ⌘⇧> for itself is from what is known of their keys, not seen.
+- [ ] No quick-row button on a phone for "On this device" (the row is full; it is in the settings).
 
 ## Music its own app; one Music card in the inbox (3 December 2026, asked; `REVIEW.md` 257)
 

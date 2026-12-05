@@ -7,7 +7,7 @@
 // type, so ⌥ on a Mac (which types ¡ ™ £ …) and another keyboard layout's letters press the same shortcut.
 //
 // Some of the keys asked for are the system's or the browser's and never reach a page: ⌘Tab and ⌘Space (macOS),
-// ⌘1 to ⌘8 in a browser's tab (they choose its tabs), Ctrl+N and Ctrl+Tab in a browser's tab on Windows and Linux.
+// ⌘1 to ⌘9 in a browser's tab (they choose its tabs), Ctrl+N and Ctrl+Tab in a browser's tab on Windows and Linux.
 // Each such shortcut has a second key that any page is given (`alt`), said beside it; and where a key is the browser's
 // only in a tab, an installed hub (its own window, with no tabs) has it too. `gone` says which, for the list.
 
@@ -37,12 +37,20 @@ export const SHORTCUTS = [
   ['prevTab', ['ctrl+shift+tab', 'alt+['], 'Tab before', 'ctrlTab'],
   ['apps', ['mod+shift+space'], 'Apps, as cards: the arrows, then Enter opens one in a new tab (⇧Enter: on the right)', 'space'],
   ['otherSide', ['alt+\\'], 'Move the tab in front to the other pane (opens the right pane, or brings it back to the main one)'],
+  // ⌘⇧> and ⌘⇧< (5 December 2026, asked: "shortcuts to move the focused tab to the other side, maybe cmd shift < or >"):
+  // the way named, where ⌥\ goes to whichever side the tab is not on. By the keys' places (Period, Comma) with Shift,
+  // so ⌘. (the page's full screen) and ⌘, (the settings) stay as they are. No browser has either.
+  ['tabRight', ['mod+shift+.'], 'Move the tab in front to the right pane (opens it if it is shut)'],
+  ['tabMain', ['mod+shift+,'], 'Move the tab in front back to the main pane'],
   ['closeTab', ['mod+w', 'ctrl+w', 'alt+w'], 'Close the tab in front; the last tab returns Home', 'close'],
   ['closeRight', ['alt+shift+w'], 'Close the right pane'],
   ['memo', ['mod+v', 'alt+v'], 'Record a voice memo: it starts at once (the microphone beside "+")', 'paste'],
   ['add', ['mod+i', 'alt+i'], 'Add: the "+" menu (files, a scan, a voice memo, a folder, a tag, a captured page); the arrows go through it, Enter picks', 'italic'],
   ['inbox', ['mod+shift+i', 'alt+shift+i'], 'The Inbox page, in the pane in focus', 'devtools'],
   ['home', ['mod+shift+h', 'alt+shift+h'], 'Home: the front page, in the pane in focus', 'homeKey'],
+  // ⌘9 (5 December 2026, asked: "a shortcut to pull up whats on the device"): beside ⌘7 and ⌘8. (⌘⇧D, the letter, is
+  // every browser's own: bookmarks, the reading list.)
+  ['kept', ['mod+9', 'alt+9'], 'On this device: everything kept here and the room it takes (pressed again, put away)', 'tab'],
   ['focusMain', ['alt+shift+arrowleft'], 'Focus the main pane: the keys above that act on a pane act there'],
   ['focusRight', ['alt+shift+arrowright'], 'Focus the right pane'],
   ['find', ['mod+f'], 'Find in what is open'],
@@ -53,8 +61,8 @@ export const SHORTCUTS = [
 // Where each shortcut acts (see above). Every shortcut has one (test:keys), and "?" lists them in these three groups.
 export const SCOPES = {
   focus: ['focusMain', 'focusRight'],
-  pane: ['back', 'nextTab', 'prevTab', 'otherSide', 'closeTab', 'tags', 'zoomIn', 'zoomOut', 'zoomReset', 'find', 'inbox', 'home'],
-  global: ['nav', 'searchMode', 'listMode', 'fullscreen', 'readFull', 'music', 'themes', 'settings', 'notes', 'apps', 'closeRight', 'memo', 'add', 'search', 'help'],
+  pane: ['back', 'nextTab', 'prevTab', 'otherSide', 'tabRight', 'tabMain', 'closeTab', 'tags', 'zoomIn', 'zoomOut', 'zoomReset', 'find', 'inbox', 'home'],
+  global: ['nav', 'searchMode', 'listMode', 'fullscreen', 'readFull', 'music', 'themes', 'settings', 'notes', 'apps', 'closeRight', 'memo', 'add', 'kept', 'search', 'help'],
 };
 export const scopeOf = (id) => Object.keys(SCOPES).find((k) => SCOPES[k].includes(id)) || '';
 for (const s of SHORTCUTS) s.scope = scopeOf(s.id);
@@ -88,12 +96,15 @@ export const TOUCH = {
   prevTab: '‹ in the quick row, or a swipe right on the page\'s title',
   apps: '▦ in the quick row',
   otherSide: 'Not on a phone: one pane',
+  tabRight: 'Not on a phone: one pane',
+  tabMain: 'Not on a phone: one pane',
   closeTab: '× in the quick row, with Undo for a moment after',
   closeRight: 'Not on a phone: one pane',
   memo: 'The microphone beside "+": over the file list (☰), or at the foot of the search in Search mode',
   add: '"+": over the file list (☰), or at the foot of the search in Search mode',
   inbox: '"Inbox" in the file list (☰), or at the top of the search in Search mode',
   home: 'The hub\'s name at the top of the file list (☰)',
+  kept: 'Settings, "everything on this device…"',
   focusMain: 'Not on a phone: one pane',
   focusRight: 'Not on a phone: one pane',
   find: 'The magnifier in the quick row (or at the top)',
@@ -116,8 +127,8 @@ export const FLYOUT_KEYS = [
 export const GONE = {
   close: { mac: '⌘W is the browser\'s in a browser tab (it closes the tab or the window), never a page\'s; ⌃W (the Mac\'s Control key) always reaches the hub, and ⌥W too (not while typing in a box, where ⌥ types)',
     other: 'Ctrl+W is usually the browser\'s (it closes its tab or the window) and may never reach the hub: Alt+W' },
-  tab: { mac: '⌘1 to ⌘8 choose a browser\'s tabs: in a browser tab use ⌥ and the number (not while typing in a box, where ⌥ types); the installed hub has both',
-    other: 'Ctrl+1 to Ctrl+8 choose a browser\'s tabs: in a browser tab use Alt and the number; the installed hub has both' },
+  tab: { mac: '⌘1 to ⌘9 choose a browser\'s tabs: in a browser tab use ⌥ and the number (not while typing in a box, where ⌥ types); the installed hub has both',
+    other: 'Ctrl+1 to Ctrl+9 choose a browser\'s tabs: in a browser tab use Alt and the number; the installed hub has both' },
   ctrlN: { mac: '⌃ here is the Mac\'s Control key (⌘N is a new window); ⌥N too; neither while typing in a box (⌃N moves down a line, ⌥ types)',
     other: 'Ctrl+N is a new window on Windows and Linux: there, Alt+N' },
   ctrlTab: { mac: 'Ctrl+Tab is the browser\'s in a browser tab (⌘Tab is the Mac\'s own, never a page\'s): there, ⌥] and ⌥[ (not while typing in a box, where ⌥ types)',
@@ -197,6 +208,8 @@ export function flyoutKeyOf(e, mac) {
 export function keyLabel(key, mac) {
   if (key === '?' || key === '/') return key;
   const parts = key.split('+'), last = parts.pop() || '+';
+  // ⇧, and ⇧. are written as what they type on most keyboards, as they were asked for: ⌘⇧< and ⌘⇧>.
+  if (parts.includes('shift') && (last === ',' || last === '.')) return keyLabel([...parts, last === ',' ? '<' : '>'].join('+'), mac);
   const name = { space: 'Space', tab: 'Tab', enter: 'Enter', escape: 'Esc', arrowright: '→', arrowleft: '←', '=': mac ? '+' : '+', '-': '−' }[last] || last.toUpperCase();
   if (mac) return parts.map((p) => ({ mod: '⌘', ctrl: '⌃', alt: '⌥', shift: '⇧' }[p])).join('') + name;
   return [...parts.map((p) => ({ mod: 'Ctrl', ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift' }[p])), name].join('+');

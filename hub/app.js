@@ -3666,7 +3666,7 @@ function renderNet() {
   if (left) { const file = el('button', '', `file the ${left} unfiled upload${left === 1 ? '' : 's'} by kind…`); file.title = 'One collection per kind, each upload put in the one of its kind; undone in one press'; file.onclick = fileByKind; row.append(' ', file); }
   box.append(row);
   const everything = el('button', '', 'everything on this device…');
-  everything.title = 'What is kept here from every hub and workspace, by folder: open it, or remove it to free the room (it stays on the server)';
+  everything.title = `What is kept here from every hub and workspace, by folder: open it, or remove it to free the room (it stays on the server). ${keyLabel('mod+9', MAC)}`;
   everything.onclick = showKept;
   const space = el('button', '', 'space on this device…');
   space.title = 'How much each kept copy takes on this device, and remove copies to free the space (they stay on the server)';
@@ -9148,7 +9148,7 @@ function flashPane(pane) {
 // scroller, so the arrows and Page Down move it), and the ring shown.
 function focusPane(pane) {
   if (phone.matches) return;
-  if (!state.panes[pane]) return sayHere(`Only the main pane is open: ${keyLabel('alt+\\', MAC)} moves the tab in front to the right.`);
+  if (!state.panes[pane]) return sayHere(`Only the main pane is open: ${keyLabel('mod+shift+.', MAC)} moves the tab in front to the right.`);
   setActive(pane);
   const v = views[pane], app = v.body.querySelector('iframe.hubApp');
   const to = app || v.frame || v.scroller || v.body;
@@ -9311,7 +9311,7 @@ function renderTabs(pane) {
   if (p.active) {
     const right = pane === 1 && state.panes.length > 1;
     const split = el('button', 'split' + (right ? ' toMain' : ''), right ? '← main' : 'to the right →');
-    split.title = (right ? 'Move this document to the main pane' : state.panes.length > 1 ? 'Move this document to the right pane' : 'Open this document in a pane on the right') + ` (${keyLabel('alt+\\', MAC)})`;
+    split.title = (right ? 'Move this document to the main pane' : state.panes.length > 1 ? 'Move this document to the right pane' : 'Open this document in a pane on the right') + ` (${keyLabel(right ? 'mod+shift+,' : 'mod+shift+.', MAC)}, or ${keyLabel('alt+\\', MAC)})`;
     split.onclick = () => openDoc(p.active, { pane, side: true });
     if (right) {
       const acts = el('span', 'rightActs'), shut = el('button', 'split closeRight', '× close');
@@ -28456,7 +28456,7 @@ $('moved').onclick = () => { location.href = '/'; };
 // ---- keyboard shortcuts (22 November 2026, asked) ----------------------------------------------------------------
 // One list of keys (js/keys.js: what each is, how it is written here, which press a keydown is); what each does is
 // here (runKey). ⌘ on a Mac, Ctrl elsewhere. Some keys asked for are the system's or the browser's and never reach a
-// page (⌘Tab, ⌘Space; ⌘1…⌘8 and Ctrl+Tab in a browser's tab; Ctrl+N on Windows and Linux): each has a second key
+// page (⌘Tab, ⌘Space; ⌘1…⌘9 and Ctrl+Tab in a browser's tab; Ctrl+N on Windows and Linux): each has a second key
 // that does, said beside it in the list ("?", showKeys). Over the flyout (words selected, a highlight pressed) the
 // keys are its own (flyKey): Enter highlights, the arrows choose a colour, A, N, Tab or Ctrl+N write a note, V
 // records; on a computer small letters over its buttons say so (paintFlyKeys), unless turned off in the list.
@@ -28569,7 +28569,7 @@ function shortcutKey(e) {
   if (menuKey(e)) return;   // a menu up: its arrows first, ⌘ or Ctrl held or not
   const id = shortcutOf(e, MAC, typingIn(e));
   if (!id || ['find', 'search'].includes(id)) return;   // ⌘F and ⌘K, / are the find's and the search's own listeners
-  if (gateOpen() && !(id === 'help' && keysShown())) return;   // a dialog is up: its keys are its own ("?" closes only the list it opened)
+  if (gateOpen() && !(id === 'help' && keysShown()) && !(id === 'kept' && keptShown())) return;   // a dialog is up: its keys are its own ("?" closes only the list it opened)
   if (id.startsWith('zoom') && !zoomable()) return;   // nothing here follows the size: the browser's own zoom
   if (id === 'back' && gallery) return;   // the gallery's arrows are its own pictures (it takes ← with or without a modifier)
   e.preventDefault();
@@ -28605,6 +28605,15 @@ function runKey(id) {
     case 'prevTab': return cycleTab(-1);
     case 'apps': return showApps();
     case 'otherSide': if (a && !phone.matches) openDoc(a, { pane: state.active, side: true }); return;
+    // ⌘⇧> and ⌘⇧< (5 December 2026, asked): the tab in front of the pane in focus to the side named, as "to the right →"
+    // and "← main" on the tab bars; on that side already, it says so and nothing moves.
+    case 'tabRight': case 'tabMain': {
+      if (!a || phone.matches) return;
+      const right = state.active === 1 && state.panes.length > 1;
+      if (right === (id === 'tabRight')) return sayHere(right ? `This tab is on the right already: ${keyLabel('mod+shift+,', MAC)} moves it to the main pane.` : `This tab is in the main pane already: ${keyLabel('mod+shift+.', MAC)} moves it to the right.`);
+      return openDoc(a, { pane: state.active, side: true });
+    }
+    case 'kept': if (keptShown()) return closeGate(); if (!gateOpen()) showKept(); return;   // ⌘9: as "everything on this device…" in the settings
     case 'closeTab': if (a) closeTab(state.active, a); return;
     case 'closeRight': return closeRightPane();
     case 'memo': return openMemo({ now: true });   // as the quick memo's microphone (#quickMemoBtn)
@@ -28874,6 +28883,7 @@ function showApps() {
 // "?": every key, as written on this computer, with what it does and, where the browser or the system keeps it, the
 // key that reaches the page; and the two switches of the flyout's keys.
 $('keysBtn').onclick = () => showKeys();
+const keptShown = () => gateOpen() && gate.querySelector('h2')?.textContent === 'On this device';   // ⌘9 again closes it
 const keysShown = () => gateOpen() && !!gate.querySelector('.keysCard');   // "?" again closes this list, and no other dialog
 function showKeys() {
   showGate('Keyboard shortcuts', (card) => {
