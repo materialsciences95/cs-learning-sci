@@ -291,7 +291,7 @@ function pushLook() {
 function adoptLook() {
   const look = hub.url ? null : config.look;
   if (look) {
-    if (fresh.contrast && typeof look.contrast === 'boolean') setContrast(look.contrast);
+    if (fresh.contrast && store.get('contrast') == null && typeof look.contrast === 'boolean') setContrast(look.contrast);   // not when the start itself just set it: the old High contrast theme made Plain with the switch on (setTheme)
     const reg = Array.isArray(config.ownLook);   // a hub that keeps Your colour's register: the colour and its switches come from it (takeOwnReg, below)
     if (fresh.own && !reg && cleanHex('#' + look.own)) setOwn('#' + look.own, false);   // Your colour, as the device that last changed it left it
     const fx = typeof look.ownFx === 'string' && look.ownFx.match(OWN_FX);
@@ -772,14 +772,14 @@ const OWN_FX = /^(none|pop|glow|pop-glow)(?:-h(\d{1,3}))?(?:-r([0-9a-z]{1,6}))?$
 let ownReg = cleanReg(store.get('ownReg'));
 if (store.get('ownReg') == null) {
   ownReg = regFrom({ colour: store.get('ownColour'), fx: fresh.ownFx && ownHow.hue === null && ownHow.keep === null ? null : ownFx(), favs: ownFavs, ripples: ownRipples });
-  store.set('ownReg', ownReg);
-  if (ownReg.length) store.set('ownRegDue', true);
+  if (ownReg.length) { store.set('ownReg', ownReg); store.set('ownRegDue', true); }   // a device with nothing of its own writes nothing at its start
 }
-function regLists() {
+// The lists the controls draw, from the register. `keep` false at the start: nothing has changed, so nothing is written.
+function regLists(keep = true) {
   ownFavs = favsOf(ownReg, FAVOURITES_MOST); ownRipples = ripplesOf(ownReg, RIPPLES_MOST);
-  store.set('ownFavs', ownFavs); store.set('ownRipples', ownRipples);
+  if (keep) { store.set('ownFavs', ownFavs); store.set('ownRipples', ownRipples); }
 }
-regLists();
+regLists(false);
 // A key set here, now: kept on this device at once, sent when the hub can be reached.
 let ownRegTimer = 0, ownRegSent = null;   // ownRegSent: the register the hub last answered for, so the same is not sent twice
 function regPut(k, v) {
@@ -816,7 +816,7 @@ function takeOwnReg(theirs) {
   if (!sameReg(merged, ownReg)) { ownReg = merged; store.set('ownReg', ownReg); regLists(); showOwnReg(); }
   const more = had ? holdsMore(ownReg, theirs) : ownReg.length > 0;
   if (more && JSON.stringify(ownReg) !== ownRegSent) { store.set('ownRegDue', true); sendOwnSoon(); }
-  else if (had && !more) store.set('ownRegDue', false);
+  else if (had && !more && store.get('ownRegDue')) store.set('ownRegDue', false);
 }
 // What the register says, shown: the colour and the switches as another device left them, the lists drawn again. Never
 // turns Your colour on by itself: a device in another theme stays in it.

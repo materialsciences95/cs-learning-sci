@@ -2,6 +2,34 @@
   "about": "Checks that fail on claude/new-system before any change, so a thread does not look into them again. test:changed reports them as 'known' and does not count them. Add one only after running it on the base (CLAUDE.md, 'Checks: only what a change needs'); whoever fixes one takes it out. suite: browser (check = its name), offline (check = the part), playback, versions, clips or apps (check = the suite).",
   "known": [
     {
+      "suite": "browser",
+      "check": "full storage",
+      "since": "2026-12-05",
+      "seen": "'a note made with the small store full survives a reload and is sent' fails when run after storage, starts, file list and search to get around (and so in the whole suite), on the base (012665e) too, twice of twice; passes run alone",
+      "where": "test/browser.mjs"
+    },
+    {
+      "suite": "browser",
+      "check": "way up",
+      "since": "2026-12-05",
+      "seen": "'list: over a document's title, the folders it is in, adding no words to it' fails in the whole suite on the base (012665e) too; passes run alone",
+      "where": "test/browser.mjs"
+    },
+    {
+      "suite": "browser",
+      "check": "HEIC photos added",
+      "since": "2026-12-05",
+      "seen": "fails in the whole suite on the base (012665e) too; passes run alone",
+      "where": "test/browser.mjs"
+    },
+    {
+      "suite": "browser",
+      "check": "shuffle and clear",
+      "since": "2026-12-05",
+      "seen": "locator.click: Timeout 30000ms exceeded, waiting for #trackFly .item with 'Add last'; fails run alone on the base (012665e) too",
+      "where": "test/browser.mjs, line 3261"
+    },
+    {
       "suite": "offline",
       "check": "chooser",
       "since": "2026-12-02",
