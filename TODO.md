@@ -1,3 +1,15 @@
+## What is held at a bar's end covers what is under it (5 December 2026, asked; `REVIEW.md` 258)
+
+Asked: "To the right button on upper tab bar shouldnt be fighting with tab names, it should overlay cleanly and block whats behind it from view", then "Look for other UI jankiness like this".
+
+- [x] The tab bar's held ends (back at the left; "to the right →", the right pane's "← main" and "× close", a phone's +) have a ground that is never see-through: the bar's colour laid over the paper. `--shade` alone is see-through in Sun Sound and Your colour, and soft edges took the buttons' ground away altogether (`background: none`), so a tab's name read through the button. They lie over the tabs (`z-index: 2`), carry the line over the pane in focus (it stopped at the button before), have square corners in every theme, and a rule parts "to the right →" from the tabs.
+- [x] The same ground for the other things held over what scrolls or lies under them with `--shade` alone: the pinned folder's line and "next pinned" in the file list, Organize's heading, the small counts at a button's corner (a phone's count of tabs has a ring of paper round it, as it lies over the tabs' names).
+- [x] A phone's note box, flush at the screen's foot, is the paper and not see-through: the page's words read through its last line, under the note field. The box floating on a computer is glass as before.
+- [x] `npm run test:held` (`hub/test/held.mjs`, no server and no browser; in CI). `test:scale` and `test:phonebar` pass.
+- [x] Seen drawn in Chromium, the hub's own server on a scratch copy: a computer's width and a phone's, Plain, Panel Dark, Eva Night, Sun Sound and Your colour, each square and with soft edges. Nothing here fetches or keeps anything, so the server stopped changes nothing of it.
+- [ ] Seen on the iPhone, or in any WebKit.
+- [ ] Left as they are, on purpose: the note box floating over a computer's page (glass, by design: words pass under it blurred), the full-screen toggle over a phone's page (`#bareBar`, see-through by design), and a phone's tabs cut mid-letter at the rail's two ends (no fade there). Say if any of these should cover too.
+
 ## Music its own app; one Music card in the inbox (3 December 2026, asked; `REVIEW.md` 257)
 
 Asked: "Make music its own App, reinforce that, and don't show all every song I add to the hub in the inbox, just show a music card, to link to the music app and indicate its been updated, that's all. I want mostly other file types to show in inbox".
