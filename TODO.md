@@ -1,3 +1,16 @@
+## Margins on a document, and "margins" under the text size (7 December 2026, asked; `REVIEW.md` 265)
+
+Asked: "would like margins on markdown files, more margins, and maybe actually full margin controls next to text size controls on each eligible type of document, markdown, epub etc".
+
+- [x] Wider by default: a document drawn as text (markdown, a Word document, plain text, source) has 48 px at the least at each side on a computer (it was 32) and 24 on a phone (it was 16); a book's page the same (it had 16 on both). `.scroller.docPage` in `hub/index.html`, the class given by `drawDoc` where `v.plain` is; a book's page in `dressBook`, from the same numbers (`MARGIN` in `app.js`).
+- [x] "margins" in the Look, right under A− and A+ (`#mgLess`, `#mgNow`, `#mgMore`): 8 px less or more a press, shown as "margins usual", "margins +16 px", "margins −8 px" (`view.margin`; −24 to +160, to +72 on a phone, where −24 leaves no margin at all). It is `--doc-margin` on the root: added to the gutter and taken off each side of the column (40em less twice the margin), so every press moves the margins by 8 px whether the pane is narrow or wide; never over 30% of the pane a side, the column never under 16em. A book's cover beside its column follows (`.pageCover.byText`, `addPageCover`'s room).
+- [x] This device's own, kept with `view`: not sent with the look (`pushLook`), since a phone and a computer want different margins.
+- [x] `npm run test:margins`: 8 more checks (the two rules, the column, `docPage` given in one place, the book's page from the same numbers, the buttons under the text size, not in the look sent).
+- [x] Checked: `test:margins`, `test:scale`, `quicktest` 95 of 95; drawn in Chromium, the hub's own server on a scratch copy, at 390 px (a phone) and 1400 px: markdown and a book's page measure the same at the usual, +24, −16, the least and the most. `test:offline` part `kept`, the server stopped: 3 failures, the same 3 without this change (a note copied with its picture; a sound file's sign beside a picture, as a computer and as an iPhone). Pictures: `docs/ux-context/reader-margins/`.
+- [ ] Seen on the iPhone, or in any WebKit. A Word document opened (same `drawDoc`, not tried).
+- [ ] Not built, say if wanted: the margin over and under the page; margins per document or per kind (one setting now, as the text size is one); keys for it.
+- [ ] Not on a page of things, a front page, a web page kept as its author made it, or a PDF (its − and + are its zoom): on purpose.
+
 ## What is held at a bar's end covers what is under it (5 December 2026, asked; `REVIEW.md` 258)
 
 Asked: "To the right button on upper tab bar shouldnt be fighting with tab names, it should overlay cleanly and block whats behind it from view", then "Look for other UI jankiness like this".
