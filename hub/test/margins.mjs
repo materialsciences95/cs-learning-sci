@@ -38,7 +38,22 @@ check(app.split("el('div', 'collWrap')").length === 2 && /function collectionTab
 
 // The gutter is one variable, read in one place: the scroller's padding.
 const base = rules(/^\s*\.scroller \{[^}]*\}/gm).filter((r) => !r.media);
-check(base.length === 1 && /padding: 0 var\(--page-side, 32px\)/.test(base[0].text), "the scroller's padding is 0 var(--page-side, 32px): a document keeps its 32 px");
+check(base.length === 1 && /padding: 0 var\(--page-side, 32px\)/.test(base[0].text), "the scroller's padding is 0 var(--page-side, 32px), read in one place");
+
+// A document's margins (7 December 2026, asked: "would like margins on markdown files, more margins, and maybe actually
+// full margin controls next to text size controls on each eligible type of document, markdown, epub etc"; REVIEW.md):
+// wider than they were, and the reader's own "margins" (view.margin, --doc-margin) added at each side and taken off
+// the column, on a document drawn as text (.scroller.docPage) and on a book's page (dressBook) alike.
+const docs = rules(/^\s*\.scroller\.docPage \{[^}]*\}/gm);
+const phoneQ = '@media (max-width: 760px), (pointer: coarse) and (max-height: 500px)';
+check(docs.some((r) => !r.media && /--page-side: clamp\(0px, calc\(48px \+ var\(--doc-margin, 0px\)\), 30%\)/.test(r.text)), "a document on a computer: 48 px at the least and the reader's margins, never over 30% of the pane a side");
+check(docs.some((r) => r.media === phoneQ && /--page-side: clamp\(0px, calc\(24px \+ var\(--doc-margin, 0px\)\), 30%\)/.test(r.text)), "a document on a phone: 24 px (it was 16) and the reader's margins");
+check(docs.every((r) => !/padding/.test(r.text)), "a document sets only the variable, never the padding: a phone on its side keeps its safe areas");
+check(/^\s*\.scroller\.docPage > \.md \{ max-width: max\(16em, calc\(40em - 2 \* var\(--doc-margin, 0px\)\)\); \}/m.test(css), 'the column gives up what the margins take, and is never under 16em');
+check(/el\('div', 'scroller' \+ \(v\.plain \? ' docPage' : ''\)\)/.test(app) && app.split("' docPage'").length === 2, 'docPage is given in one place, drawDoc, to a document drawn as text: never a front page or a page of things');
+check(/const MARGIN = \{ step: 8, least: -24, wide: 48, phone: 24,/.test(app) && /MARGIN\.small\.matches \? MARGIN\.phone : MARGIN\.wide\) \+ \(view\.margin \|\| 0\)\}px, 30vw\)/.test(app), "a book's page has the same margins, written into it from the same numbers (dressBook)");
+check(/id="mgLess"/.test(html) && /id="mgMore"/.test(html) && html.indexOf('id="bigger"') < html.indexOf('id="mgLess"') && html.indexOf('id="mgMore"') < html.indexOf('id="roomyToggle"'), 'the margins are set right under the text size, in the Look');
+check(!/look = \{[^}]*margin/.test(app), "the margins are this device's own: not sent with the look (a phone and a computer want different ones)");
 
 // On a computer: a column of its own, centred, with margins that grow with the pane.
 const computer = '@media (min-width: 761px)';
