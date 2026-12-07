@@ -1,3 +1,12 @@
+## The front page's boxes side by side (7 December 2026, asked; `REVIEW.md` 265)
+
+Asked, with a picture of the two boxes stacked in the left half of a wide page: "surely these can fit side by side".
+
+- [x] `.latestRow` (`hub/index.html`) is a grid of two equal columns, not CSS columns: "Where you were" at the left, "Recent annotations" at the right, tops level, the Tags box across both under them. Columns left the placing to the browser's balancing, which could put both in the first column.
+- [x] A pane of 560 px or less (a phone, a narrow pane): one column, the strip at the right to scroll past kept (`@container (max-width: 560px)`).
+- [x] Checks: the browser suite's "front page" (side by side, tops level, the tags' box the row's whole width, under the others); `test:scale`, `test:margins`. Seen in Chromium at 1450, 1900, a 450 px pane and a phone's 390. Seen again with the hub's process stopped, a computer and a phone (pictures: `docs/ux-context/home-boxes-side-by-side/`).
+- [ ] Seen in Safari and on the iPhone. The stacking was not reproduced in Chromium with the old rules, so it is taken to be WebKit's balancing; if the boxes still stack there, look at what `.latestRow` computes to (an old copy of the page kept by the service worker shows one reload late).
+
 ## What is held at a bar's end covers what is under it (5 December 2026, asked; `REVIEW.md` 258)
 
 Asked: "To the right button on upper tab bar shouldnt be fighting with tab names, it should overlay cleanly and block whats behind it from view", then "Look for other UI jankiness like this".

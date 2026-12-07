@@ -1947,7 +1947,7 @@
   .tag-open > .group-foot { padding-top: 4px; }
   /* the front page's Tags box does not scroll as a whole: its marks and its list each do */
   .latest.tagbox { max-height: none; overflow: visible; }
-  .latestRow > .latest.tagbox { column-span: all; }   /* the whole width, under the others: what opens in it moves no other box, and the others' folding does not move its marks sideways */
+  .latestRow > .latest.tagbox { grid-column: 1 / -1; }   /* the whole width, under the others: what opens in it moves no other box, and the others' folding does not move its marks sideways */
   /* Nothing in it scrolls by itself (5 December 2026, asked; REVIEW.md 264): the marks wrap, a dozen and a half with
      "more…" for the rest, and a tag's list is its first lines with "show more" (renderLatest). */
   .latest.tagbox .chips { max-height: none; overflow: visible; }
@@ -2106,9 +2106,13 @@
   .scroller.has-latest { container-type: inline-size; }
   /* the main front page's boxes (where you were, recent annotations, #fav): two across over the title, in the page's flow */
   /* (masonry, asked: two columns that the boxes fill one under another, so a box opened or folded leaves no hole) */
-  .latestRow { columns: 2 260px; column-gap: 12px; max-width: 40em; margin: 16px auto 0; }
+  /* Two across, each box in a column of its own, the tags' under both (7 December 2026, asked: "surely these can fit
+     side by side"; REVIEW.md 265). A grid, not columns: columns left it to the browser to balance two boxes that do not
+     break, and one that has to fit them into the height of the taller may put both in the first and leave the second
+     empty. In a grid the first box is at the left and the second at the right whatever their heights. */
+  .latestRow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 12px; align-items: start; max-width: 40em; margin: 16px auto 0; }
   .latestRow:not(:has(.latest:not([hidden]))) { display: none; }
-  .latestRow > .latest { break-inside: avoid; margin: 0 0 8px; }
+  .latestRow > .latest { margin: 0 0 8px; }
   .latest { display: block; min-width: 0; max-height: 40vh; overflow-y: auto; margin: 0; padding: 8px 10px; border: 1px solid var(--rule); background: var(--shade); font: 13px/1.35 var(--head); }
   .latest h5 { margin: 0 0 2px; font-size: var(--fs-xs); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 400; }
   .latest .empty { margin: 6px 0 0; color: var(--muted); }
@@ -2225,7 +2229,7 @@
   .tick .quote { font-family: var(--body); font-style: italic; color: var(--muted); }
   .tick .meta { margin-top: 2px; font-size: var(--fs-xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* On a narrow page, one under the other, with a strip at the right left free to scroll the page past them. */
-  @container (max-width: 560px) { .latestRow { columns: 1; margin-right: 56px; } }   /* one under another, a strip at the right to scroll the page past them */
+  @container (max-width: 560px) { .latestRow { grid-template-columns: minmax(0, 1fr); margin-right: 56px; } }   /* one under another, a strip at the right to scroll the page past them */
   .note.lost .quote::after { content: ' · ⚠ not found in this document as it is now'; font-style: normal; color: var(--wait); font-size: 13px; font-family: var(--head); }
   .note { border-top: 1px solid var(--rule); padding: 10px 0; }
   /* a reply, under the note it answers */

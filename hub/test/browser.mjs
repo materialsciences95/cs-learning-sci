@@ -1322,16 +1322,18 @@ const checks = [
       await until(p, () => document.querySelector('.latest.tagbox summary') && !document.querySelector('.latest.tagbox').hidden);
       const after = await boxes();
       check(t, after.tags?.[1] === true && after.recent?.[1] === false, `opened and folded, they stay so after a reload (${JSON.stringify(after)})`);
-      // On a computer: the boxes in two columns over the title, filled one under another (masonry), in the page's flow;
-      // the library wider than a text's column.
+      // On a computer: "where you were" and the recent annotations side by side over the title, the first at the left
+      // and the second at the right with their tops level (a grid since 7 December 2026, REVIEW.md 265: in columns a
+      // browser could balance both into the first), the tags' box under both; the library wider than a text's column.
       await p.setViewportSize({ width: 1600, height: 1000 });
       const flow = await p.evaluate(() => {
         const b = [...document.querySelectorAll('.latestRow .latest:not([hidden])')].map((x) => x.getBoundingClientRect()), h1 = document.querySelector('.pane.active article h1').getBoundingClientRect(), row = document.querySelector('.latestRow').getBoundingClientRect();
         const cols = new Set(b.map((r) => Math.round(r.left))).size;
-        return { cols, under: h1.top >= row.bottom - 1, fits: b.every((r) => r.bottom <= row.bottom + 1), wide: Math.round(document.querySelector('.pane.active article').getBoundingClientRect().width) };
+        const at = (q) => { const x = document.querySelector('.latestRow > ' + q); return x && !x.hidden ? x.getBoundingClientRect() : null; }, w = at('.latest.where'), r = at('.latest:not(.where, .tagbox)'), g = at('.latest.tagbox');
+        return { beside: !w || !r || (w.right <= r.left && Math.abs(w.top - r.top) < 1), across: !g || (Math.abs(g.left - row.left) < 1 && Math.abs(g.right - row.right) < 1 && (!r || g.top >= r.bottom)), grid: getComputedStyle(document.querySelector('.latestRow')).display, cols, under: h1.top >= row.bottom - 1, fits: b.every((r) => r.bottom <= row.bottom + 1), wide: Math.round(document.querySelector('.pane.active article').getBoundingClientRect().width) };
       });
       await p.setViewportSize({ width: 1300, height: 900 });
-      check(t, flow.cols === 2 && flow.under && flow.fits && flow.wide > 760, `on a computer the boxes fill two columns over the title, and the library is wider than a text (${JSON.stringify(flow)})`);
+      check(t, flow.cols === 2 && flow.grid === 'grid' && flow.beside && flow.across && flow.under && flow.fits && flow.wide > 760, `on a computer the boxes are side by side over the title, the tags' under both, and the library is wider than a text (${JSON.stringify(flow)})`);
       // A folder's line in the library: its name, then its count on a line of its own under it.
       const card = await p.evaluate(() => { const b = document.querySelector('.library details.inboxFolder .fwords'), nm = b?.querySelector('b'), sm = b?.querySelector('small'); return nm && sm ? { below: sm.getBoundingClientRect().top >= nm.getBoundingClientRect().bottom - 1, count: sm.textContent, name: nm.textContent } : null; });
       check(t, card?.below && /\d/.test(card.count), `a folder's line: its count on a line of its own under the name (${JSON.stringify(card)})`);
