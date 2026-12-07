@@ -403,7 +403,8 @@ function dressBook(v) {
     `html { font-size: ${view.fs}px !important; background: ${c.paper} !important; color-scheme: ${dark ? 'dark' : 'light'}; }` +
     ` body { font-size: 1rem !important; background: ${c.paper} !important; color: ${c.ink} !important; font-family: ${face.body} !important;` +
     ` line-height: ${view.roomy ? 1.95 : 1.65} !important; letter-spacing: ${view.roomy ? '.015em' : 'normal'} !important; word-spacing: ${view.roomy ? '.08em' : 'normal'} !important;` +
-    ' max-width: 40em !important; margin: 0 auto !important; padding: 16px 16px 120px !important; }' +
+    // The margins a document has (.scroller.docPage in index.html): the usual of this device and the reader's "margins".
+    ` max-width: max(16em, calc(40em - ${2 * (view.margin || 0)}px)) !important; margin: 0 auto !important; padding: 16px clamp(0px, ${(MARGIN.small.matches ? MARGIN.phone : MARGIN.wide) + (view.margin || 0)}px, 30vw) 120px !important; }` +
     ' body *:not(mark) { color: inherit !important; background-color: transparent !important; }' +
     ` body a:any-link, body a:any-link *, body [data-mg-href], body [data-mg-href] *, body [data-mg-external], body [data-mg-external] * { color: ${c.accent} !important; }` +
     // The reader's typeface for the text and for the headings; what is set as code keeps its own.
@@ -1160,12 +1161,24 @@ applyPaneThemes();
 // Reading aids: text size, roomier spacing, and a focus mode that fades
 // everything except the block being read. And the reader's edges: square, or soft (rounded, and shaded where parts
 // meet instead of lined), with any theme.
-const view = { fs: 18, roomy: false, focus: false, scrollTurn: true, soft: false, pages: false, quickBar: true, ...(store.get('view') || {}) };
+// Margins (7 December 2026, asked: "more margins, and maybe actually full margin controls next to text size controls on
+// each eligible type of document, markdown, epub etc"): `view.margin` is how many px less or more than the usual stand
+// at each side of a document drawn as text and of a book's page, in steps of 8, this device's own (a phone and a
+// computer want different ones, so it is not sent with the look). The usual: MARGIN.phone and MARGIN.wide.
+// On a phone the least leaves none at all and the most leaves about half the screen for the words.
+const MARGIN = { step: 8, least: -24, wide: 48, phone: 24, small: matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 500px)'), get most() { return this.small.matches ? 72 : 160; } };   // `small`: what `phone` asks, which is made further down, after the first applyView
+const marginOf = (m) => Math.max(MARGIN.least, Math.min(MARGIN.most, Math.round((Number(m) || 0) / MARGIN.step) * MARGIN.step));
+const view = { fs: 18, margin: 0, roomy: false, focus: false, scrollTurn: true, soft: false, pages: false, quickBar: true, ...(store.get('view') || {}) };
 plainReady = true;
 var barHook = null;   // placeBar, once the quick row is made (applyView runs before it)
 function applyView() {
   document.documentElement.style.setProperty('--fs', view.fs + 'px');
   $('fsNow').textContent = view.fs + ' px';
+  view.margin = marginOf(view.margin);
+  document.documentElement.style.setProperty('--doc-margin', view.margin + 'px');   // the margins of a document drawn as text (.scroller.docPage) and of a book's page (dressBook)
+  $('mgNow').textContent = 'margins ' + (view.margin ? (view.margin > 0 ? '+' : '−') + Math.abs(view.margin) + ' px' : 'usual');
+  $('mgLess').disabled = view.margin <= MARGIN.least;
+  $('mgMore').disabled = view.margin >= MARGIN.most;
   document.documentElement.dataset.edges = view.soft ? 'soft' : 'square';
   $('softToggle').setAttribute('aria-pressed', view.soft);
   document.body.classList.toggle('roomy', view.roomy);
@@ -1194,6 +1207,8 @@ $('turnToggle').onclick = () => { view.scrollTurn = !view.scrollTurn; applyView(
 $('fullToggle').onclick = () => { view.docsFull = view.docsFull !== true; applyView(); paintBare(); };   // see readingKey: off unless switched on
 $('qbarToggle').onclick = () => { view.quickBar = view.quickBar === false; applyView(); };   // see placeBar
 $('dquickToggle').onclick = () => { view.deskQuick = view.deskQuick === false; applyView(); };   // see placeBar: the quick row on a computer
+$('mgLess').onclick = () => { view.margin = marginOf(view.margin - MARGIN.step); applyView(); };
+$('mgMore').onclick = () => { view.margin = marginOf(view.margin + MARGIN.step); applyView(); };
 $('smaller').onclick = () => { view.fs = Math.max(14, view.fs - 1); applyView(); };
 $('bigger').onclick = () => { view.fs = Math.min(28, view.fs + 1); applyView(); };
 applyView();
@@ -2452,7 +2467,7 @@ async function sendUpload(files, workspace, folder, front, lock, more, tagging =
 // A phone: a narrow window, or a touch screen turned on its side (wider than a narrow window, but short). On its side its
 // drawers sit beside the page (`docked`), so choosing something in one leaves it open.
 const phone = matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 500px)'), touch = matchMedia('(pointer: coarse)');
-phone.addEventListener('change', () => paintBare());   // full screen is a phone's (readingKey)
+phone.addEventListener('change', () => { paintBare(); dressBooks(); });   // full screen is a phone's (readingKey)
 const docked = matchMedia('(pointer: coarse) and (max-height: 500px) and (orientation: landscape)');
 const away = () => { if (!docked.matches) drawer(null); };   // a drawer goes once something in it is chosen, unless it is beside the page
 // A pinch on a picture or a video makes that larger or smaller, where the reader as a whole stays as it is: the
@@ -9859,7 +9874,7 @@ async function drawDoc(pane, hash, keepScroll) {
       frame.next = pages[at + 1] || null;
       wrap.append(frame);
       // The text is a column 40 letters' heights wide in the middle of the pane (see dressBook): the cover goes against its right side.
-      addPageCover(wrap, book, () => 40 * view.fs + 190, true);
+      addPageCover(wrap, book, () => Math.max(16, 40 - 2 * (view.margin || 0) / view.fs) * view.fs + 190, true);
       if (frame.next) {
         // At the end of the page: what scrolling on leads to.
         frame.hint = el('button', 'turnHint', '\u2193 ' + pageTitle(frame.next));
@@ -9896,7 +9911,7 @@ async function drawDoc(pane, hash, keepScroll) {
   if (views[pane] !== v || state.panes[pane].active !== path) return; // changed while loading
   v.plain = !isFront(path) && !docOf(path)?.front;   // a document drawn as text, not a front page (Plain pages)
   paintPlain(v);
-  const scroller = el('div', 'scroller'), article = el('article', 'md');
+  const scroller = el('div', 'scroller' + (v.plain ? ' docPage' : '')), article = el('article', 'md');   // docPage: a document's margins (index.html)
   // Pictures written into the document itself (data: addresses: a transcript's frames, 15 MB of them) are taken out of
   // the text before it is drawn, and shown only while near the screen (js/pictures.js; heldPictures).
   const own = /\.md$/i.test(path) ? withoutFront(md) : md, lifted = /\.md$/i.test(path) ? liftPictures(own) : { text: own, pics: [] };
