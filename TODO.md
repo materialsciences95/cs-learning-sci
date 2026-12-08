@@ -1,3 +1,17 @@
+## The sides changed over: the notes on the left, the file list on the right (8 December 2026, asked; `REVIEW.md` 267)
+
+Asked: "In theme settings allow switching the orientation so that the notes panel opens on the left instead, and the file list if its open comes on the right".
+
+- [x] "notes on the left" in the Look, beside "soft edges" (`#flipToggle` in `hub/index.html`, lent to the Look with its neighbours; `view.flip` in `app.js`, `body.flip`).
+- [x] A computer: the notes in a column of their own at the left (`#left`, `#leftGrip`; `applyLayout` moves `#notes` into it, `body.flipWide`), the page, the right pane where it was, the file list at the right edge (its grip, its strip when tucked away and its peek there too). Each part is put in its grid column by name, so one that is away leaves nothing shifted (`index.html`, "The sides changed over").
+- [x] The right pane stays on the right, so nothing that names a side had to change; with the notes away from under it, it has a width of its own once dragged (`state.rightW`).
+- [x] A phone: the file list is the drawer at the right, the swipes in from an edge and back follow; upright the notes stay the sheet at the foot, on its side they are the drawer at the left and the page makes room at the other side.
+- [x] Kept with `view` on the device; sent with the look as `flip`, taken by a device that has chosen no view of its own (as soft edges). The notes' column takes the right pane's theme, high contrast, greyscale and Your colour's cloth as the right column does.
+- [x] `npm run test:flip` (`hub/test/flip.mjs`, Chromium, the hub running and then stopped): 25 of 25. `quicktest` 95 of 95.
+- [ ] Seen on the iPhone, or in any WebKit; a Mac; Windows.
+- [ ] The look sends 16 values, all the hub keeps: raise `hub.cpp`'s limit before sending another.
+- [ ] Not done, say if wanted: a phone's bar mirrored too (the list's button at the right); a key for the switch; the right pane on the left as well (a whole mirror: every "right" in the reader's words and keys would have to follow).
+
 ## Margins on a document, and "margins" under the text size (7 December 2026, asked; `REVIEW.md` 266)
 
 Asked: "would like margins on markdown files, more margins, and maybe actually full margin controls next to text size controls on each eligible type of document, markdown, epub etc".
