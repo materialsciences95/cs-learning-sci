@@ -989,6 +989,18 @@ Asked: "fix this One known gap remains: a tag sent by a script or an old page st
 
 # Hub — to do
 
+## "Another computer answers to the hub's name", said on the hub's own Mac (9 December 2026, reported; `REVIEW.md` 268)
+
+Reported: the hub's computer printing that another computer on the network answers to `learner-servr.local`, with no other computer doing so; a computer being added had been erased without unpairing. The pairing has nothing to do with the name. The hub took every refusal by Bonjour for another computer; Bonjour also refuses when the Mac itself holds the name (it is named `learner-servr`, or another program on it announces the name: at once since macOS 14), when the hub's own records are replaced at a change of address, and, up to macOS 12, when Wi-Fi and a cable are on one network.
+
+- [x] `server-cpp/src/bonjour.hpp`: the macOS half of `sys::announce`, moved out of `platform.hpp` (which includes it on macOS only and passes `lan_addresses` and every IPv4 address of the machine). After a refusal it asks Bonjour who answers to the name (on the network, and on this machine alone), and says "this computer answers to the name already… no other computer has the name", with what to do if the machine is not itself named so (`pgrep -lf dns-sd`: `REVIEW.md` 211), when every address is the machine's own, "another computer" with the address when one is not, and nothing at a first refusal with nobody answering (asked again after three seconds; "another computer" at a second refusal).
+- [x] On `main` first (pull request 140, merged there 9 December though meant for `claude/new-system`), then brought here with 211's words kept; `main`'s copy still says "nothing to fix" without them.
+- [x] `make announce` in `server-cpp/`: `test/announce.cpp` against a scripted Bonjour (`test/fake/dns_sd.h`), 20 checks. In CI beside the server's tests.
+- [x] `server-cpp/API.md` ("One name on the network"), `REVIEW.md` 268.
+- [ ] Not built or run on a Mac (CI is Linux): on the hub's Mac, `cd server-cpp && make`, restart the hub, and read the `name:` line. What a real Bonjour answers to the two questions is read from its source only.
+- [ ] Not known: which case the reporting Mac had. The likeliest, by 211 (24 November): a `dns-sd -P` left by a Time and Money that quit; `pgrep -lf dns-sd` says. On it: `scutil --get LocalHostName` (is it `learner-servr`?), `dns-sd -G v4 learner-servr.local` (whose address answers?), `sw_vers` (macOS 14 or later?).
+- [ ] The Windows half: a conflict is still "Windows error N", with no retry (117).
+
 ## Writings joined to the hub: linked documents, a highlight's lines, the job app's pieces by choice (24 November 2026, asked; `REVIEW.md` 198)
 
 Asked: "link a document from the hub into a Writings piece - need a button for that in the top right soft buttons - it then appears in the top corner and can be referenced, it opens in a tab"; "improve the integrity of highlights' paragraph formatting, preserve it always … a long highlight from a PDF across a couple pages … put all the bullets inline"; "clip/prompt embeds in Writings should span more of the width … while written text is constrained to the margins"; "All job applications synced to Writings and made Writings pieces mistakenly, need a quick way to remove them and stop the apps from doing that in batches"; "Writings app should refresh itself automatically when online/offline status/state switches … same w all apps"; "In fullscreen pdf, need the theme toggle on the quick buttons up top, also Writings should have the theme toggle option as well". (The ripple animation in the same message is the theme thread's.) On `claude/project-thread-woaoc5`, from `claude/new-system`, held for the joint pull request.
