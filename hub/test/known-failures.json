@@ -119,6 +119,41 @@
       "since": "2026-12-05",
       "seen": "[the way back] two pages on by their links: the way back over the title, its last step where back goes (Learner-servr › way; Back to Beta …); then 'back pressed: one step shorter' and a 20 s wait (as a computer and as an iPhone); fails run alone on the base (012665e) too: the line over a title is the page's place (parentSteps), not the back trail the part expects",
       "where": "test/offline.mjs, wayOff"
+    },
+    {
+      "suite": "browser",
+      "check": "newer version, in the search",
+      "since": "2026-12-08",
+      "seen": "'a newer version … Reload' over the page with the search closed, under the search's box…' fails run alone on claude/new-system at 07839f2 too, without the sides change",
+      "where": "test/browser.mjs"
+    },
+    {
+      "suite": "browser",
+      "check": "inbox: #fav and locks",
+      "since": "2026-12-08",
+      "seen": "'#fav holding the inbox folder: that one item taken out, the rest kept, and said' fails run alone on claude/new-system at 07839f2 too, without the sides change",
+      "where": "test/browser.mjs"
+    },
+    {
+      "suite": "browser",
+      "check": "where was I",
+      "since": "2026-12-08",
+      "seen": "page.waitForFunction timed out (line 264 < 2063) run alone on claude/new-system at 07839f2 too, without the sides change",
+      "where": "test/browser.mjs"
+    },
+    {
+      "suite": "browser",
+      "check": "both ways around",
+      "since": "2026-12-08",
+      "seen": "page.click timed out waiting for '.tabs .seekB' run alone on claude/new-system at 07839f2 too, without the sides change",
+      "where": "test/browser.mjs"
+    },
+    {
+      "suite": "browser",
+      "check": "organize",
+      "since": "2026-12-08",
+      "seen": "page.waitForFunction timed out (line 264 < 5477) run alone on claude/new-system at 07839f2 too, without the sides change",
+      "where": "test/browser.mjs"
     }
   ]
 }
