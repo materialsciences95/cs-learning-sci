@@ -11,6 +11,43 @@ Asked: "If i have it running on a macos computer even when shut, can i have it a
 - [ ] The updater's own file changing under launchd (it ends, launchd starts the new one, which puts the commit back if the hub does not come up: `pending`) is written and has not run. A new `autoupdate.mjs` that Node can read but that misbehaves is not caught: nothing puts that back.
 - [ ] Not tried on Windows (there it stops the hub for the build). No systemd unit for a Raspberry Pi.
 - [ ] An `npm install` that fails while an older engine is installed is not seen as a failure (`start.mjs` goes on, as it does at every start).
+## The sides changed over: the notes on the left, the file list on the right (8 December 2026, asked; `REVIEW.md` 267)
+
+Asked: "In theme settings allow switching the orientation so that the notes panel opens on the left instead, and the file list if its open comes on the right".
+
+- [x] "notes on the left" in the Look, beside "soft edges" (`#flipToggle` in `hub/index.html`, lent to the Look with its neighbours; `view.flip` in `app.js`, `body.flip`).
+- [x] A computer: the notes in a column of their own at the left (`#left`, `#leftGrip`; `applyLayout` moves `#notes` into it, `body.flipWide`), the page, the right pane where it was, the file list at the right edge (its grip, its strip when tucked away and its peek there too). Each part is put in its grid column by name, so one that is away leaves nothing shifted (`index.html`, "The sides changed over").
+- [x] The right pane stays on the right, so nothing that names a side had to change; with the notes away from under it, it has a width of its own once dragged (`state.rightW`).
+- [x] A phone: the file list is the drawer at the right, the swipes in from an edge and back follow; upright the notes stay the sheet at the foot, on its side they are the drawer at the left and the page makes room at the other side.
+- [x] Kept with `view` on the device; sent with the look as `flip`, taken by a device that has chosen no view of its own (as soft edges). The notes' column takes the right pane's theme, high contrast, greyscale and Your colour's cloth as the right column does.
+- [x] `npm run test:flip` (`hub/test/flip.mjs`, Chromium, the hub running and then stopped): 25 of 25. `quicktest` 95 of 95.
+- [ ] Seen on the iPhone, or in any WebKit; a Mac; Windows.
+- [ ] The look sends 16 values, all the hub keeps: raise `hub.cpp`'s limit before sending another.
+- [ ] Not done, say if wanted: a phone's bar mirrored too (the list's button at the right); a key for the switch; the right pane on the left as well (a whole mirror: every "right" in the reader's words and keys would have to follow).
+
+## Margins on a document, and "margins" under the text size (7 December 2026, asked; `REVIEW.md` 266)
+
+Asked: "would like margins on markdown files, more margins, and maybe actually full margin controls next to text size controls on each eligible type of document, markdown, epub etc".
+
+- [x] Wider by default: a document drawn as text (markdown, a Word document, plain text, source) has 48 px at the least at each side on a computer (it was 32) and 24 on a phone (it was 16); a book's page the same (it had 16 on both). `.scroller.docPage` in `hub/index.html`, the class given by `drawDoc` where `v.plain` is; a book's page in `dressBook`, from the same numbers (`MARGIN` in `app.js`).
+- [x] "margins" in the Look, right under A− and A+ (`#mgLess`, `#mgNow`, `#mgMore`): 8 px less or more a press, shown as "margins usual", "margins +16 px", "margins −8 px" (`view.margin`; −24 to +160, to +72 on a phone, where −24 leaves no margin at all). It is `--doc-margin` on the root: added to the gutter and taken off each side of the column (40em less twice the margin), so every press moves the margins by 8 px whether the pane is narrow or wide; never over 30% of the pane a side, the column never under 16em. A book's cover beside its column follows (`.pageCover.byText`, `addPageCover`'s room).
+- [x] This device's own, kept with `view`: not sent with the look (`pushLook`), since a phone and a computer want different margins.
+- [x] `npm run test:margins`: 8 more checks (the two rules, the column, `docPage` given in one place, the book's page from the same numbers, the buttons under the text size, not in the look sent).
+- [x] Checked: `test:margins`, `test:scale`, `quicktest` 95 of 95; drawn in Chromium, the hub's own server on a scratch copy, at 390 px (a phone) and 1400 px: markdown and a book's page measure the same at the usual, +24, −16, the least and the most. `test:offline` part `kept`, the server stopped: 3 failures, the same 3 without this change (a note copied with its picture; a sound file's sign beside a picture, as a computer and as an iPhone). Pictures: `docs/ux-context/reader-margins/`.
+- [x] Joined with the home's boxes side by side in one pull request (7 December 2026; this finding 266 since, the boxes' 265). Run on the two together: `test:margins`, `test:scale`, `quicktest` 95 of 95, and `test:changed` (35 browser checks and the apps suite pass). The hub's process stopped (`test:offline` parts `qbar,linked,lockaway,quick,kept,keys,internallinks,outside,held,wrjoin,own`): 12 failures, the same 12 on `claude/new-system` without either change (`kept` 3, `keys` 3, `qbar` 4, `held` 2); in the long run `quick` and `kept` once stopped at "70 of 71 documents copied" and `keys` timed out, and each gave the base's result when run again by itself.
+- [ ] Seen on the iPhone, or in any WebKit. A Word document opened (same `drawDoc`, not tried).
+- [ ] Not built, say if wanted: the margin over and under the page; margins per document or per kind (one setting now, as the text size is one); keys for it.
+- [ ] Not on a page of things, a front page, a web page kept as its author made it, or a PDF (its − and + are its zoom): on purpose.
+
+## The front page's boxes side by side (7 December 2026, asked; `REVIEW.md` 265)
+
+Asked, with a picture of the two boxes stacked in the left half of a wide page: "surely these can fit side by side".
+
+- [x] `.latestRow` (`hub/index.html`) is a grid of two equal columns, not CSS columns: "Where you were" at the left, "Recent annotations" at the right, tops level, the Tags box across both under them. Columns left the placing to the browser's balancing, which could put both in the first column.
+- [x] A pane of 560 px or less (a phone, a narrow pane): one column, the strip at the right to scroll past kept (`@container (max-width: 560px)`).
+- [x] Checks: the browser suite's "front page" (side by side, tops level, the tags' box the row's whole width, under the others); `test:scale`, `test:margins`. Seen in Chromium at 1450, 1900, a 450 px pane and a phone's 390. Seen again with the hub's process stopped, a computer and a phone (pictures: `docs/ux-context/home-boxes-side-by-side/`).
+- [ ] Seen in Safari and on the iPhone. The stacking was not reproduced in Chromium with the old rules, so it is taken to be WebKit's balancing; if the boxes still stack there, look at what `.latestRow` computes to (an old copy of the page kept by the service worker shows one reload late).
+
 ## What is held at a bar's end covers what is under it (5 December 2026, asked; `REVIEW.md` 258)
 
 Asked: "To the right button on upper tab bar shouldnt be fighting with tab names, it should overlay cleanly and block whats behind it from view", then "Look for other UI jankiness like this".
@@ -964,6 +1001,18 @@ Asked: "fix this One known gap remains: a tag sent by a script or an old page st
 - [ ] Not run in full after it: the browser suite, `test:offline`; not measured on the small profile with a tag far past 2000 things; not built on Windows; not seen on the iPhone.
 
 # Hub — to do
+
+## "Another computer answers to the hub's name", said on the hub's own Mac (9 December 2026, reported; `REVIEW.md` 268)
+
+Reported: the hub's computer printing that another computer on the network answers to `learner-servr.local`, with no other computer doing so; a computer being added had been erased without unpairing. The pairing has nothing to do with the name. The hub took every refusal by Bonjour for another computer; Bonjour also refuses when the Mac itself holds the name (it is named `learner-servr`, or another program on it announces the name: at once since macOS 14), when the hub's own records are replaced at a change of address, and, up to macOS 12, when Wi-Fi and a cable are on one network.
+
+- [x] `server-cpp/src/bonjour.hpp`: the macOS half of `sys::announce`, moved out of `platform.hpp` (which includes it on macOS only and passes `lan_addresses` and every IPv4 address of the machine). After a refusal it asks Bonjour who answers to the name (on the network, and on this machine alone), and says "this computer answers to the name already… no other computer has the name", with what to do if the machine is not itself named so (`pgrep -lf dns-sd`: `REVIEW.md` 211), when every address is the machine's own, "another computer" with the address when one is not, and nothing at a first refusal with nobody answering (asked again after three seconds; "another computer" at a second refusal).
+- [x] On `main` first (pull request 140, merged there 9 December though meant for `claude/new-system`), then brought here with 211's words kept; `main`'s copy still says "nothing to fix" without them.
+- [x] `make announce` in `server-cpp/`: `test/announce.cpp` against a scripted Bonjour (`test/fake/dns_sd.h`), 20 checks. In CI beside the server's tests.
+- [x] `server-cpp/API.md` ("One name on the network"), `REVIEW.md` 268.
+- [ ] Not built or run on a Mac (CI is Linux): on the hub's Mac, `cd server-cpp && make`, restart the hub, and read the `name:` line. What a real Bonjour answers to the two questions is read from its source only.
+- [ ] Not known: which case the reporting Mac had. The likeliest, by 211 (24 November): a `dns-sd -P` left by a Time and Money that quit; `pgrep -lf dns-sd` says. On it: `scutil --get LocalHostName` (is it `learner-servr`?), `dns-sd -G v4 learner-servr.local` (whose address answers?), `sw_vers` (macOS 14 or later?).
+- [ ] The Windows half: a conflict is still "Windows error N", with no retry (117).
 
 ## Writings joined to the hub: linked documents, a highlight's lines, the job app's pieces by choice (24 November 2026, asked; `REVIEW.md` 198)
 

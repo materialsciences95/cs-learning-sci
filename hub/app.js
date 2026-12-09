@@ -285,7 +285,7 @@ function pushLook() {
   lookTimer = setTimeout(() => {
     if (!net.online || hub.url) return;
     const look = { theme: document.documentElement.dataset.theme, font: document.documentElement.dataset.font, themeMode,
-      themeSide: $('themeSide').value, themeMiddle: $('themeMiddle').value, themeRight: $('themeRight').value, themeFrame: $('themeFrame').value, fs: view.fs, roomy: view.roomy, focus: view.focus, scrollTurn: view.scrollTurn, soft: view.soft, contrast, own: ownHex.slice(1), ownFx: ownFx() };
+      themeSide: $('themeSide').value, themeMiddle: $('themeMiddle').value, themeRight: $('themeRight').value, themeFrame: $('themeFrame').value, fs: view.fs, roomy: view.roomy, focus: view.focus, scrollTurn: view.scrollTurn, soft: view.soft, flip: view.flip === true, contrast, own: ownHex.slice(1), ownFx: ownFx() };
     api('/api/config', 'PUT', { look }).catch(() => {});
   }, 1200);
 }
@@ -312,8 +312,9 @@ function adoptLook() {
     }
     if (fresh.view) {
       if (look.fs >= 14 && look.fs <= 28) view.fs = Math.round(look.fs);
-      for (const k of ['roomy', 'focus', 'scrollTurn', 'soft']) if (typeof look[k] === 'boolean') view[k] = look[k];
+      for (const k of ['roomy', 'focus', 'scrollTurn', 'soft', 'flip']) if (typeof look[k] === 'boolean') view[k] = look[k];
       applyView();
+      applyLayout();   // the notes' side (view.flip)
     }
   }
   lookReady = true;
@@ -403,7 +404,8 @@ function dressBook(v) {
     `html { font-size: ${view.fs}px !important; background: ${c.paper} !important; color-scheme: ${dark ? 'dark' : 'light'}; }` +
     ` body { font-size: 1rem !important; background: ${c.paper} !important; color: ${c.ink} !important; font-family: ${face.body} !important;` +
     ` line-height: ${view.roomy ? 1.95 : 1.65} !important; letter-spacing: ${view.roomy ? '.015em' : 'normal'} !important; word-spacing: ${view.roomy ? '.08em' : 'normal'} !important;` +
-    ' max-width: 40em !important; margin: 0 auto !important; padding: 16px 16px 120px !important; }' +
+    // The margins a document has (.scroller.docPage in index.html): the usual of this device and the reader's "margins".
+    ` max-width: max(16em, calc(40em - ${2 * (view.margin || 0)}px)) !important; margin: 0 auto !important; padding: 16px clamp(0px, ${(MARGIN.small.matches ? MARGIN.phone : MARGIN.wide) + (view.margin || 0)}px, 30vw) 120px !important; }` +
     ' body *:not(mark) { color: inherit !important; background-color: transparent !important; }' +
     ` body a:any-link, body a:any-link *, body [data-mg-href], body [data-mg-href] *, body [data-mg-external], body [data-mg-external] * { color: ${c.accent} !important; }` +
     // The reader's typeface for the text and for the headings; what is set as code keeps its own.
@@ -717,7 +719,7 @@ function applyContrast() {
   document.documentElement.dataset.contrast = contrast ? 'high' : 'normal';
   $('contrastToggle').setAttribute('aria-pressed', contrast);
   hcDress(document.documentElement);
-  for (const id of ['side', 'work', 'right']) { const e = $(id); if (e) hcDress(e); }
+  for (const id of ['side', 'work', 'right', 'left']) { const e = $(id); if (e) hcDress(e); }
   for (const e of frameTargets()) if (e.dataset.theme) hcDress(e); else for (const k of HC_SET) e.style.removeProperty('--' + k);   // the frame, with a theme of its own
   applyGrey();
   drapeFrame();   // the cloth stays under high contrast, the text measured under it (hcVeil)
@@ -1031,7 +1033,7 @@ function drapeRegion(parts) {
 function drapeFrame() {
   clearTimeout(drapeTimer);
   drapeTimer = 0;
-  const parts = [$('side'), $('work'), $('right'), ...frameTargets()].filter((e) => e && !e.hidden && e.getClientRects().length);
+  const parts = [$('side'), $('work'), $('right'), $('left'), ...frameTargets()].filter((e) => e && !e.hidden && e.getClientRects().length);
   const shown = document.documentElement.dataset.theme === 'custom' || parts.some((e) => themeOf(e) === 'custom'), on = shown && !document.hidden;
   if (!shown) drapeOff = true;
   if (!on) { if (drapeCanvas) drapeCanvas.hidden = true; return; }
@@ -1120,6 +1122,7 @@ function applyPaneThemes() {
     const name = paneLabel(id);
     for (const o of sel.options) o.text = name + ': ' + (o.value ? $('theme').querySelector(`option[value="${o.value}"]`).text : 'same');
     if (t) $(target).dataset.theme = t; else delete $(target).dataset.theme;
+    if (target === 'right') { if (t) $('left').dataset.theme = t; else delete $('left').dataset.theme; }   // the notes' own column, when they are on the left (view.flip): the right pane's theme, as when they are under it
   }
   $('themeFrame').options[0].text = 'Frame: same';
   for (const o of [...$('themeFrame').options].slice(1)) o.text = 'Frame: ' + $('theme').querySelector(`option[value="${o.value}"]`).text;
@@ -1139,7 +1142,7 @@ function frameTheme() { return $('themeFrame').value; }
 // else each part that is by itself, the panes and the frame's parts, each with what it shows (pictures, pages in frames).
 function applyGrey() {
   const g = (t) => t === 'greyscale' || t === 'greyscale-dark', of = (e) => e.closest('[data-theme]')?.dataset.theme;
-  const parts = [$('side'), $('work'), $('right'), ...frameTargets()].filter(Boolean), all = parts.every((e) => g(of(e)));
+  const parts = [$('side'), $('work'), $('right'), $('left'), ...frameTargets()].filter(Boolean), all = parts.every((e) => g(of(e)));
   if (all && g(document.documentElement.dataset.theme)) document.documentElement.dataset.grey = 'all'; else delete document.documentElement.dataset.grey;
   for (const e of parts) if (!all && g(of(e)) && !e.parentElement?.closest('[data-grey="part"]')) e.dataset.grey = 'part'; else delete e.dataset.grey;
 }
@@ -1160,14 +1163,28 @@ applyPaneThemes();
 // Reading aids: text size, roomier spacing, and a focus mode that fades
 // everything except the block being read. And the reader's edges: square, or soft (rounded, and shaded where parts
 // meet instead of lined), with any theme.
-const view = { fs: 18, roomy: false, focus: false, scrollTurn: true, soft: false, pages: false, quickBar: true, ...(store.get('view') || {}) };
+// Margins (7 December 2026, asked: "more margins, and maybe actually full margin controls next to text size controls on
+// each eligible type of document, markdown, epub etc"): `view.margin` is how many px less or more than the usual stand
+// at each side of a document drawn as text and of a book's page, in steps of 8, this device's own (a phone and a
+// computer want different ones, so it is not sent with the look). The usual: MARGIN.phone and MARGIN.wide.
+// On a phone the least leaves none at all and the most leaves about half the screen for the words.
+const MARGIN = { step: 8, least: -24, wide: 48, phone: 24, small: matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 500px)'), get most() { return this.small.matches ? 72 : 160; } };   // `small`: what `phone` asks, which is made further down, after the first applyView
+const marginOf = (m) => Math.max(MARGIN.least, Math.min(MARGIN.most, Math.round((Number(m) || 0) / MARGIN.step) * MARGIN.step));
+const view = { fs: 18, margin: 0, roomy: false, focus: false, scrollTurn: true, soft: false, pages: false, quickBar: true, ...(store.get('view') || {}) };
 plainReady = true;
 var barHook = null;   // placeBar, once the quick row is made (applyView runs before it)
 function applyView() {
   document.documentElement.style.setProperty('--fs', view.fs + 'px');
   $('fsNow').textContent = view.fs + ' px';
+  view.margin = marginOf(view.margin);
+  document.documentElement.style.setProperty('--doc-margin', view.margin + 'px');   // the margins of a document drawn as text (.scroller.docPage) and of a book's page (dressBook)
+  $('mgNow').textContent = 'margins ' + (view.margin ? (view.margin > 0 ? '+' : '−') + Math.abs(view.margin) + ' px' : 'usual');
+  $('mgLess').disabled = view.margin <= MARGIN.least;
+  $('mgMore').disabled = view.margin >= MARGIN.most;
   document.documentElement.dataset.edges = view.soft ? 'soft' : 'square';
   $('softToggle').setAttribute('aria-pressed', view.soft);
+  document.body.classList.toggle('flip', view.flip === true);   // the sides changed over: see applyLayout
+  $('flipToggle').setAttribute('aria-pressed', view.flip === true);
   document.body.classList.toggle('roomy', view.roomy);
   document.body.classList.toggle('focus', view.focus);
   $('roomyToggle').setAttribute('aria-pressed', view.roomy);
@@ -1189,11 +1206,14 @@ $('roomyToggle').onclick = () => { view.roomy = !view.roomy; applyView(); };
 $('pagesToggle').onclick = () => { view.pages = !view.pages; applyView(); };
 $('plainToggle').onclick = () => setPlainNight(!(view.plainNight ?? themeIsDark($('work'))));   // light or night, for the plain pages (paintPlain)
 $('softToggle').onclick = () => { view.soft = !view.soft; applyView(); };
+$('flipToggle').onclick = () => { view.flip = view.flip !== true; applyView(); applyLayout(); sideWords(); };   // the sides changed over (applyLayout); the sidebar's words name its edge
 $('focusToggle').onclick = () => { view.focus = !view.focus; applyView(); };
 $('turnToggle').onclick = () => { view.scrollTurn = !view.scrollTurn; applyView(); };
 $('fullToggle').onclick = () => { view.docsFull = view.docsFull !== true; applyView(); paintBare(); };   // see readingKey: off unless switched on
 $('qbarToggle').onclick = () => { view.quickBar = view.quickBar === false; applyView(); };   // see placeBar
 $('dquickToggle').onclick = () => { view.deskQuick = view.deskQuick === false; applyView(); };   // see placeBar: the quick row on a computer
+$('mgLess').onclick = () => { view.margin = marginOf(view.margin - MARGIN.step); applyView(); };
+$('mgMore').onclick = () => { view.margin = marginOf(view.margin + MARGIN.step); applyView(); };
 $('smaller').onclick = () => { view.fs = Math.max(14, view.fs - 1); applyView(); };
 $('bigger').onclick = () => { view.fs = Math.min(28, view.fs + 1); applyView(); };
 applyView();
@@ -1280,14 +1300,18 @@ function setHere(pane, node) {
   node.classList.add('here');
 }
 
-// Sidebar: open, or tucked away and shown while the left edge is hovered.
+// Sidebar: open, or tucked away and shown while its edge is hovered (the left; the right with the sides changed over).
+function sideWords() {
+  $('sideToggle').title = state.sideOpen ? `Tuck the sidebar away; it returns when you hover the ${view.flip === true ? 'right' : 'left'} edge` : 'Keep the sidebar open';
+  $('sideEdge').textContent = view.flip === true ? '\u2039' : '\u203a';
+}
 function setSideOpen(open) {
   state.sideOpen = open;
   document.body.classList.toggle('side-closed', !open);
   document.body.classList.remove('side-peek');
   if (!open) document.activeElement?.blur();
   if (!open && navLent === 'list') { navLent = ''; applySeek(); }   // the list lent in Search mode (lendList) goes with it
-  $('sideToggle').title = open ? 'Tuck the sidebar away; it returns when you hover the left edge' : 'Keep the sidebar open';
+  sideWords();
   $('sideToggle').setAttribute('aria-label', open ? 'Hide sidebar' : 'Keep sidebar open');
 }
 $('sideToggle').onclick = () => { setSideOpen(!state.sideOpen); save(); if (state.sideOpen) focusTree(); };
@@ -1553,13 +1577,25 @@ function applyLayout() {
   r.classList.toggle('no-doc', !split);
   r.classList.toggle('no-notes', !state.notesOpen);
   r.classList.toggle('notes-top', state.notesTop);
+  // The sides changed over (8 December 2026, asked: "switching the orientation so that the notes panel opens on the
+  // left instead, and the file list if its open comes on the right"; "notes on the left" in the Look, view.flip, sent
+  // with the look). The file list goes to the right edge by CSS alone (body.flip). The notes, on a computer, leave
+  // the right column for one of their own at the left (#left, as wide as the notes were: state.notesW), so the right
+  // pane stays on the right and "to the right", "← main" and ⌥⇧←/→ stay true; body.flipWide says they are there. On a
+  // phone they stay in #right: upright they are the sheet from the foot as ever, on its side the drawer at the left.
+  const left = $('left'), notesEl = $('notes'), wideFlip = view.flip === true && !MARGIN.small.matches, home = wideFlip ? left : r;
+  if (notesEl.parentElement !== home) { const at = notesEl.scrollTop; home.append(notesEl); notesEl.scrollTop = at; }
+  document.body.classList.toggle('flipWide', wideFlip);
+  left.hidden = !(wideFlip && state.notesOpen);
+  left.style.setProperty('--left-w', Math.round(Math.max(240, Math.min(state.notesW, innerWidth * 0.6))) + 'px');
   // The list's width (a computer: dragged at its edge, from 250 to 360 px; see sideGrip).
   document.documentElement.style.setProperty('--side-w', Math.max(250, Math.min(360, state.sideW || 250)) + 'px');
   // One width for the column, whether or not it holds a document.
   // An app in front on the right takes half the window (or more, if the column was made wider), as asked; dragged, the
   // column's width is the reader's as ever.
   const appRight = split && (/^app:/.test(state.panes[1]?.active || '') || gauntletPage(state.panes[1]?.active || ''));   // the hub's apps' pages (HUB_APPS), and the Gauntlet's
-  const w = Math.max(240, Math.min(appRight ? Math.max(state.notesW, (innerWidth - (state.sideW || 250)) / 2) : state.notesW, innerWidth * 0.6));
+  const own = wideFlip ? state.rightW || state.notesW : state.notesW;   // with the notes on the left the right pane has a width of its own, the notes' until it is dragged
+  const w = Math.max(240, Math.min(appRight ? Math.max(own, (innerWidth - (state.sideW || 250)) / 2) : own, innerWidth * 0.6));
   r.style.setProperty('--right-w', Math.round(w) + 'px');
   r.style.setProperty('--notes-h', state.notesH + '%');
 }
@@ -1580,11 +1616,16 @@ function dragGrip(grip, onMove) {
     grip.addEventListener('pointerup', up);
   });
 }
+// With the sides changed over (view.flip) the file list is between the right pane and the window's edge, and the notes
+// are at the left with a grip of their own.
+const flipWide = () => document.body.classList.contains('flipWide');
 dragGrip($('rightGrip'), (ev) => {
-  state.notesW = Math.round(Math.max(240, Math.min(innerWidth - ev.clientX, innerWidth * 0.6)));
+  const w = Math.round(Math.max(240, Math.min(flipWide() ? $('right').getBoundingClientRect().right - ev.clientX : innerWidth - ev.clientX, innerWidth * 0.6)));
+  if (flipWide()) state.rightW = w; else state.notesW = w;
 });
+dragGrip($('leftGrip'), (ev) => { state.notesW = Math.round(Math.max(240, Math.min(ev.clientX, innerWidth * 0.6))); });
 // The list's edge, on a computer: dragged, it is a little wider (not narrower than it was made, nor more than 360 px).
-dragGrip($('sideGrip'), (ev) => { state.sideW = Math.round(Math.max(250, Math.min(360, ev.clientX))); });
+dragGrip($('sideGrip'), (ev) => { state.sideW = Math.round(Math.max(250, Math.min(360, view.flip === true ? innerWidth - ev.clientX : ev.clientX))); });
 $('sideGrip').ondblclick = () => { state.sideW = 250; applyLayout(); save(); };
 dragGrip($('hGrip'), (ev) => {
   const b = $('right').getBoundingClientRect();
@@ -2452,7 +2493,7 @@ async function sendUpload(files, workspace, folder, front, lock, more, tagging =
 // A phone: a narrow window, or a touch screen turned on its side (wider than a narrow window, but short). On its side its
 // drawers sit beside the page (`docked`), so choosing something in one leaves it open.
 const phone = matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 500px)'), touch = matchMedia('(pointer: coarse)');
-phone.addEventListener('change', () => paintBare());   // full screen is a phone's (readingKey)
+phone.addEventListener('change', () => { paintBare(); dressBooks(); });   // full screen is a phone's (readingKey)
 const docked = matchMedia('(pointer: coarse) and (max-height: 500px) and (orientation: landscape)');
 const away = () => { if (!docked.matches) drawer(null); };   // a drawer goes once something in it is chosen, unless it is beside the page
 // A pinch on a picture or a video makes that larger or smaller, where the reader as a whole stays as it is: the
@@ -2571,9 +2612,10 @@ notesX.onclick = () => { setNotesOpen(false); save(); };
     if (!s || !t) return;
     const dx = t.clientX - s.x, dy = t.clientY - s.y, b = document.body.classList;
     if (Math.abs(dx) < 50 || Math.abs(dy) > Math.abs(dx) * 0.6 || Date.now() - s.at > 800) return;
-    if ((s.side && dx < 0) || (s.right && dx > 0)) drawer(null);
-    else if (s.edge === 'left' && dx > 0 && !b.contains('m-side')) drawer('side');
-    else if (s.edge === 'right' && dx < 0 && !b.contains('m-right')) drawer('right');
+    const flip = view.flip === true, listEdge = flip ? 'right' : 'left', back = flip ? -1 : 1;   // the sides changed over (view.flip): the list comes in from the right edge, the notes from the left
+    if ((s.side && dx * back < 0) || (s.right && dx * back > 0)) drawer(null);
+    else if (s.edge === listEdge && dx * back > 0 && !b.contains('m-side')) drawer('side');
+    else if (s.edge && s.edge !== listEdge && dx * back < 0 && !b.contains('m-right')) drawer('right');
   }, { passive: true });
 }
 
@@ -9859,7 +9901,7 @@ async function drawDoc(pane, hash, keepScroll) {
       frame.next = pages[at + 1] || null;
       wrap.append(frame);
       // The text is a column 40 letters' heights wide in the middle of the pane (see dressBook): the cover goes against its right side.
-      addPageCover(wrap, book, () => 40 * view.fs + 190, true);
+      addPageCover(wrap, book, () => Math.max(16, 40 - 2 * (view.margin || 0) / view.fs) * view.fs + 190, true);
       if (frame.next) {
         // At the end of the page: what scrolling on leads to.
         frame.hint = el('button', 'turnHint', '\u2193 ' + pageTitle(frame.next));
@@ -9896,7 +9938,7 @@ async function drawDoc(pane, hash, keepScroll) {
   if (views[pane] !== v || state.panes[pane].active !== path) return; // changed while loading
   v.plain = !isFront(path) && !docOf(path)?.front;   // a document drawn as text, not a front page (Plain pages)
   paintPlain(v);
-  const scroller = el('div', 'scroller'), article = el('article', 'md');
+  const scroller = el('div', 'scroller' + (v.plain ? ' docPage' : '')), article = el('article', 'md');   // docPage: a document's margins (index.html)
   // Pictures written into the document itself (data: addresses: a transcript's frames, 15 MB of them) are taken out of
   // the text before it is drawn, and shown only while near the screen (js/pictures.js; heldPictures).
   const own = /\.md$/i.test(path) ? withoutFront(md) : md, lifted = /\.md$/i.test(path) ? liftPictures(own) : { text: own, pics: [] };
