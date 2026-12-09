@@ -1,3 +1,13 @@
+## The trust page: removing the authority, and where the hub's printout is (9 December 2026, asked; `REVIEW.md` 269)
+
+Asked: "directions to uninstall the cert, and checking if the latest instructions and certs are in the terminal console and the trust page, and being dispensed to new devices".
+
+- [x] Checked on a scratch hub: the fingerprint printed at start, the one `/trust` shows and the file a device downloads are the same authority, the one in the state folder now; the certificate presented is for `learner-servr.local` and verifies under it.
+- [x] `/trust` has "Removing it from a device" for every system, says where the printout is when the hub starts by itself (`~/.config/hub-update/server.log`) and gives the `openssl` line for the fingerprint; `CERTIFICATES.md` says the same at its top.
+- [ ] An authority replaced while the hub runs is handed out at once but not presented until a restart. To do in the server: remember the fingerprint printed at start, have `/api/trust` say when the disk's differs, and the page say "restart the hub first". Until then: restart the hub after `cert:new-authority` (under the launch agent: `launchctl kickstart -k gui/$(id -u)/com.cs-learning.hub`, not tried on a Mac).
+- [ ] `CERTIFICATES.md`'s table of where the authority is installed was last filled in on 3 October; which authority the Mac holds now (3 October's wider one, or one made since) is not known from here: `cd hub && npm run suite:check` says.
+- [ ] The removal steps were not tried on any device.
+
 ## The hub keeps itself up to date on a Mac that stays on (6 December 2026, asked; `REVIEW.md` 265)
 
 Asked: "If i have it running on a macos computer even when shut, can i have it also pull down updates from the claude/new-system or main branch and update itself, maybe reboot the server if it has to?", then "Claude/new-system for now, though i want it to be easy to switch it to main later once we migrate". The guide is `docs/autoupdate.md`.
