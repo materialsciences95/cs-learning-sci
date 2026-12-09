@@ -1,3 +1,16 @@
+## The hub keeps itself up to date on a Mac that stays on (6 December 2026, asked; `REVIEW.md` 265)
+
+Asked: "If i have it running on a macos computer even when shut, can i have it also pull down updates from the claude/new-system or main branch and update itself, maybe reboot the server if it has to?", then "Claude/new-system for now, though i want it to be easy to switch it to main later once we migrate". The guide is `docs/autoupdate.md`.
+
+- [x] `hub/autoupdate.mjs`: runs the hub (`hub/start.mjs` with the settings' `start`, `--network` to begin with) and looks at one branch every five minutes: fetch, fast-forward, build (`start.mjs build`, then `make hubd` for a true answer), restart only when the built server or `start.mjs`, `package.json` or the lockfile changed; a commit that does not build or whose server does not answer on its port is put back (the last good commit checked out, built, started) and not tried again until the branch moves; the hub ending by itself is started again. Its folder is `~/.config/hub-update` (`HUB_UPDATE_HOME`): settings, state, `update.log`, `server.log`, `build.log`. Never the hub's state folder.
+- [x] It writes over nothing: changed tracked files or local commits stop the updating and are named in the log; only `hub/package-lock.json` (npm's rewrite) is put back by itself.
+- [x] The branch is one setting: `npm run autoupdate:branch -- main` (the running updater looks at once). To begin with `claude/new-system` (`DEFAULTS` in `autoupdate.mjs`): **when the hub migrates to `main`, change that default too**.
+- [x] macOS: `npm run autoupdate:install` (setup, then a launch agent `com.cs-learning.hub` with the installing Terminal's `PATH`, run at login and kept running) and `autoupdate:uninstall`; `autoupdate:status`, `autoupdate:now`; each with its `:win` twin (install and uninstall say they are macOS's).
+- [x] Checked: `npm run test:autoupdate` (32 checks on a stand-in repository and server; in CI, not in `quicktest`: about 15 s); and on Linux with the real `hubd` on a scratch remote and checkout (set up, a page change with no restart, a server change rebuilt and restarted, a `hub.cpp` that does not compile put back with the same process answering throughout).
+- [ ] **Not seen on a Mac at all**: launchd has never loaded the agent; the `pmset` advice is from Apple's documentation. The first install is the first look.
+- [ ] The updater's own file changing under launchd (it ends, launchd starts the new one, which puts the commit back if the hub does not come up: `pending`) is written and has not run. A new `autoupdate.mjs` that Node can read but that misbehaves is not caught: nothing puts that back.
+- [ ] Not tried on Windows (there it stops the hub for the build). No systemd unit for a Raspberry Pi.
+- [ ] An `npm install` that fails while an older engine is installed is not seen as a failure (`start.mjs` goes on, as it does at every start).
 ## The sides changed over: the notes on the left, the file list on the right (8 December 2026, asked; `REVIEW.md` 267)
 
 Asked: "In theme settings allow switching the orientation so that the notes panel opens on the left instead, and the file list if its open comes on the right".

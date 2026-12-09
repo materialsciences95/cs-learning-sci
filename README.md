@@ -22,6 +22,8 @@ The first run creates `data/` as a copy of `sample/`, fetches the page's librari
 
 The server is `server-cpp/hubd`, one program for a computer (macOS, Windows) and a Raspberry Pi, with limits chosen to suit each. `./start.sh` runs it for you; to run it by hand: `server-cpp/hubd data --www hub`. `npm run start:network` (in `hub/`) lets the other devices at home in: it serves HTTPS and announces `learner-servr.local`; each device trusts the hub once (its `/trust` page, or `CERTIFICATES.md`) and pairs once. It also starts page capture (`klyle-11/ig-rb-ext`, port 8765) when that repository sits beside this one (`../ig-rb-ext`), and stops it with the hub; `--no-capture` leaves it out. The ESP32 board this was once also meant for was retired on 19 October 2026; its code is in git history.
 
+On a Mac that stays on, `cd hub && npm run autoupdate:install` has the hub run by itself and keep itself up to date from one branch (`npm run autoupdate:branch -- main` changes which); a commit that does not build or start is put back. See `docs/autoupdate.md`.
+
 It answers this computer only by default. To reach the reader from a phone: `cd hub && npm run start:network` (the same as `HOST=0.0.0.0 ./start.sh`), then on the phone open `http://<this computer's address>:4321/`, follow the page to trust the hub's certificate, and type the pairing code the server printed. **Read `CERTIFICATES.md` first:** it says what installing that certificate means, and what the alternatives are. The computer the hub runs on never needs the certificate: `http://localhost:4321` keeps working there.
 
 ## What the reader does
