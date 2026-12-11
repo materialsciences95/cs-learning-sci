@@ -212,5 +212,12 @@
   "private": true,
   "devDependencies": {
     "playwright-core": "1.56.1"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "npm",
+      "version": ">=12",
+      "onFail": "error"
+    }
   }
 }
