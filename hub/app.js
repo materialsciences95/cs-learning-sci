@@ -30806,7 +30806,7 @@ async function applyChanges() {
   if (!others.length) return;
   // The settings but the tags and the collections, which are redrawn by their own (groupsChanged, collectionsChanged).
   const rest = () => JSON.stringify({ ...config, tags: 0, groups: 0, collections: 0 }), was = rest();
-  if (others.some((f) => f === 'hub.json' || f === config.front || f === 'FRONTPAGE.md')) await loadConfig();
+  if (others.some((f) => f === 'hub.json' || f === '.hub.concepts.json' || f === config.front || f === 'FRONTPAGE.md')) await loadConfig();   // the concepts come with the settings
   // hub.json written by this page itself (the collections or the tags it sent) comes back as a change too, and one
   // made elsewhere may touch only the tags or the collections: neither redraws the pages. Redrawing them threw away
   // what was being done there, a drag along a timeline among them (REVIEW.md 74).

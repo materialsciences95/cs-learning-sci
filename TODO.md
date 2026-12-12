@@ -1,3 +1,35 @@
+## Defined concepts kept by the hub's own server (12 December 2026, asked; `REVIEW.md` 270)
+
+The "gem" commit's concepts saved through `/api/concepts`, which only its Express `server.mjs` served.
+
+- [x] `GET`/`PUT /api/concepts` in `hubd`, `.hub.concepts.json`, cleaned as the reader cleans them; `concepts` in `/api/config` once the file is there (`server-cpp/API.md`, "Defined concepts"); contract checks.
+- [x] Open readers take the settings again when the file changes (`applyChanges`).
+- [ ] Merge two devices' lists by concept (with `updatedAt`) rather than the later list winning whole.
+- [x] Took out the "gem" commit's `server.mjs` (an Express hub with pairing open to any device, unlock granting any lock, plain HTTP on every address), `vendor-shims/` (a stand-in for the engine), `metadata.json` and the root `package.json` (asked): one server, `hubd`; the engine never copied in.
+
+## The trust page: removing the authority, and where the hub's printout is (9 December 2026, asked; `REVIEW.md` 269)
+
+Asked: "directions to uninstall the cert, and checking if the latest instructions and certs are in the terminal console and the trust page, and being dispensed to new devices".
+
+- [x] Checked on a scratch hub: the fingerprint printed at start, the one `/trust` shows and the file a device downloads are the same authority, the one in the state folder now; the certificate presented is for `learner-servr.local` and verifies under it.
+- [x] `/trust` has "Removing it from a device" for every system, says where the printout is when the hub starts by itself (`~/.config/hub-update/server.log`) and gives the `openssl` line for the fingerprint; `CERTIFICATES.md` says the same at its top.
+- [ ] An authority replaced while the hub runs is handed out at once but not presented until a restart. To do in the server: remember the fingerprint printed at start, have `/api/trust` say when the disk's differs, and the page say "restart the hub first". Until then: restart the hub after `cert:new-authority` (under the launch agent: `launchctl kickstart -k gui/$(id -u)/com.cs-learning.hub`, not tried on a Mac).
+- [ ] `CERTIFICATES.md`'s table of where the authority is installed was last filled in on 3 October; which authority the Mac holds now (3 October's wider one, or one made since) is not known from here: `cd hub && npm run suite:check` says.
+- [ ] The removal steps were not tried on any device.
+
+## The hub keeps itself up to date on a Mac that stays on (6 December 2026, asked; `REVIEW.md` 265)
+
+Asked: "If i have it running on a macos computer even when shut, can i have it also pull down updates from the claude/new-system or main branch and update itself, maybe reboot the server if it has to?", then "Claude/new-system for now, though i want it to be easy to switch it to main later once we migrate". The guide is `docs/autoupdate.md`.
+
+- [x] `hub/autoupdate.mjs`: runs the hub (`hub/start.mjs` with the settings' `start`, `--network` to begin with) and looks at one branch every five minutes: fetch, fast-forward, build (`start.mjs build`, then `make hubd` for a true answer), restart only when the built server or `start.mjs`, `package.json` or the lockfile changed; a commit that does not build or whose server does not answer on its port is put back (the last good commit checked out, built, started) and not tried again until the branch moves; the hub ending by itself is started again. Its folder is `~/.config/hub-update` (`HUB_UPDATE_HOME`): settings, state, `update.log`, `server.log`, `build.log`. Never the hub's state folder.
+- [x] It writes over nothing: changed tracked files or local commits stop the updating and are named in the log; only `hub/package-lock.json` (npm's rewrite) is put back by itself.
+- [x] The branch is one setting: `npm run autoupdate:branch -- main` (the running updater looks at once). To begin with `claude/new-system` (`DEFAULTS` in `autoupdate.mjs`): **when the hub migrates to `main`, change that default too**.
+- [x] macOS: `npm run autoupdate:install` (setup, then a launch agent `com.cs-learning.hub` with the installing Terminal's `PATH`, run at login and kept running) and `autoupdate:uninstall`; `autoupdate:status`, `autoupdate:now`; each with its `:win` twin (install and uninstall say they are macOS's).
+- [x] Checked: `npm run test:autoupdate` (32 checks on a stand-in repository and server; in CI, not in `quicktest`: about 15 s); and on Linux with the real `hubd` on a scratch remote and checkout (set up, a page change with no restart, a server change rebuilt and restarted, a `hub.cpp` that does not compile put back with the same process answering throughout).
+- [ ] **Not seen on a Mac at all**: launchd has never loaded the agent; the `pmset` advice is from Apple's documentation. The first install is the first look.
+- [ ] The updater's own file changing under launchd (it ends, launchd starts the new one, which puts the commit back if the hub does not come up: `pending`) is written and has not run. A new `autoupdate.mjs` that Node can read but that misbehaves is not caught: nothing puts that back.
+- [ ] Not tried on Windows (there it stops the hub for the build). No systemd unit for a Raspberry Pi.
+- [ ] An `npm install` that fails while an older engine is installed is not seen as a failure (`start.mjs` goes on, as it does at every start).
 ## The sides changed over: the notes on the left, the file list on the right (8 December 2026, asked; `REVIEW.md` 267)
 
 Asked: "In theme settings allow switching the orientation so that the notes panel opens on the left instead, and the file list if its open comes on the right".
@@ -988,6 +1020,18 @@ Asked: "fix this One known gap remains: a tag sent by a script or an old page st
 - [ ] Not run in full after it: the browser suite, `test:offline`; not measured on the small profile with a tag far past 2000 things; not built on Windows; not seen on the iPhone.
 
 # Hub — to do
+
+## "Another computer answers to the hub's name", said on the hub's own Mac (9 December 2026, reported; `REVIEW.md` 268)
+
+Reported: the hub's computer printing that another computer on the network answers to `learner-servr.local`, with no other computer doing so; a computer being added had been erased without unpairing. The pairing has nothing to do with the name. The hub took every refusal by Bonjour for another computer; Bonjour also refuses when the Mac itself holds the name (it is named `learner-servr`, or another program on it announces the name: at once since macOS 14), when the hub's own records are replaced at a change of address, and, up to macOS 12, when Wi-Fi and a cable are on one network.
+
+- [x] `server-cpp/src/bonjour.hpp`: the macOS half of `sys::announce`, moved out of `platform.hpp` (which includes it on macOS only and passes `lan_addresses` and every IPv4 address of the machine). After a refusal it asks Bonjour who answers to the name (on the network, and on this machine alone), and says "this computer answers to the name already… no other computer has the name", with what to do if the machine is not itself named so (`pgrep -lf dns-sd`: `REVIEW.md` 211), when every address is the machine's own, "another computer" with the address when one is not, and nothing at a first refusal with nobody answering (asked again after three seconds; "another computer" at a second refusal).
+- [x] On `main` first (pull request 140, merged there 9 December though meant for `claude/new-system`), then brought here with 211's words kept; `main`'s copy still says "nothing to fix" without them.
+- [x] `make announce` in `server-cpp/`: `test/announce.cpp` against a scripted Bonjour (`test/fake/dns_sd.h`), 20 checks. In CI beside the server's tests.
+- [x] `server-cpp/API.md` ("One name on the network"), `REVIEW.md` 268.
+- [ ] Not built or run on a Mac (CI is Linux): on the hub's Mac, `cd server-cpp && make`, restart the hub, and read the `name:` line. What a real Bonjour answers to the two questions is read from its source only.
+- [ ] Not known: which case the reporting Mac had. The likeliest, by 211 (24 November): a `dns-sd -P` left by a Time and Money that quit; `pgrep -lf dns-sd` says. On it: `scutil --get LocalHostName` (is it `learner-servr`?), `dns-sd -G v4 learner-servr.local` (whose address answers?), `sw_vers` (macOS 14 or later?).
+- [ ] The Windows half: a conflict is still "Windows error N", with no retry (117).
 
 ## Writings joined to the hub: linked documents, a highlight's lines, the job app's pieces by choice (24 November 2026, asked; `REVIEW.md` 198)
 

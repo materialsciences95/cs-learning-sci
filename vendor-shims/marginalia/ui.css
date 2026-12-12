@@ -1,3 +1,0 @@
-.mg-overlay { position: absolute; inset: 0; pointer-events: none; }
-::highlight(mg-found) { background: rgba(251, 238, 176, 0.75); color: #1d1b16; }
-::highlight(mg-found-current) { background: var(--accent, #8c2f1b); color: #fff; }

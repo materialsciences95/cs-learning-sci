@@ -1,5 +1,14 @@
 # The hub's certificate authority
 
+## Is a new device given the current one? Removing it — 9 December 2026
+
+Nothing in `~/.config/hub` or on any device was touched; only the `/trust` page's words changed (`REVIEW.md` 269).
+
+- **What a device is given is what the state folder holds now.** The fingerprint printed at start, the one `/trust` shows and the file `/hub-ca.crt` all come from `ca.pem`, read at each request (checked on a scratch hub: one fingerprint in all three, the download the same bytes, the chain presented verifying under it for `learner-servr.local`).
+- **The one way they part:** the authority replaced while the hub runs (`npm run cert:new-authority` beside a hub the launch agent keeps up). `/trust` hands the new one out at once; the hub presents the old chain until it is restarted. Restart it after replacing the authority, before any device installs anything.
+- **Where the printout is.** A hub started in a Terminal prints there. One the launch agent runs (`npm run autoupdate:install`) prints into `~/.config/hub-update/server.log`: `grep -A1 "SHA-256" ~/.config/hub-update/server.log | tail -1`. At any time: `openssl x509 -in ~/.config/hub/ca.pem -noout -fingerprint -sha256`, or `cd hub && npm run suite:check`.
+- **Removing it from a device** is on `/trust` now, for each system, and under "Each system: check, remove, install" below. A device that was erased has nothing to remove, but it is still paired: remove it under Settings → devices… on a paired device, then set it up as a new one.
+
 ## A name and a certificate for each computer — 10 November 2026
 
 Changed in the code (branch `claude/adoring-fermat-qtxbx5`); nothing in `~/.config/hub` was touched, and nothing on any device.

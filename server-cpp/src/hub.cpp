@@ -4546,6 +4546,147 @@ static void coll_revs(const cJSON *stored, cJSON *clean, double rev) {
   }
 }
 
+// Defined concepts (the reader's glossary: a concept, its aliases and how it relates to others), kept whole in
+// .hub.concepts.json beside hub.json, the file before in .hub.concepts.prev.json. Every list is cleaned the same as the
+// reader's validConcepts: known fields only, each within bounds, at most 2000 concepts (40 aliases, 80 relationships each),
+// so the file stays under about 4 MB at worst and is read whole only on GET /api/config and /api/concepts.
+static string concepts_file() { return ROOT + "/.hub.concepts.json"; }
+// A term as typed: control characters made spaces, runs of space made one, trimmed, at most 200 characters.
+// The start of a UTF-8 text cut to at most `chars` characters or `bytes` bytes, never inside a character.
+static string utf8_head(const string &s, size_t chars, size_t bytes) {
+  size_t n = 0, i = 0;
+  for (; i < s.size() && i < bytes; i++) if ((static_cast<unsigned char>(s[i]) & 0xC0) != 0x80 && n++ == chars) break;
+  if (i >= s.size()) return s;
+  while (i > 0 && (static_cast<unsigned char>(s[i]) & 0xC0) == 0x80) i--;
+  return s.substr(0, i);
+}
+static string concept_term(const cJSON *v) {
+  if (!cJSON_IsString(v)) return "";
+  string out;
+  bool gap = false;
+  for (const char *s = v->valuestring; *s; s++) {
+    const unsigned char c = static_cast<unsigned char>(*s);
+    if (c < 0x20 || c == 0x7f || c == ' ') { gap = true; continue; }
+    if (gap && !out.empty()) out += ' ';
+    gap = false;
+    out += static_cast<char>(c);
+  }
+  out = utf8_head(out, 200, 800);
+  while (!out.empty() && out.back() == ' ') out.pop_back();
+  return out;
+}
+static string concept_id(const cJSON *v) {
+  if (!cJSON_IsString(v)) return "";
+  const string s = trim(v->valuestring);
+  if (s.empty() || s.size() > 40) return "";
+  for (char ch : s) if (!std::isalnum(static_cast<unsigned char>(ch)) && ch != '_' && ch != '-') return "";
+  return s;
+}
+static bool one_of(const string &s, std::initializer_list<const char *> list) {
+  for (const char *x : list) if (s == x) return true;
+  return false;
+}
+static cJSON *clean_concepts(const cJSON *list) {
+  cJSON *out = cJSON_CreateArray();
+  if (!cJSON_IsArray(list)) return out;
+  std::set<string> seen;
+  int count = 0;
+  const string now = now_iso();
+  const cJSON *raw;
+  cJSON_ArrayForEach(raw, list) {
+    if (!cJSON_IsObject(raw)) continue;
+    const string id = concept_id(cJSON_GetObjectItemCaseSensitive(raw, "id"));
+    const string title = concept_term(cJSON_GetObjectItemCaseSensitive(raw, "title"));
+    if (id.empty() || title.empty() || !seen.insert(id).second) continue;
+    cJSON *c = cJSON_CreateObject();
+    cJSON_AddStringToObject(c, "id", id.c_str());
+    cJSON_AddStringToObject(c, "title", title.c_str());
+    cJSON *aliases = cJSON_AddArrayToObject(c, "aliases");
+    std::set<string> aseen;
+    int an = 0;
+    const cJSON *a;
+    cJSON_ArrayForEach(a, cJSON_GetObjectItemCaseSensitive(raw, "aliases")) {
+      if (an >= 40) break;
+      const bool obj = cJSON_IsObject(a);
+      const string text = concept_term(obj ? cJSON_GetObjectItemCaseSensitive(a, "text") : a);
+      if (text.empty()) continue;
+      string mode = obj ? str_of(a, "mode") : "";
+      if (!one_of(mode, {"whole-term", "literal", "contextual"})) mode = "whole-term";
+      const cJSON *cs = obj ? cJSON_GetObjectItemCaseSensitive(a, "caseSensitive") : nullptr;
+      const bool sensitive = cs && !cJSON_IsNull(cs) ? cJSON_IsTrue(cs) || (cJSON_IsNumber(cs) && cs->valuedouble != 0) || (cJSON_IsString(cs) && *cs->valuestring) || cJSON_IsObject(cs) || cJSON_IsArray(cs) : mode != "whole-term";
+      string language;
+      for (char ch : obj ? str_of(a, "language") : string()) {
+        const char l = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (std::isalnum(static_cast<unsigned char>(l)) || l == '_' || l == '+' || l == '#' || l == '-') language += l;
+      }
+      if (language.size() > 24) language.resize(24);
+      string role = obj ? str_of(a, "syntaxRole") : "";
+      if (!one_of(role, {"", "address-of", "reference-declarator", "bitwise-and", "pointer-declarator", "dereference", "multiply"})) role = "";
+      string folded = text;
+      if (!sensitive) for (char &ch : folded) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+      if (!aseen.insert(mode + "|" + folded + "|" + role + "|" + language).second) continue;
+      cJSON *x = cJSON_CreateObject();
+      cJSON_AddStringToObject(x, "text", text.c_str());
+      cJSON_AddStringToObject(x, "mode", mode.c_str());
+      cJSON_AddBoolToObject(x, "caseSensitive", sensitive);
+      cJSON_AddStringToObject(x, "language", language.c_str());
+      cJSON_AddStringToObject(x, "syntaxRole", role.c_str());
+      cJSON_AddItemToArray(aliases, x);
+      an++;
+    }
+    if (!an) {
+      cJSON *x = cJSON_CreateObject();
+      cJSON_AddStringToObject(x, "text", title.c_str());
+      cJSON_AddStringToObject(x, "mode", "whole-term");
+      cJSON_AddBoolToObject(x, "caseSensitive", false);
+      cJSON_AddStringToObject(x, "language", "");
+      cJSON_AddStringToObject(x, "syntaxRole", "");
+      cJSON_AddItemToArray(aliases, x);
+    }
+    const string summary = utf8_head(str_of(raw, "summary"), 20000, 80000);
+    cJSON_AddStringToObject(c, "summary", summary.c_str());
+    cJSON *rels = cJSON_AddArrayToObject(c, "relationships");
+    std::set<string> rseen;
+    int rn = 0;
+    const cJSON *r;
+    cJSON_ArrayForEach(r, cJSON_GetObjectItemCaseSensitive(raw, "relationships")) {
+      if (rn >= 80) break;
+      if (!cJSON_IsObject(r)) continue;
+      const string to = concept_id(cJSON_GetObjectItemCaseSensitive(r, "toId"));
+      string kind = str_of(r, "kind");
+      if (!one_of(kind, {"related", "contrasts", "broader", "narrower"})) kind = "related";
+      if (to.empty() || to == id || !rseen.insert(to + "|" + kind).second) continue;
+      cJSON *x = cJSON_CreateObject();
+      cJSON_AddStringToObject(x, "toId", to.c_str());
+      cJSON_AddStringToObject(x, "kind", kind.c_str());
+      cJSON_AddItemToArray(rels, x);
+      rn++;
+    }
+    const cJSON *sup = cJSON_GetObjectItemCaseSensitive(raw, "suppressed");   // as the reader's !!value
+    cJSON_AddBoolToObject(c, "suppressed", cJSON_IsTrue(sup) || (cJSON_IsNumber(sup) && sup->valuedouble != 0) || (cJSON_IsString(sup) && *sup->valuestring) || cJSON_IsObject(sup) || cJSON_IsArray(sup));
+    for (const char *k : {"createdAt", "updatedAt"}) {
+      string t = str_of(raw, k);
+      if (t.size() > 40) t.resize(40);
+      for (char &ch : t) if (static_cast<unsigned char>(ch) < 0x20 || static_cast<unsigned char>(ch) >= 0x7f) ch = '?';
+      cJSON_AddStringToObject(c, k, t.empty() ? now.c_str() : t.c_str());
+    }
+    cJSON_AddItemToArray(out, c);
+    if (++count >= 2000) break;
+  }
+  return out;
+}
+// The concepts kept, or nullptr when there is no file yet (a reader then keeps its own list: see config_response).
+// `intact` is false when the file is there and cannot be read as a list: it is left as it is, never written over.
+static cJSON *read_concepts(bool &intact) {
+  intact = true;
+  if (!is_file(concepts_file())) return nullptr;
+  string text;
+  Json parsed(read_file(concepts_file(), text) ? cJSON_Parse(text.c_str()) : nullptr);
+  if (!cJSON_IsArray(parsed.p)) { intact = false; return nullptr; }
+  return clean_concepts(parsed.p);
+}
+static std::mutex concepts_lock;
+
 // The body of a JSON request, or the status to refuse it with.
 static int json_body(http::Request &req, string &body) { return req.read_body(body, MAX_JSON); }
 // The settings as the page sees them (read_config), with the tags from their own file copied in a line at a time
@@ -4555,6 +4696,8 @@ static int json_body(http::Request &req, string &body) { return req.read_body(bo
 // shows it locked and nothing in it is named.
 static http::Response config_response(const string &device, int status = 200) {
   Json cfg(read_config());
+  // The concepts go only once the file is there: a reader with none from the hub keeps the list it has on the device.
+  { bool intact; if (cJSON *c = read_concepts(intact)) cJSON_AddItemToObject(cfg.p, "concepts", c); }
   // A collection locked for this device goes with its name and nothing it holds, as a locked tag does.
   if (std::shared_ptr<const LockSet> lockset = locks_now(); !lockset->rules.empty()) {
     for (size_t i : closed_for(*lockset, device)) {
@@ -5613,6 +5756,26 @@ static http::Response answer(http::Request &req) {
     if (changed) tell_clients("event: affirmations\ndata: {}\n\n");
     Json out(affirmations_json(items, removed));
     return json_response(out.p);
+  }
+
+  // Defined concepts: the whole list, or one sent in its place, cleaned, answered with the list as kept. The file before
+  // is kept beside it (.hub.concepts.prev.json); one that cannot be read is left as it is and said, never written over.
+  if (p == "/api/concepts" && (m == "GET" || m == "PUT")) {
+    std::lock_guard<std::mutex> g(concepts_lock);
+    bool intact;
+    Json kept(read_concepts(intact));
+    if (!intact) return damaged_error("the concepts' file (.hub.concepts.json)");
+    if (m == "GET") { if (!kept.p) kept.p = cJSON_CreateArray(); return json_response(kept.p); }
+    string text;
+    if (int bad = json_body(req, text)) return body_error(bad);
+    Json body(cJSON_Parse(text.c_str()));
+    const cJSON *list = cJSON_IsArray(body.p) ? body.p : cJSON_IsObject(body.p) ? cJSON_GetObjectItemCaseSensitive(body.p, "concepts") : nullptr;
+    if (!cJSON_IsArray(list)) return http::error(400, "concepts array required");
+    Json clean(clean_concepts(list));
+    if (kept.p && !write_json(ROOT + "/.hub.concepts.prev.json", kept.p)) return http::error(500, "could not save");
+    if (!write_json(concepts_file(), clean.p)) return http::error(500, "could not save");
+    announce(".hub.concepts.json");
+    return json_response(clean.p);
   }
 
   // A damaged settings file is not papered over with defaults: those would drop the folder locks.

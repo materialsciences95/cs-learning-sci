@@ -39,7 +39,7 @@ endif
 hubd$(EXE) build/hubd-own$(EXE): build/hub.o build/cJSON.o $(EXTRA)
 	$(CXX) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-build/hub.o: src/hub.cpp src/http.hpp src/fs.hpp src/secure.hpp src/platform.hpp $(ENGINE)/marginalia-anchor.hpp src/engine.hpp src/zip.hpp src/epub.hpp src/docx.hpp src/links.hpp vendor/cJSON.h | build
+build/hub.o: src/hub.cpp src/http.hpp src/fs.hpp src/secure.hpp src/platform.hpp src/bonjour.hpp $(ENGINE)/marginalia-anchor.hpp src/engine.hpp src/zip.hpp src/epub.hpp src/docx.hpp src/links.hpp vendor/cJSON.h | build
 	$(CXX) $(CXXFLAGS) -c -o $@ src/hub.cpp
 
 build/cJSON.o: vendor/cJSON.c vendor/cJSON.h | build
@@ -74,6 +74,14 @@ units: build/anchors$(EXE) build/engine-files$(EXE)
 	./build/anchors$(EXE)
 	./build/engine-files$(EXE)
 
+# The hub's name on the network, macOS half (src/bonjour.hpp), against a scripted Bonjour (test/fake/dns_sd.h): what
+# is said for each thing Bonjour can answer. It needs a compiler and POSIX sockets, nothing else, and takes about 12
+# seconds (it waits out rounds); not on Windows, whose half is another.
+build/announce: test/announce.cpp test/fake/dns_sd.h src/bonjour.hpp | build
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Itest/fake -pthread -o $@ test/announce.cpp
+announce: build/announce
+	./build/announce
+
 # A build that reports memory errors and undefined behaviour as they happen.
 check: CXXFLAGS += -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer
 check: CFLAGS += -g -O1 -fsanitize=address,undefined
@@ -96,4 +104,4 @@ test-own: build/hubd-own$(EXE) units
 clean:
 	find build -mindepth 1 -maxdepth 1 ! -name 'mbedtls*' -exec rm -rf {} + 2>/dev/null; rm -f hubd hubd.exe   # build/mbedtls, if made, stays
 
-.PHONY: check test test-own units memory clean mbedtls
+.PHONY: check test test-own units announce memory clean mbedtls

@@ -31,4 +31,4 @@ fetch('/api/trust').then((r) => r.json()).then((t) => {
 
 const ua = navigator.userAgent;
 const os = /iPhone|iPad|iPod/.test(ua) || (/Mac/.test(ua) && navigator.maxTouchPoints > 1) ? 'ios' : /Android/.test(ua) ? 'android' : /Mac/.test(ua) ? 'mac' : /Windows/.test(ua) ? 'windows' : 'linux';
-document.querySelector(`details[data-os="${os}"]`)?.setAttribute('open', '');
+document.querySelector(`#steps details[data-os="${os}"]`)?.setAttribute('open', '');   // the removal steps stay shut until asked for
