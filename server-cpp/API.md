@@ -211,6 +211,16 @@ so merging is the same in any order and any number of times (`SUITE.html`, "Sync
 
 Who may: as for any route, a paired device, or this computer's own requests (`127.0.0.1`, no `Origin`), which is how the job app's companion and Time and Money's desktop app reach it with no pairing (unless the hub was started with `--pair-local`; they then say so).
 
+## Defined concepts
+
+The reader's glossary (12 December 2026; `REVIEW.md` 270): concepts a "definition" highlight or "+ New concept" makes, marked where their words are met (`hub/js/terms.js`; `loadConceptsFromConfig`, `saveConcepts` in `app.js`). Kept whole in `.hub.concepts.json` beside `hub.json` (hidden, never listed), the file before kept as `.hub.concepts.prev.json`.
+
+`GET /api/concepts` → the list, `[]` when there is no file.
+
+`PUT /api/concepts` with the list, or `{ "concepts": [ … ] }` → the list as kept, which is what was sent cleaned: `[{ "id", "title", "aliases": [{ "text", "mode", "caseSensitive", "language", "syntaxRole" }], "summary", "relationships": [{ "toId", "kind" }], "suppressed", "createdAt", "updatedAt" }]`. Known fields only: `id` 1–40 of `A–Z a–z 0–9 _ -`, the first of an `id` kept; `title` and an alias's `text` with control characters made spaces, spaces run together, trimmed, at most 200 characters (none: left out); `mode` `whole-term` (unknown ones too), `literal` or `contextual`; `caseSensitive` as sent, else true but for `whole-term`; `language` lower case, `a–z 0–9 _ + # -`, at most 24; `syntaxRole` one of `address-of`, `reference-declarator`, `bitwise-and`, `pointer-declarator`, `dereference`, `multiply` or empty; aliases the same once (`mode`, the text folded unless case-sensitive, role, language) at most 40, the title alone when none; `summary` at most 20,000 characters; `relationships` to another valid `id`, `kind` `related` (unknown ones too), `contrasts`, `broader` or `narrower`, each pair once, at most 80; at most 2000 concepts; times as sent (at most 40 characters), else now. 400 `concepts array required` for anything else; a file that cannot be read is left as it is (500, damaged). A change is announced as `{ "file": ".hub.concepts.json" }`, and open readers take the settings again.
+
+`GET /api/config` carries `"concepts"` only once the file is there: a reader with none from the hub keeps the list on its device and sends it with its next change. The whole list goes in place of the hub's (as the reader's own `server.mjs` did): two devices changing concepts while apart keep the later list, not both.
+
 ## Notes and highlights
 
 Stored in `notes/notes.json`. Before each write, what the file held is kept beside it under hidden names: `notes/.notes.prev.json` (the version just before) and `notes/.notes.<day>.json` (the first version of each of the last seven days). `hub.json` likewise keeps `.hub.prev.json`. None of them is listed or served; to undo a change that went wrong, copy one back.

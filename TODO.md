@@ -1,3 +1,12 @@
+## Defined concepts kept by the hub's own server (12 December 2026, asked; `REVIEW.md` 270)
+
+The "gem" commit's concepts saved through `/api/concepts`, which only its Express `server.mjs` served.
+
+- [x] `GET`/`PUT /api/concepts` in `hubd`, `.hub.concepts.json`, cleaned as the reader cleans them; `concepts` in `/api/config` once the file is there (`server-cpp/API.md`, "Defined concepts"); contract checks.
+- [x] Open readers take the settings again when the file changes (`applyChanges`).
+- [ ] Merge two devices' lists by concept (with `updatedAt`) rather than the later list winning whole.
+- [ ] Decide what becomes of `server.mjs` and `vendor-shims/` (the hub's rules: one server, `hubd`; the engine never copied in).
+
 ## The trust page: removing the authority, and where the hub's printout is (9 December 2026, asked; `REVIEW.md` 269)
 
 Asked: "directions to uninstall the cert, and checking if the latest instructions and certs are in the terminal console and the trust page, and being dispensed to new devices".
