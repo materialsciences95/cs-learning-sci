@@ -5,7 +5,7 @@ The "gem" commit's concepts saved through `/api/concepts`, which only its Expres
 - [x] `GET`/`PUT /api/concepts` in `hubd`, `.hub.concepts.json`, cleaned as the reader cleans them; `concepts` in `/api/config` once the file is there (`server-cpp/API.md`, "Defined concepts"); contract checks.
 - [x] Open readers take the settings again when the file changes (`applyChanges`).
 - [ ] Merge two devices' lists by concept (with `updatedAt`) rather than the later list winning whole.
-- [ ] Decide what becomes of `server.mjs` and `vendor-shims/` (the hub's rules: one server, `hubd`; the engine never copied in).
+- [x] Took out the "gem" commit's `server.mjs` (an Express hub with pairing open to any device, unlock granting any lock, plain HTTP on every address), `vendor-shims/` (a stand-in for the engine), `metadata.json` and the root `package.json` (asked): one server, `hubd`; the engine never copied in.
 
 ## The trust page: removing the authority, and where the hub's printout is (9 December 2026, asked; `REVIEW.md` 269)
 
