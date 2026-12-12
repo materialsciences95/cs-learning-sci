@@ -24,7 +24,8 @@ import { liftPictures, placeOf, pictureBytes, sizeOf as pictureSize } from './js
 import { audioArt, markdownPage, htmlPage, codePage, drawPage, validOff, mergeOff, validPicks, mergePicks, pickOne, randomOrder } from './js/thumbs.js';
 import { bringCollections, collChangesOf, renameAsks, addAsks, askKey, keptBoth } from './js/sync.js';
 import { validCollections, newId as newCollectionId, merge as mergeCollections, tree as collectionTree, chain as collectionChain, below as collectionsBelow, membersOf, filedTops, targetKind, targetPath as targetPathAsGiven, collPath, isCollPath, collIdOf, isGroup, groupMembers, translate as translateCollection, placeIn as placeInGroup, cleanTags } from './js/collections.js';
-import { asTag, innerFolders, mostlySound, innerTag, freeFolder, existingTag, folderTargets, mergedTargets, worthAsking } from './js/uploads.js';
+import { asTag, innerFolders, mostlySound, innerTag, freeFolder, existingTag, folderTargets, mergedTargets, worthAsking, isStructuredDocs, buildStructureFrontpage } from './js/uploads.js';
+import { DEFINITION, DEFINITION_BLUE, DEFAULT_HIGHLIGHTS, MATCH_MODES, RELATION_KINDS, SYNTAX_ROLES, ROLE_LABELS, RELATION_LABELS, RECIPROCAL_RELATION, withDefinition, cleanTerm, termKey, newConceptId, isSymbolTerm, defaultMatchMode, wordsOf, termFrom, guessTerm, cleanAlias, validConcepts, buildMatcher, findTermMatches, termColours, conceptToMarkdown } from './js/terms.js';
 import { moveReport, reviewed, moveWrites, withTags, locksDue, lockedAway, STARTER_TAG, INNER_TICKED_MOST, SKIP_TOPS } from './js/moveover.js';
 import { validDraft, keepable as orgKeepable, draftCount as orgCount, addTags, dropTags, setFields, renameInDraft, through as orgThrough, newCollection, addToNew, sayAlike, markRemove, keepOne, matchSet, pickLines, keepHash, hashFresh, rowOf, rowSets, filterRows, byTermsHeld, sortRows, sameSize, setNames, keepPattern, exactSets, keeperOf, planApply, tagsAfter, collectionsOf, editCollection, collectionsEdited, changeLines, dropChange, forgetPath, afterApply, topOf, overLimits, SELECTED_MOST, PATHS_MOST, COLLS_MOST } from './js/organize.js';
 import { CODEC_FIELD, audioMeta, detailsOf, applyEdit, cleanField, shared as sharedDetails, SEVERAL, FIELDS, NUMBER_FIELDS, FIELD_MOST, EDITS_AT_ONCE, albumsOf, trackOrder, STUDIO, studioPanels, valueOf, NAME_FIELD, LENGTH_FIELD } from './js/meta.js';
@@ -195,6 +196,30 @@ function withoutFront(md) {
   }
   return md;   // never closed: a rule, then the document
 }
+// Parse simple key/value YAML front matter (e.g. from ig-rb-ext-2 auto-save) for display as a quiet metadata line.
+function parseFront(md) {
+  if (!/^[ \t]*---[ \t]*\r?\n/.test(md)) return null;
+  const start = md.indexOf('\n') + 1;
+  let close = -1;
+  for (let at = start; at > 0 && at < md.length && at < 65536;) {
+    let end = md.indexOf('\n', at);
+    if (end < 0) end = md.length;
+    const line = md.slice(at, end).trim();
+    if (line === '---' || line === '...') { close = at; break; }
+    at = end + 1;
+  }
+  if (close < 0) return null;
+  const meta = {};
+  for (const raw of md.slice(start, close).split(/\r?\n/)) {
+    const m = /^([A-Za-z0-9_-]{1,40})\s*:\s*(.*)$/.exec(raw.trim());
+    if (!m) continue;
+    const k = m[1].toLowerCase();
+    let v = m[2].trim();
+    if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+    if (v) meta[k] = v;
+  }
+  return Object.keys(meta).length ? meta : null;
+}
 function safeHtml(markdown, { html = false } = {}) {   // `html`: the text is HTML already (a Word document's), not markdown
   const box = document.createElement('template');
   // `[words](ann:<id>)`, a link to a note by its id (a piece published from Writings cites so), as a note's text is
@@ -223,7 +248,7 @@ function shortPath(where) {
 const pathLabel = (where) => { const e = el('small', '', shortPath(where)); if (shortPath(where) !== where) e.title = where; return e; };
 // Run at most once per frame, however often it is asked for (scrolling asks constantly).
 const perFrame = (fn) => { let waiting = false; return () => { if (waiting) return; waiting = true; requestAnimationFrame(() => { waiting = false; fn(); }); }; };
-const isHtml = (path) => /\.x?html?$/.test(path);   // .xhtml: a page of a book
+const isHtml = (path) => /\.x?html?$/i.test(path);   // .xhtml: a page of a book
 // A page (and a book's page) is shown in a frame sandboxed without scripts, so that its own never run. WebKit (every
 // browser on an iPhone or iPad) then also skips the listeners the reader adds to that frame from outside: it calls a
 // listener on a frame's document only if that frame may run scripts (its JSEventListener::handleEvent). Selecting,
@@ -264,11 +289,38 @@ const folderOf = (path) => path.split('/').slice(0, -1).join('/');
 const musicOf = (folder) => folder + '/:music';   // the path of a folder's music page: no file is named so
 const rawUrl = (path) => '/raw/' + path.split('/').map(encodeURIComponent).join('/');
 const activeDoc = () => state.panes[state.active]?.active || null;
-const types = () => config.highlights || [];
+const types = () => withDefinition(config.highlights);
 const typeOf = (id) => types().find((t) => t.id === id) || types()[0];
 const curType = () => typeOf(store.get('hlType'));   // the colour in use until changed
 const hlNote = () => notes.find((n) => n.id === activeHl) || null;
-const resolve = (base, rel) => decodeURIComponent(new URL(rel, 'http://x/' + base).pathname.slice(1));
+function resolve(base, rel) {
+  try {
+    const encBase = String(base || '').split('/').map((s) => encodeURIComponent(s)).join('/');
+    const raw = new URL(rel, 'http://x/' + encBase).pathname.slice(1);
+    try { return decodeURIComponent(raw); } catch { return raw; }
+  } catch {
+    return String(rel || '').replace(/^\/+/, '');
+  }
+}
+// Resolve a relative document link with case-insensitive and .md/.html sibling fallbacks (supports ig-rb-ext-2 exports).
+function resolveDocLink(base, file) {
+  const exact = resolve(base, file);
+  if (docOf(exact)) return exact;
+  const low = exact.toLowerCase();
+  for (const d of docs) if (d.path.toLowerCase() === low) return d.path;
+  if (/\.html?$/i.test(exact)) {
+    const asMd = exact.replace(/\.html?$/i, '.md');
+    if (docOf(asMd)) return asMd;
+    const asMdLow = asMd.toLowerCase();
+    for (const d of docs) if (d.path.toLowerCase() === asMdLow) return d.path;
+  } else if (/\.md$/i.test(exact)) {
+    const asHtml = exact.replace(/\.md$/i, '.html');
+    if (docOf(asHtml)) return asHtml;
+    const asHtmlLow = asHtml.toLowerCase();
+    for (const d of docs) if (d.path.toLowerCase() === asHtmlLow) return d.path;
+  }
+  return exact;
+}
 
 // ---- the look, kept on the server as well ----------------------------------
 // The theme, the typeface and the reading settings are this device's own, kept in the browser. They are also sent
@@ -447,30 +499,66 @@ const dressBooks = () => { paintPlainBtn(); views.forEach((v) => { paintPlain(v)
 // the strip under the note box is the page's too; high contrast is laid over it as over any part with a theme of its
 // own; Your colour's cloth leaves it out (drapeRegion); a book's page takes its colours by the probe in dressBook.
 let plainReady = false;   // `view` is made after the first theme is set (setTheme runs dressBooks before it)
-const plainOf = (v) => (v?.plain && !view.pages ? (view.plainNight ?? themeIsDark(v.body.parentElement)) ? 'page-night' : 'page-light' : '');
+const deviceDark = matchMedia('(prefers-color-scheme: dark)');
+const plainNightNow = (host = $('work')) => (view.plainNight != null ? !!view.plainNight : (deviceDark.matches || themeIsDark(host)));
+const plainOf = (v) => (v?.plain && !view.pages ? (plainNightNow(v.body.parentElement) ? 'page-night' : 'page-light') : '');
 function paintPlain(v) {
   if (!plainReady || !v?.body) return;
   const t = plainOf(v), was = v.body.dataset.theme || '';
   if (!t && !was) return;
   if (t) v.body.dataset.theme = t; else delete v.body.dataset.theme;
+  if (t === 'page-night') {
+    const host = v.body.parentElement || document.documentElement;
+    const cs = getComputedStyle(host);
+    const outerPaper = cs.getPropertyValue('--paper').trim() || '#1e2126';
+    const outerAccent = cs.getPropertyValue('--accent').trim() || '#84b6f0';
+    const outerDark = themeIsDark(host);
+    v.body.style.setProperty('--page-tint', outerDark ? outerPaper : outerAccent);
+    v.body.style.setProperty('--page-tint-mix', outerDark ? '74%' : '12%');
+    v.body.style.setProperty('--page-canvas-mix', outerDark ? '62%' : '9%');
+    v.body.style.setProperty('--page-accent', outerAccent);
+    v.body.style.removeProperty('--page-light-canvas');
+  } else if (t === 'page-light') {
+    const host = v.body.parentElement || document.documentElement;
+    const cs = getComputedStyle(host);
+    const outerPaper = cs.getPropertyValue('--paper').trim() || '#eef0f4';
+    const outerDark = themeIsDark(host);
+    v.body.style.setProperty('--page-light-canvas', outerDark ? '#eaedf2' : outerPaper);
+    v.body.style.removeProperty('--page-tint');
+    v.body.style.removeProperty('--page-tint-mix');
+    v.body.style.removeProperty('--page-canvas-mix');
+    v.body.style.removeProperty('--page-accent');
+  } else {
+    for (const k of ['--page-tint', '--page-tint-mix', '--page-canvas-mix', '--page-light-canvas', '--page-accent']) v.body.style.removeProperty(k);
+  }
   for (const k of HC_SET) v.body.style.removeProperty('--' + k);
   if (t) hcDress(v.body);   // high contrast over it, or its values taken off
   if (t !== was) queueMicrotask(drapeFrame);   // the cloth cut away over it, or laid back
 }
-// The switch beside "pages in theme", "night pages": there only while that is off, ticked while the plain pages are night.
+// The switch beside "pages in theme": cycles Auto (follows device light/dark mode) -> Dark (on-theme) -> Light (white).
 function paintPlainBtn() {
   const b = document.getElementById('plainToggle');
   if (!b || !plainReady) return;
-  const night = view.plainNight ?? themeIsDark($('work'));
+  const mode = view.plainNight;
+  const night = plainNightNow($('work'));
   b.hidden = view.pages;
-  b.setAttribute('aria-pressed', night);
+  b.textContent = mode == null ? `document: auto (${night ? 'dark' : 'light'})` : mode ? 'document: dark' : 'document: light';
+  b.title = mode == null
+    ? 'Document canvas follows your device light/dark mode (white in light mode, darker on-theme in dark mode). Press to lock dark or light.'
+    : mode
+      ? 'Document canvas locked to a darker on-theme surface. Press for light (white), or again for auto.'
+      : 'Document canvas locked to light/white paper. Press to follow device light/dark mode again.';
+  b.setAttribute('aria-pressed', String(mode === true || (mode == null && night)));
 }
 const plainFront = () => !!plainOf(views[state.active]);   // the pane in use shows a plain page (◐ turns it, not the reader)
 function setPlainNight(night) {
-  view.plainNight = night;
+  if (night == null) delete view.plainNight; else view.plainNight = !!night;
   applyView();
   themePainted?.();
 }
+deviceDark.addEventListener('change', () => {
+  if (plainReady && !view.pages && view.plainNight == null) { dressBooks(); themePainted?.(); }
+});
 
 // Gauntlet pages (3 November 2026): the modules of the Gauntlet workbook (klyle-11/gauntlet-html-reader), either as
 // its site writes them (`assets/app.css`, `assets/dots.css` and a script beside them) or as its "Export HTML" saves
@@ -887,7 +975,15 @@ function paintOwn() {
   list.replaceChildren(new Option(`kept ripples (${ownRipples.length})…`, ''), ...ownRipples.map((r) => new Option(when(r.at) + (r.seed === ownHow.keep ? ' · in use' : ''), String(r.seed))), ...(inList ? [new Option('forget the one in use', 'forget')] : []));
   list.value = inList ? String(ownHow.keep) : '';
   $('ownSays').textContent = t.lifted ? `Text does not read well enough on ${t.hex}, so the paper moves around ${t.base}, the nearest colour it does.` : '';
-  for (const sw of document.querySelectorAll('.lookList [data-value="custom"] .lookSw')) Object.assign(sw.style, { background: t.base, color: t.tokens.ink, borderColor: t.tokens.accent });
+  for (const sw of document.querySelectorAll('.lookList [data-value="custom"] .lookSw')) {
+    sw.style.borderColor = t.tokens.accent;
+    const r = sw.querySelector('.swRail'), m = sw.querySelector('.swMid'), g = sw.querySelector('.swMargin'), dots = sw.querySelectorAll('.swDot');
+    if (r) r.style.background = `color-mix(in srgb, ${t.base} 92%, ${t.tokens.accent} 8%)`;
+    if (m) Object.assign(m.style, { background: t.base, color: t.tokens.ink });
+    if (g) g.style.background = `color-mix(in srgb, ${t.base} 93%, ${t.tokens.accent2 || t.tokens.accent} 7%)`;
+    if (dots[0]) dots[0].style.background = t.tokens.accent;
+    if (dots[1]) dots[1].style.background = t.tokens.accent2 || t.tokens.accent;
+  }
   if (!box.closest('.lookMenu')) box.hidden = !document.querySelector('[data-theme="custom"]');
 }
 // A colour chosen: the theme made from it, and the reader put in it if no part of it is yet.
@@ -1204,7 +1300,10 @@ function applyView() {
 }
 $('roomyToggle').onclick = () => { view.roomy = !view.roomy; applyView(); };
 $('pagesToggle').onclick = () => { view.pages = !view.pages; applyView(); };
-$('plainToggle').onclick = () => setPlainNight(!(view.plainNight ?? themeIsDark($('work'))));   // light or night, for the plain pages (paintPlain)
+$('plainToggle').onclick = () => {
+  const cur = view.plainNight;
+  setPlainNight(cur == null ? true : cur === true ? false : undefined);
+};   // auto (device) -> dark (on-theme) -> light (white)
 $('softToggle').onclick = () => { view.soft = !view.soft; applyView(); };
 $('flipToggle').onclick = () => { view.flip = view.flip !== true; applyView(); applyLayout(); sideWords(); };   // the sides changed over (applyLayout); the sidebar's words name its edge
 $('focusToggle').onclick = () => { view.focus = !view.focus; applyView(); };
@@ -1345,11 +1444,32 @@ document.addEventListener('keydown', (e) => {
   if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[role="button"]')) { e.preventDefault(); e.target.click(); }
 });
 
-function setNotesOpen(open) {
+let notesEmpty = true, notesForcedDoc = null, notesCountNow = 0;
+function safeNotesDoc() {
+  try { return notesDoc(); } catch { return null; }
+}
+function notesVisible() {
+  return state.notesOpen && (!notesEmpty || (notesForcedDoc !== null && notesForcedDoc === safeNotesDoc()));
+}
+function setNotesOpen(open, { forceEmpty = false } = {}) {
   state.notesOpen = open;
-  $('notesToggle').title = open ? 'Hide notes' : 'Show notes';
-  $('notesToggle').setAttribute('aria-label', $('notesToggle').title);
+  if (open && forceEmpty) notesForcedDoc = safeNotesDoc();
+  if (!open) notesForcedDoc = null;
   applyLayout();
+}
+function toggleNotes() {
+  if (notesVisible()) {
+    if (notesEmpty && notesForcedDoc !== null && notesForcedDoc === safeNotesDoc()) {
+      notesForcedDoc = null;
+      applyLayout();
+      return;
+    }
+    setNotesOpen(false);
+    save();
+  } else {
+    setNotesOpen(true, { forceEmpty: true });
+    save();
+  }
 }
 // Size and arrange the right column from the saved layout.
 // The bars over the page (the tabs, and a phone's top bar) put away while reading, so the text has the room. The
@@ -1572,10 +1692,11 @@ function paintBareWhere() {
 addEventListener('resize', paintBareWhere);
 function applyLayout() {
   paintBare();
+  const showNotes = notesVisible();
   const split = state.panes.length > 1, r = $('right');
-  document.body.classList.toggle('no-right', !split && !state.notesOpen);
+  document.body.classList.toggle('no-right', !split && !showNotes);
   r.classList.toggle('no-doc', !split);
-  r.classList.toggle('no-notes', !state.notesOpen);
+  r.classList.toggle('no-notes', !showNotes);
   r.classList.toggle('notes-top', state.notesTop);
   // The sides changed over (8 December 2026, asked: "switching the orientation so that the notes panel opens on the
   // left instead, and the file list if its open comes on the right"; "notes on the left" in the Look, view.flip, sent
@@ -1586,7 +1707,19 @@ function applyLayout() {
   const left = $('left'), notesEl = $('notes'), wideFlip = view.flip === true && !MARGIN.small.matches, home = wideFlip ? left : r;
   if (notesEl.parentElement !== home) { const at = notesEl.scrollTop; home.append(notesEl); notesEl.scrollTop = at; }
   document.body.classList.toggle('flipWide', wideFlip);
-  left.hidden = !(wideFlip && state.notesOpen);
+  left.hidden = !(wideFlip && showNotes);
+  const nt = $('notesToggle');
+  nt.title = showNotes ? 'Hide notes' : (notesEmpty ? 'Show notes (none on this page yet)' : `Show notes (${notesCountNow})`);
+  nt.setAttribute('aria-label', nt.title);
+  nt.setAttribute('aria-pressed', String(showNotes));
+  const ne = $('notesEdge');
+  if (ne) {
+    ne.hidden = showNotes;
+    ne.dataset.empty = notesEmpty ? '1' : '';
+    ne.textContent = notesCountNow ? String(notesCountNow) : (wideFlip ? '›' : '‹');
+    ne.title = notesEmpty ? 'Show notes panel (none on this page yet)' : `Show notes (${notesCountNow})`;
+    ne.setAttribute('aria-label', ne.title);
+  }
   left.style.setProperty('--left-w', Math.round(Math.max(240, Math.min(state.notesW, innerWidth * 0.6))) + 'px');
   // The list's width (a computer: dragged at its edge, from 250 to 360 px; see sideGrip).
   document.documentElement.style.setProperty('--side-w', Math.max(250, Math.min(360, state.sideW || 250)) + 'px');
@@ -1632,7 +1765,8 @@ dragGrip($('hGrip'), (ev) => {
   const f = state.notesTop ? (ev.clientY - b.top) / b.height : (b.bottom - ev.clientY) / b.height;
   state.notesH = Math.round(Math.max(15, Math.min(85, f * 100)));
 });
-$('notesToggle').onclick = () => { setNotesOpen(!state.notesOpen); save(); };
+$('notesToggle').onclick = () => toggleNotes();
+$('notesEdge').onclick = () => toggleNotes();
 // The outline under the file list (24 November 2026, asked): its name closes and opens it, and the grip over it drags
 // it shorter or taller. Both are kept on this device with the layout: `state.tocShut` (unset: shut on a phone, open on a
 // computer) and `state.tocH` (px; unset or 0: as tall as it needs, up to under half). index.html, "#tocGrip".
@@ -1663,6 +1797,7 @@ async function loadConfig() {
   // Without the server, fall back to the settings seen last time.
   try { config = ours(await api('/api/config')); store.set(configSlot(), config); }
   catch (e) { const last = store.get(configSlot()); if (!last) throw e; config = homeOf(last); }
+  loadConceptsFromConfig();
   titleEl.textContent = config.title;
   $('flourish').dataset.text = config.title;   // behind the middle pane, in the panel themes
   setTabTitle();
@@ -2158,31 +2293,47 @@ function tagField(preset = [], opt = {}) {
 // What was done, to say (or '').
 function tagFolders(plans, merged = []) {
   const put = new Map();
-  for (const { folder, tags, inner = [] } of plans) {
+  const emptyTags = new Set();
+  for (const { folder, tags, inner = [], structured = false } of plans) {
     const there = allDocs.some((d) => d.path.startsWith(folder + '/'));
-    const targets = [...(there ? folderTargets(folder, tags, inner.filter((i) => allDocs.some((d) => d.path.startsWith(folder + '/' + i.name + '/')))) : []), ...mergedTargets(merged, folder, tags, inner)];
-    for (const { tag, target, label } of targets) { if (!put.has(tag)) put.set(tag, []); put.get(tag).push({ label: refLabel(label), target }); }
+    const liveInner = inner.filter((i) => allDocs.some((d) => d.path.startsWith(folder + '/' + i.name + '/')));
+    const directFiles = structured
+      ? allDocs.filter((d) => d.path.startsWith(folder + '/') && !d.path.slice(folder.length + 1).includes('/') && !isFront(d.path)).map((d) => d.path)
+      : [];
+    const targets = [
+      ...(there ? folderTargets(folder, tags, liveInner, { structured, directFiles }) : []),
+      ...mergedTargets(merged, folder, tags, inner),
+    ];
+    for (const { tag, target, label } of targets) {
+      if (!put.has(tag)) put.set(tag, []);
+      if (target) put.get(tag).push({ label: refLabel(label), target });
+      else emptyTags.add(tag);
+    }
+    if (structured) for (const t of tags) emptyTags.add(t);
   }
+  for (const t of emptyTags) if (!put.has(t)) put.set(t, []);
   if (!put.size) return '';
   for (const [t, items] of put) addToTag(t, items);
   const names = [...put.keys()];
   return `Put under ${names.slice(0, 6).map((t) => '#' + t).join(' ')}${names.length > 6 ? ` and ${names.length - 6} more` : ''}.`;
 }
-// "Also tag by inner folder" (decision 5): the first level of folders inside, each a tick, and one choice for all of
-// them, nested under the upload's first tag (course:week-1) or on their own (week-1). Unticked for a folder that is
-// mostly sound (Music orders itself by its own details); ticked otherwise, while there are no more than 30 of them.
+// "Also tag by inner folder" (decision 5): supports up to 3 nested levels for structured doc trees (e.g. ig-rb-ext-2).
 function innerBox(files, folder) {
-  const list = innerFolders(files, folder);
-  if (!list.length) return { els: [], inner: () => [] };
-  const sound = mostlySound(files), on = !sound && list.length <= 30;
+  const structured = isStructuredDocs(files, folder);
+  const list = innerFolders(files, folder, { deep: structured });
+  if (!list.length) return { els: [], inner: () => [], structured };
+  const sound = mostlySound(files), on = !sound && list.length <= (structured ? 200 : 30);
   const box = el('details', 'innerTags'), sum = el('summary', '', ''), rows = el('div', 'fly'), how = el('select');
   how.append(new Option('nested under the tag (course:week-1)', 'nested'), new Option('as tags of their own (week-1)', 'own'));
   how.title = 'How the inner folders are named as tags';
-  const ticks = list.map(({ name, count }) => {
+  const ticks = list.map(({ name, count, depth = 1 }) => {
     const row = el('label', 'check'), tick = el('input');
+    row.dataset.depth = String(depth);
     tick.type = 'checkbox';
     tick.checked = on;
-    row.append(tick, ` ${name} `, el('small', '', `${count} ${count === 1 ? 'file' : 'files'}`));
+    const shown = depth > 1 ? name.split('/').pop() : name;
+    row.title = name;
+    row.append(tick, ` ${shown} `, el('small', '', `${count} ${count === 1 ? 'file' : 'files'}`));
     rows.append(row);
     tick.onchange = paint;
     return { name, tick };
@@ -2190,13 +2341,14 @@ function innerBox(files, folder) {
   let main = '';
   function paint() {
     const n = ticks.filter((t) => t.tick.checked).length;
-    sum.textContent = `Also tag by inner folder: ${n ? `${n} of ${list.length}` : 'none'}` + (sound ? ' (mostly sound: Music orders itself by its own details)' : '');
+    sum.textContent = `Also tag by inner folder: ${n ? `${n} of ${list.length}` : 'none'}` + (structured ? ' (structured tree)' : sound ? ' (mostly sound: Music orders itself by its own details)' : '');
   }
   how.onchange = paint;
   box.append(sum, how, rows);
   paint();
   return {
     els: [box],
+    structured,
     setMain: (t) => { main = t; },
     inner: () => ticks.filter((t) => t.tick.checked).map((t) => ({ name: t.name, tag: innerTag(main, t.name, how.value === 'nested') })).filter((i) => i.tag),
   };
@@ -2237,46 +2389,69 @@ async function offerUpload(files) {
   const folders = [...new Set(files.map((f) => f.rel.split('/')[0]))];
   if (folders.length > 1) return offerUploads(files, folders);
   const folder = files[0].rel.split('/')[0], info = await codeInfo(files);
+  const structured = isStructuredDocs(files, folder);
   const said = el('p');
   let ok = [], chosen = null;
   const choose = (how) => {
     chosen = how;
     const c = chooseFiles(files, info, how);
     ok = c.ok;
-    said.textContent = saysChosen(c) + '. Where should they go?' + holdNote(c.ok);
+    said.textContent = saysChosen(c) + (structured ? ' (structured docs — folder hierarchy and relative links preserved)' : '') + '. Where should they go?' + holdNote(c.ok);
     add.disabled = fresh.disabled = !ok.length;
   };
   const controls = chooseControls(files, info, choose);
-  // Every folder gets a front page. Use one it already has, pick one of its
-  // top-level markdown files, or have one made.
+  // Every folder gets a front page. Use one it already has, build a structured TOC, pick a top-level .md, or make one.
   const tops = files.filter(({ rel, file }) => file && rel.split('/').length === 2 && /\.md$/i.test(rel));
   const own = tops.find(({ rel }) => rel.endsWith('/FRONTPAGE.md'));
   const pick = el('select');
   pick.title = 'The front page for this folder';
   if (own) pick.append(new Option('Front page: use its FRONTPAGE.md', '-'));
   else {
+    if (structured) pick.append(new Option('Front page: build table of contents from folders', 'toc'));
     pick.append(new Option('Front page: make a new one', ''));
     for (const { rel } of tops) pick.append(new Option('Front page: copy ' + rel.split('/')[1], rel));
     const readme = tops.find(({ rel }) => /\/readme\.md$/i.test(rel));
     if (readme) pick.value = readme.rel;
+    else if (structured) pick.value = 'toc';
   }
-  const front = () => (pick.value === '-' ? null : { from: tops.find((f) => f.rel === pick.value)?.file || null });
+  const front = (toName) => {
+    if (pick.value === '-') return null;
+    if (pick.value === 'toc') return { markdown: buildStructureFrontpage(toName, underName(ok, folder, toName)) };
+    return { from: tops.find((f) => f.rel === pick.value)?.file || null };
+  };
   const add = el('button', 'main', '');
-  // One input names the tag for everything in the folder, the folder's name to begin with (ORGANIZATION.md, step 4):
-  // the tag is what is shown, the folder on the disk is where it is kept. Left empty, it says so on the button.
   const inner = innerBox(files, folder);
-  const named = (t) => { inner.setMain?.(t[0] || ''); add.textContent = t.length ? `Add, under ${t.slice(0, 3).map((x) => '#' + x).join(' ')}` : 'Add with no tag'; };
+  const baseDisk = hubName(folder) || folder;
+  const existsAlready = takenName(baseDisk);
+  const updWrap = el('label', 'check'), upd = el('input');
+  upd.type = 'checkbox';
+  upd.checked = existsAlready && structured;
+  updWrap.append(upd, ` Update existing “${baseDisk}/” in place (add new & refresh changed files)`);
+  const named = (t) => {
+    inner.setMain?.(t[0] || '');
+    const verb = existsAlready && upd.checked ? 'Update' : 'Add';
+    add.textContent = t.length ? `${verb}, under ${t.slice(0, 3).map((x) => '#' + x).join(' ')}` : `${verb} with no tag`;
+  };
   const as = keptBox(folder);
-  const tagged = tagField([asTag(hubName(folder) || folder)].filter(Boolean), { says: true, none: 'With no tag it is still on its Kinds\u2019 pages, under \u201cUntagged\u201d.', onChange: named });
+  const tagged = tagField([asTag(baseDisk)].filter(Boolean), { says: true, none: 'With no tag it is still on its Kinds\u2019 pages, under \u201cUntagged\u201d.', onChange: named });
+  upd.onchange = () => named(tagged.tags());
   add.onclick = () => {
-    const to = as.name(), tags = tagged.tags();
+    const inPlace = existsAlready && upd.checked;
+    const to = inPlace ? baseDisk : as.name(), tags = tagged.tags();
     pickedAs(folder, to);
     if (chosen.code.size) markCode([to]);
-    runUpload(underName(ok, folder, to), null, to, front(), lock.checked, [], { plans: [{ folder: to, tags, inner: inner.inner() }], from: as.from(), code: chosen.code.size ? [to] : [] });
+    runUpload(underName(ok, folder, to), null, to, front(to), lock.checked, [], {
+      plans: [{ folder: to, tags, inner: inner.inner(), structured }],
+      from: as.from(),
+      code: chosen.code.size ? [to] : [],
+      preserveTree: structured,
+      replace: inPlace,
+      openTag: structured && tags[0] ? tags[0] : '',
+    });
   };
   const fresh = el('button', '', 'Open as its own workspace, in place of this one');
   fresh.title = 'Nothing is deleted: the current workspace stays on disk and in the workspace menu';
-  fresh.onclick = () => runUpload(ok, as.name(), as.name(), front());
+  fresh.onclick = () => runUpload(ok, as.name(), as.name(), front(as.name()));
   fresh.hidden = !WORKSPACES;   // set aside (see WORKSPACES)
   choose(controls.now());
   // A folder added to this workspace can be locked: its password is chosen the first time it is opened.
@@ -2286,7 +2461,7 @@ async function offerUpload(files) {
   lock.onchange = () => { fresh.disabled = lock.checked; fresh.title = lock.checked ? 'A lock is for a folder inside a workspace' : 'Nothing is deleted: the current workspace stays on disk and in the workspace menu'; };
   const cancel = el('button', 'link', 'Cancel');
   cancel.onclick = closeGate;
-  showGate(`Upload “${folder}”`, (card) => card.append(said, ...controls.els, ...tagged.els, ...inner.els, ...as.els, pick, lockWrap, add, fresh, anotherFolder(files), cancel, ...servedHint()), true);
+  showGate(`Upload “${folder}”`, (card) => card.append(said, ...controls.els, ...(existsAlready ? [updWrap] : []), ...tagged.els, ...inner.els, ...as.els, pick, lockWrap, add, fresh, anotherFolder(files), cancel, ...servedHint()), true);
   as.paint();
   tagged.paint();
   add.focus();
@@ -2350,10 +2525,14 @@ async function offerUploads(files, folders) {
     out.onclick = () => offerUpload(files.filter(({ rel }) => rel.split('/')[0] !== f));
     list.append(row);
   }
-  const frontOfUpload = (f) => {
+  const frontOfUpload = (f, toName) => {
+    const subFiles = ok.filter(({ rel }) => rel.startsWith(f + '/'));
     const tops = files.filter(({ rel, file }) => file && rel.startsWith(f + '/') && rel.split('/').length === 2 && /\.md$/i.test(rel));
     if (tops.some(({ rel }) => rel.endsWith('/FRONTPAGE.md'))) return null;
-    return { from: tops.find(({ rel }) => /\/readme\.md$/i.test(rel))?.file || null };
+    const readme = tops.find(({ rel }) => /\/readme\.md$/i.test(rel));
+    if (readme) return { from: readme.file };
+    if (isStructuredDocs(subFiles, f)) return { markdown: buildStructureFrontpage(toName, underName(subFiles, f, toName)) };
+    return { from: null };
   };
   const lockWrap = el('label', 'check'), lock = el('input');
   lock.type = 'checkbox';
@@ -2366,12 +2545,25 @@ async function offerUploads(files, folders) {
   fromRow.append(from);
   const add = el('button', 'main', `Add all ${folders.length} to this workspace`);
   add.onclick = () => {
-    const fronts = new Map(folders.map((f) => [f, frontOfUpload(f)])), to = (f) => names.get(f).name();
+    const to = (f) => names.get(f).name();
+    const fronts = new Map(folders.map((f) => [f, frontOfUpload(f, to(f))]));
     let all = ok;
     for (const f of folders) { all = underName(all, f, to(f)); pickedAs(f, to(f)); }
     if (chosen.code.size) markCode(folders.filter((f) => chosen.code.has(f)).map(to));
-    const also = tagged.tags(), plans = folders.map((f) => ({ folder: to(f), tags: [...new Map([...own.get(f)(), ...also].map((t) => [t.toLowerCase(), t])).values()], inner: [] }));
-    runUpload(all, null, to(folders[0]), fronts.get(folders[0]), lock.checked, folders.slice(1).map((f) => ({ folder: to(f), front: fronts.get(f) })), { plans, from: from.value.trim().replace(/[\x00-\x1f\x7f]/g, '').slice(0, 80), code: folders.filter((f) => chosen.code.has(f)).map(to) });
+    const also = tagged.tags();
+    let anyStructured = false;
+    const plans = folders.map((f) => {
+      const subFiles = ok.filter(({ rel }) => rel.startsWith(f + '/'));
+      const structured = isStructuredDocs(subFiles, f);
+      if (structured) anyStructured = true;
+      const fTags = [...new Map([...own.get(f)(), ...also].map((t) => [t.toLowerCase(), t])).values()];
+      const mainTag = fTags[0] || '';
+      const fInner = structured
+        ? innerFolders(subFiles, f, { deep: true }).map((x) => ({ name: x.name, tag: innerTag(mainTag, x.name, true) })).filter((i) => i.tag)
+        : [];
+      return { folder: to(f), tags: fTags, inner: fInner, structured };
+    });
+    runUpload(all, null, to(folders[0]), fronts.get(folders[0]), lock.checked, folders.slice(1).map((f) => ({ folder: to(f), front: fronts.get(f) })), { plans, from: from.value.trim().replace(/[\x00-\x1f\x7f]/g, '').slice(0, 80), code: folders.filter((f) => chosen.code.has(f)).map(to), preserveTree: anyStructured });
   };
   const cancel = el('button', 'link', 'Cancel');
   cancel.onclick = closeGate;
@@ -2383,8 +2575,7 @@ async function offerUploads(files, folders) {
 // Send the files one at a time. `workspace` set: they become a workspace of
 // their own (the top folder name is dropped); otherwise they join this one.
 // `more`: further folders among the files ({ folder, front } each), when several are uploaded at once.
-// `tagging`: { plans: [{ folder, tags, inner }], from }: the tags each folder goes under once it is here (tagFolders;
-// not for a workspace of its own), and where the files came from, kept by the hub with each (ORGANIZATION.md, step 4).
+// `tagging`: { plans: [{ folder, tags, inner, structured }], from, preserveTree, replace, openTag }
 async function runUpload(files, workspace, folder, front, lock, more = [], tagging = {}) {
   uploading = true;
   try { await sendUpload(files, workspace, folder, front, lock, more, tagging); } finally {
@@ -2394,52 +2585,49 @@ async function runUpload(files, workspace, folder, front, lock, more = [], taggi
     if (changedFiles.size && !changeTimer) changeTimer = setTimeout(applyChanges, 250);
   }
 }
-// The folder's front page: a copy of the chosen file, or a new one with the folder's name as its title. Never replaces
-// one that is already there (sendUpload, finishUpload).
-const frontText = async (front, folder) => (front.from ? await front.from.text() : `# ${folder}\n\nWhat this folder is for. Press the pencil to change this.\n`);
+// The folder's front page: generated markdown, a copy of the chosen file, or a new one.
+const frontText = async (front, folder) => (front.markdown ? front.markdown : front.from ? await front.from.text() : `# ${folder}\n\nWhat this folder is for. Press the pencil to change this.\n`);
 async function sendUpload(files, workspace, folder, front, lock, more, tagging = {}) {
   const line = el('p');
   let box;
   showGate(more.length ? `Upload ${more.length + 1} folders` : `Upload “${folder}”`, (card) => { box = card; card.append(line); });
-  let saved = 0, skipped = 0, failed = 0, root = '', shortened = 0;
+  let saved = 0, updated = 0, unchanged = 0, skipped = 0, failed = 0, root = '', shortened = 0;
   const whyNot = new Map(); // reason -> how many files
   const notSaved = [];      // the first few files that were tried and refused, by name
   const merged = [];        // { rel, same }: the same bytes were on the hub already, at `same` (ORGANIZATION.md, step 4)
   const from = tagging.from ? '&from=' + encodeURIComponent(tagging.from) : '';
+  const preserve = !!tagging.preserveTree, replace = !!tagging.replace;
   let holdFrom = -1;   // the hub out of reach: the files from here on are held on this device (holdUpload), not lost
   const landed = [];   // where each file sent was saved: marked on the inbox's page afterwards (showUploaded)
   for (const [i, { rel, file }] of files.entries()) {
     if (!workspace && !net.online) { holdFrom = i; break; }
     line.textContent = `Uploading ${i + 1} of ${files.length}…`;
     const path = workspace ? rel.split('/').slice(1).join('/') : rel;
-    // Into this workspace the same bytes are one item: asked to merge, the hub keeps one copy and names it.
-    const q = '?path=' + encodeURIComponent(path) + (workspace ? '&workspace=' + encodeURIComponent(workspace) : '&merge=1' + from);
+    const mode = workspace ? '&workspace=' + encodeURIComponent(workspace) : (replace ? '&replace=1' : preserve ? '' : '&merge=1') + from;
+    const q = '?path=' + encodeURIComponent(path) + mode;
     let why = '', stop = false;
     try {
-      // A small file is asked about first, by its SHA-256 worked out here, so a copy the hub has is not sent over the
-      // network at all; a large one is sent, and the hub, hashing it as it arrives, decides (js/uploads.js, worthAsking).
-      const have = !workspace && worthAsking(file.size) ? await hashHave(file) : '';
+      const have = !workspace && !preserve && !replace && worthAsking(file.size) ? await hashHave(file) : '';
       if (have) { merged.push({ rel, same: have }); continue; }
       const res = await call('/api/upload' + q, { method: 'POST', body: file });
       const r = await res.json().catch(() => ({}));
       if (r.same) merged.push({ rel, same: r.same });
-      else if (r.saved) { saved++; root = r.root; landed.push(r.path || path); } else if (r.skipped) skipped++; else why = r.error || 'error ' + res.status;
+      else if (r.unchanged) { unchanged++; root = r.root || root; }
+      else if (r.saved && r.replaced) { updated++; root = r.root || root; landed.push(r.path || path); }
+      else if (r.saved) { saved++; root = r.root; landed.push(r.path || path); }
+      else if (r.skipped) skipped++;
+      else why = r.error || 'error ' + res.status;
       if (r.shortened && (r.saved || r.skipped)) shortened++;
       stop = res.status === 401 || res.status === 403 || res.status === 507; // the rest would fail the same way
     } catch {
-      // The connection broke on this file. That need not mean the server has
-      // gone, so it is asked: if it answers, only this file is counted as failed
-      // and the rest go on.
-      const there = await call('/api/config', { probe: true }).then((r) => r.ok, () => false);   // a probe: the failed send has set the page offline, and a plain call would not even ask
-      if (!there && !workspace) { holdFrom = i; break; }   // this one and the rest wait on this device
+      const there = await call('/api/config', { probe: true }).then((r) => r.ok, () => false);
+      if (!there && !workspace) { holdFrom = i; break; }
       why = there ? 'the connection was dropped while sending it' : 'the server was not reachable';
       stop = !there;
     }
     if (why) { failed++; whyNot.set(why, (whyNot.get(why) || 0) + 1); if (notSaved.length < 5) notSaved.push(rel.split('/').pop() + ` (${(file.size / 1048576).toFixed(1)} MB)`); }
     if (stop) { const rest = files.length - i - 1; if (rest) { failed += rest; whyNot.set('not tried after that', rest); } break; }
   }
-  // Held: everything not sent yet is kept on this device and sent when the hub answers, with what follows an upload
-  // (its front page, its lock, "a codebase", the tags of what the hub had elsewhere) done once it is there.
   let held = null;
   if (holdFrom >= 0) {
     const rest = files.slice(holdFrom).map(({ rel, file }) => ({ path: rel, file }));
@@ -2448,20 +2636,27 @@ async function sendUpload(files, workspace, folder, front, lock, more, tagging =
       (k, n) => { line.textContent = `The hub is out of reach: keeping ${k + 1} of ${n} on this device…`; });
     if (!held.held) { failed += rest.length; whyNot.set('not held on this device: ' + held.why, rest.length); }
   }
-  line.textContent = `${saved} added` + (merged.length ? `, ${merged.length} the hub had already elsewhere (one copy kept, put under the tags where ${merged.length === 1 ? 'it is' : 'they are'})` : '') + (skipped ? `, ${skipped} already here and left alone` : '') + '.'
+  const summaryParts = [];
+  if (saved) summaryParts.push(`${saved} added`);
+  if (updated) summaryParts.push(`${updated} updated`);
+  if (unchanged) summaryParts.push(`${unchanged} unchanged`);
+  if (merged.length) summaryParts.push(`${merged.length} the hub had already elsewhere (one copy kept, put under the tags where ${merged.length === 1 ? 'it is' : 'they are'})`);
+  if (skipped) summaryParts.push(`${skipped} already here and left alone`);
+  line.textContent = (summaryParts.length ? summaryParts.join(', ') : '0 added') + '.'
     + (shortened ? ` ${shortened} had a name too long for the hub's system: ${shortened === 1 ? 'it is' : 'they are'} kept under a shorter one, and listed by the name you gave.` : '');
-  if (held?.held) line.textContent = (saved || merged.length ? line.textContent + ' ' : '') + `The hub is out of reach: ${held.held === 1 ? 'one file is' : `${held.held} files (${kbmb(held.size)}) are`} kept on this device and sent, one at a time, when it answers${lock || front ? `; then ${[front && 'its front page is made', lock && 'it is locked'].filter(Boolean).join(' and ')}` : ''}. Until then ${held.held === 1 ? 'it opens' : 'they open'} from here, marked ↑.` + (held.skipped ? ` ${held.skipped} waiting already under the same name ${held.skipped === 1 ? 'was' : 'were'} left as ${held.skipped === 1 ? 'it was' : 'they were'}.` : '');
+  if (held?.held) line.textContent = (saved || updated || merged.length ? line.textContent + ' ' : '') + `The hub is out of reach: ${held.held === 1 ? 'one file is' : `${held.held} files (${kbmb(held.size)}) are`} kept on this device and sent, one at a time, when it answers${lock || front ? `; then ${[front && 'its front page is made', lock && 'it is locked'].filter(Boolean).join(' and ')}` : ''}. Until then ${held.held === 1 ? 'it opens' : 'they open'} from here, marked ↑.` + (held.skipped ? ` ${held.skipped} waiting already under the same name ${held.skipped === 1 ? 'was' : 'were'} left as ${held.skipped === 1 ? 'it was' : 'they were'}.` : '');
   if (failed) box.append(el('p', 'say', `${failed} not saved: ` + [...whyNot].map(([w, n]) => `${n} × ${w}`).join('; ') + (notSaved.length ? '. Refused: ' + notSaved.join('; ') : '') + '. Nothing was lost on your computer; upload the folder again to retry (files already here are skipped).'));
-  const done = el('button', 'main', 'OK');
-  done.onclick = closeGate;
+  const done = el('button', 'main', tagging.openTag ? `Open #${tagging.openTag}` : 'OK');
+  done.onclick = () => {
+    closeGate();
+    if (tagging.openTag && docOf(tagPath(tagging.openTag))) openDoc(tagPath(tagging.openTag));
+  };
   box.append(done);
-  if (merged.length && !workspace) queueAsks([{ kind: 'merged', pairs: merged.map((x) => ({ from: x.rel, to: x.same })) }]);   // asked once this dialog is closed
+  if (merged.length && !workspace) queueAsks([{ kind: 'merged', pairs: merged.map((x) => ({ from: x.rel, to: x.same })) }]);
   if (held?.held) {
-    // Its tags now, so the folder waiting is under them here as it will be on the hub; the rest follows it (finishUpload).
     for (const one of [{ folder }, ...more]) if (picked.has(one.folder)) { await folderHandles.set(one.folder, picked.get(one.folder)); picked.delete(one.folder); }
     const put = tagFolders(tagging.plans || [], merged);
     if (put) done.before(el('p', 'sub', put));
-    // What was sent, what the hub had already, and what waits here: the inbox's page behind the dialog, marked.
     showUploaded([...landed, ...merged.map((x) => x.same), ...files.slice(holdFrom).map((f) => f.rel)]);
     done.focus();
     return;
@@ -2473,18 +2668,29 @@ async function sendUpload(files, workspace, folder, front, lock, more, tagging =
   } else {
     await loadDocs();
     for (const one of [{ folder, front }, ...more]) {
-      if (!allDocs.some((d) => d.path.startsWith(one.folder + '/'))) continue;   // nothing of it arrived
-      if (picked.has(one.folder)) { await folderHandles.set(one.folder, picked.get(one.folder)); picked.delete(one.folder); }   // which folder it is a copy of, for "update…"
+      if (!allDocs.some((d) => d.path.startsWith(one.folder + '/'))) continue;
+      if (picked.has(one.folder)) { await folderHandles.set(one.folder, picked.get(one.folder)); picked.delete(one.folder); }
       try {
-        if (one.front && !docOf(one.folder + '/FRONTPAGE.md')) { await api('/api/front', 'PUT', { markdown: await frontText(one.front, one.folder), folder: one.folder }); await loadDocs(); }
-        if (lock && saved + skipped && !locks()[one.folder]) { await saveLocks({ ...locks(), [one.folder]: {} }); applyLocks(); renderTree(); }
+        const hasFp = !!docOf(one.folder + '/FRONTPAGE.md');
+        if (one.front && (!hasFp || (replace && one.front.markdown))) { await api('/api/front', 'PUT', { markdown: await frontText(one.front, one.folder), folder: one.folder }); await loadDocs(); }
+        if (lock && saved + updated + skipped && !locks()[one.folder]) { await saveLocks({ ...locks(), [one.folder]: {} }); applyLocks(); renderTree(); }
       } catch (e) { if (!e?.offline) throw e; box.append(el('p', 'say', `The hub went out of reach before “${one.folder}” had its front page${lock ? ' and its lock' : ''}: upload it again once it is back.`)); }
     }
     const put = tagFolders(tagging.plans || [], merged);
+    // Register folder front pages on primary structured tags so opening #tag shows the nested TOC immediately.
+    const newFronts = [];
+    for (const plan of tagging.plans || []) {
+      if (!plan.structured || !plan.tags?.[0]) continue;
+      const fp = plan.folder + '/FRONTPAGE.md';
+      if (docOf(fp)) newFronts.push({ tag: plan.tags[0], path: fp, ts: Date.now() });
+    }
+    if (newFronts.length && net.online) {
+      const keptFronts = (config.tagFronts || []).filter((x) => !newFronts.some((y) => tagFold(y.tag) === tagFold(x.tag)));
+      try { config = ours(await api('/api/config', 'PUT', { tagFronts: [...keptFronts, ...newFronts] })); store.set(configSlot(), config); } catch {}
+    }
     if (put) done.before(el('p', 'sub', put));
-    // The inbox's page behind the dialog, what was sent and what the hub had already marked (showUploaded; before 30
-    // November 2026 the folder's front page was opened here).
-    showUploaded([...landed, ...merged.map((x) => x.same)]);
+    if (tagging.openTag && docOf(tagPath(tagging.openTag))) openDoc(tagPath(tagging.openTag));
+    else showUploaded([...landed, ...merged.map((x) => x.same)]);
     done.focus();
   }
 }
@@ -2594,7 +2800,7 @@ const notesX = el('button', 'ic notesX', '\u00d7');
 notesX.type = 'button';
 notesX.title = 'Close the notes';
 notesX.setAttribute('aria-label', notesX.title);
-notesX.onclick = () => { setNotesOpen(false); save(); };
+notesX.onclick = () => toggleNotes();
 // And by a swipe: in from the left edge, the file list; in from the right edge, the notes; a drawer swiped back toward
 // its edge goes. A swipe is a quick, mostly sideways move of 50px or more; nothing it starts on is held up by it.
 {
@@ -6790,6 +6996,7 @@ function applyLocks() {
   for (const c of collections) if (showsNotes(c) && !docMap.has(sheetPath(c.id))) docMap.set(sheetPath(c.id), { path: sheetPath(c.id), title: c.name, gallery: 'sheet', side: false, front: false });
   fileTagIdx = tagIdx = null;   // the tags files give themselves are the list's (see fileTagged), so before the tags' pages
   registerTags();
+  registerConcepts();
   forgetMembers();
   alikeIdx = null;
 }
@@ -7551,6 +7758,12 @@ function drawFound() {
   const collOn = (c) => !findTag && terms.length > 0 && foundFind(terms, c.name, true) > 0;
   const hitMeta = (path) => {
     const m = el('div', 'hitMeta'), book = isBookPage(path) ? bookOf(path) : '', whole = book || path;
+    const ext = fileExtLabel(whole, docOf(path));
+    if (ext) {
+      const e = el('span', 'hitExt', ext);
+      e.title = `File type: ${ext}`;
+      m.append(e);
+    }
     const k = kindById(itemKind({ path: whole, links: !!docOf(path)?.links, source: !book && isSource(path) }));
     if (k) {
       const kind = el('span', 'hitKind');
@@ -7965,7 +8178,6 @@ function renderTree() {
     if (state.panes.some((p) => p.tabs.some((t) => inLine(sum, t)))) sum.classList.add('open');
     if (inLine(sum, activeDoc())) sum.classList.add('active');
     sum.onclick = (e) => { e.preventDefault(); openDoc(INBOX + '/', { side: e.metaKey || e.ctrlKey || e.altKey }); };
-    sum.ondblclick = () => openDoc(INBOX + '/', { keep: true });
     sum.append(plusBtn(() => INBOX + '/'));
     det.append(sum);
     section(' cat').append(det);
@@ -8027,6 +8239,7 @@ function renderTree() {
   // default be expanded"; the collections had been first, the Kinds before the tags, the old headings of folders by
   // their kind last). Something new in the list goes in one of these, not as a heading of its own.
   drawGroups(section);
+  drawConceptsNav(section);
   drawCollections(section, draw, root, counts);
   drawSheets(section);
   drawKinds(section);
@@ -8048,10 +8261,8 @@ function renderTree() {
       section(' cat unfiled').append(det);
     }
   }
-  // The starter material is one folder's line, "cs-learning", closed until it is pressed like any other folder: until it
-  // is a collection of its own (loadCollections), after which its folders are uploads like the others.
   // None of what follows is drawn unless the folders are asked for (foldersShown): the list ends with the Kinds and the apps.
-  if (!foldersShown()) { treeEl.append(nextPin); for (const key of getting.keys()) paintGot(key); trimTree(); stickFolders(); treeEl.scrollTop = y; pinNext(); try { keepTrackFly(); } catch {} return; }
+  if (!foldersShown()) { for (const key of getting.keys()) paintGot(key); trimTree(); stickFolders(); treeEl.scrollTop = y; try { keepTrackFly(); } catch {} return; }
   const starterLine = uploadsShown() && !collById(STARTER_ID);
   if (starterLine) for (const [name, sub] of Object.entries(root.dirs)) if (starter.has(name)) base.dirs[name] = sub;
   if (Object.keys(base.dirs).length || base.files.length) {
@@ -8070,12 +8281,8 @@ function renderTree() {
   // folder most recently added to comes first (by the newest file in each; folders the server gave no time for keep their order, last).
   const newest = {};
   for (const d of docs) { const top = d.path.split('/')[0]; if (d.changed > (newest[top] || 0)) newest[top] = d.changed; }
-  if (!uploadsShown()) { treeEl.append(nextPin); for (const key of getting.keys()) paintGot(key); trimTree(); stickFolders(); treeEl.scrollTop = y; pinNext(); return; }   // the collections, Unfiled, the pinned and the tags are the whole list
+  if (!uploadsShown()) { for (const key of getting.keys()) paintGot(key); trimTree(); stickFolders(); treeEl.scrollTop = y; return; }   // the collections, Unfiled, the pinned and the tags are the whole list
   const added = Object.entries(root.dirs).filter(([name]) => !(starterLine && starter.has(name)) && !pins.includes(name) && !(inboxed && name === INBOX)).sort(([a], [b]) => (b === 'inbox') - (a === 'inbox') || (newest[b] || 0) - (newest[a] || 0));
-  // The folders themselves: one line, closed until pressed, last (24 November 2026, asked: "I dont think I need most of
-  // the Headings on the left nav anymore - everything below Sheets is basically a kind … and image/video galleries and
-  // books and documents"): no heading for each kind of folder any more, the folders inside one after another, the
-  // inbox first, then the one most recently added to. The files at the top are under it, as they were. Nothing is left out.
   if (added.length) {
     const det = el('details'), sum = el('summary', '', 'Folders'), kids = el('div', 'kids');
     sum.dataset.name = 'Folders';
@@ -8090,12 +8297,10 @@ function renderTree() {
     section(' cat folders').append(det);
   }
   if (loose.length) draw({ dirs: {}, files: loose }, section('', starter.size && starterLine ? 'Other files' : ''), '');
-  treeEl.append(nextPin);
   for (const key of getting.keys()) paintGot(key);
   trimTree();
   stickFolders();
   treeEl.scrollTop = y;
-  pinNext();
   try { keepTrackFly(); } catch {}   // a track's menu open under a line of the list: beside that line drawn again (the menu is made further down this file: not yet, at the very first draw)
 }
 // What a closed folder holds is drawn when it is first opened, not with the list: a workspace of 20,000 files was
@@ -8198,7 +8403,6 @@ function consoleLine() {
   if (state.panes.some((p) => p.tabs.includes(CONSOLE))) sum.classList.add('open');
   if (activeDoc() === CONSOLE) sum.classList.add('active');
   sum.onclick = (e) => { e.preventDefault(); openDoc(CONSOLE, { side: e.metaKey || e.ctrlKey || e.altKey }); };
-  sum.ondblclick = () => openDoc(CONSOLE, { keep: true });
   sum.append(plusBtn(() => CONSOLE));
   det.append(sum);
   return det;
@@ -8217,7 +8421,6 @@ function leafRow(folder, path, media, label, says) {
   if (inLine(sum, music.path)) sum.classList.add('playing');
   paintQuick(sum);
   sum.onclick = (e) => { e.preventDefault(); openDoc(path, { side: e.metaKey || e.ctrlKey || e.altKey }); };   // never opens out
-  sum.ondblclick = () => openDoc(path, { keep: true });
   sum.append(plusBtn(() => path));
   folderKeep(sum, folder);
   det.append(sum);
@@ -8235,7 +8438,6 @@ function galleryRow(path, label, count, what = 'pictures and videos') {
   if (music.path && path === musicLine(folderOf(music.path))) row.classList.add('playing');
   row.append(el('span', 'name', label), el('small', '', count), plusBtn(() => path));
   row.onclick = (e) => openDoc(path, { side: e.metaKey || e.ctrlKey || e.altKey });
-  row.ondblclick = () => openDoc(path, { keep: true });
   return row;
 }
 // A book is one thing to whoever reads it, whatever number of pages the server lists it as: wherever files are
@@ -8385,7 +8587,6 @@ function bookRow(book, pages, counts) {
   row.append(st);
   const target = () => bookTarget({ book, pages });
   row.onclick = (e) => openDoc(target(), { side: e.metaKey || e.ctrlKey || e.altKey });
-  row.ondblclick = () => openDoc(target(), { keep: true });
   return row;
 }
 // Quick open: a closed folder's line carries the document last opened inside
@@ -8399,27 +8600,8 @@ function paintQuick(sum) {
   b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); if (isAudio(d.path) && playable(d.path)) askPlay(d.path); else openDoc(d.path); };   // not a press on the folder's line: it stays closed. A track plays, as it does from its own line
   sum.append(b);
 }
-// A handle to get past an open folder: while a top-level folder (or group)
-// that is open runs off the bottom of the list, the line of the one after it
-// in the list is held at the bottom edge; pressing it brings that folder to
-// the top. It goes once the folder itself has come into sight. What is inside
-// the open folder (its subfolders, its books) is never what is held there.
-const nextPin = el('button', 'nextPin');
-let pinTo = null, pinAsked = 0;
-function pinNext() {
-  const edge = treeEl.getBoundingClientRect().bottom - (nextPin.hidden ? 0 : nextPin.offsetHeight);
-  const tops = [...treeEl.querySelectorAll('.sect > details')];
-  // A kind's line holds folders that are found here too: the one meant is the innermost that runs off the bottom, and what follows is the first line not inside it.
-  const cut = tops.findLast((d) => { const r = d.getBoundingClientRect(); return d.open && r.top < edge && r.bottom > edge + 1; });
-  pinTo = cut ? tops.slice(tops.indexOf(cut) + 1).find((d) => !cut.contains(d))?.querySelector('summary') || null : null;
-  nextPin.hidden = !pinTo;
-  if (pinTo) nextPin.textContent = '↓ ' + (pinTo.dataset.folder?.split('/').pop() || pinTo.dataset.name || pinTo.firstChild.textContent);
-}
-nextPin.hidden = true;
-nextPin.onclick = () => { if (pinTo) { treeEl.scrollTop += pinTo.getBoundingClientRect().top - treeEl.getBoundingClientRect().top; pinNext(); } };
-const askPin = () => { if (!pinAsked) pinAsked = requestAnimationFrame(() => { pinAsked = 0; pinNext(); }); };
-treeEl.addEventListener('scroll', askPin, { passive: true });
-addEventListener('resize', askPin);
+// Left-nav down-arrow removed to keep the sidebar clean and uncluttered.
+function pinNext() {}
 
 // Pressing a file's line, in the list or among what was found (see fileRow for why a sound file differs).
 function pressFile(path, e) {
@@ -8458,8 +8640,9 @@ const DOWNLOAD_ICON = '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 
 function dlLink(file, n) {
   const a = el('a', 'ic dlB'), given = givenName(file);
   a.href = rawUrl(file);
-  a.download = given;
-  a.title = 'Download ' + given + (n != null ? ' (' + fileSize(n) + ')' : '') + ': save the file itself, out of the reader';
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  a.title = 'Open ' + given + (n != null ? ' (' + fileSize(n) + ')' : '') + ' in a new tab';
   a.setAttribute('aria-label', a.title);
   a.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${DOWNLOAD_ICON}</svg>`;
   a.onclick = (e) => { e.stopPropagation(); openOut(a.href, given, e); };
@@ -8490,7 +8673,6 @@ function fileRow(d, label, counts) {
   // player. Everything else opens in the pane.
   const plays = isAudio(d.path);
   row.onclick = (e) => pressFile(d.path, e);
-  row.ondblclick = () => openDoc(d.path, { keep: true });
   if ((plays && d.path === music.path) || (music.path && isFront(d.path) && folderOf(music.path) && d.path === musicLine(folderOf(music.path)))) row.classList.add('playing');
   return row;
 }
@@ -8602,7 +8784,7 @@ $('settingsBtn').before(sideToSeek);
 seekDock.after(seekSaid);
 const seekBtn = (label, title, onclick) => { const b = el('button', '', label); b.type = 'button'; b.title = title; b.onclick = onclick; return b; };
 const seekBrowse = seekBtn('browse', 'The front page: the folders, opened one level at a time', () => { const f = docs.find((d) => d.front); if (f) openDoc(f.path); });
-const seekNotes = seekBtn('notes', 'Show or hide the notes beside the page', () => { setNotesOpen(!state.notesOpen); save(); });
+const seekNotes = seekBtn('notes', 'Show or hide the notes beside the page', () => toggleNotes());
 const seekFull = seekBtn('expand', 'Give the search the whole page', () => { seekEl.classList.toggle('full'); paintSeekFull(); drawNow(); });
 seekNotes.className = 'seekNotesB';
 seekFull.className = 'seekFullB';
@@ -8773,11 +8955,13 @@ function drawNow() {
       if (where.length) body.append(el('div', 'sub', 'Where you were'), ...where.map((p) => whereRow(p, closeSeek)));
       if (lately.length) body.append(el('div', 'sub', 'Lately'));
       for (const p of lately) {
-        const r = el('div', 'hit'), [name, place] = foundWhere(p);
+        const r = el('div', 'hit'), [name, place] = foundWhere(p), ext = fileExtLabel(p, docOf(p));
         r.tabIndex = 0;
         r.setAttribute('role', 'button');
         r.dataset.path = p;
-        r.append(el('b', '', name), el('small', '', place), rightBtn(() => pressFile(p, { altKey: true })));
+        const head = el('b', '', name);
+        if (ext) head.append(' ', el('span', 'hitExt', ext));
+        r.append(head, el('small', '', place), rightBtn(() => pressFile(p, { altKey: true })));
         r.onclick = (e) => pressFile(p, e);
         body.append(r);
       }
@@ -8988,7 +9172,7 @@ async function goBack(pane = state.active) {
 // pane is not put out of its tab by a link pressed in this one.
 function openLink(path, { pane = state.active, hash, how, from = state.panes[pane]?.active } = {}) {
   if (!docOf(path)) return;
-  how ||= gauntletPage(from) && gauntletPage(path) && from !== path ? 'tab' : 'here';
+  how ||= 'here';
   const side = how === 'side' && !phone.matches;
   return openDoc(path, { pane, hash, keep: how === 'tab' || side, side, link: true });
 }
@@ -9135,32 +9319,12 @@ async function openDoc(path, { pane = state.active, side = false, hash, keep = f
   try { closeLinkFly(); } catch { /* the reader starting, before the flyout's names are made */ }   // a link's flyout left up over the page being left
   if (!back && !starting) seenApp(appKey(path));   // byLatest: the apps' lists, latest first
   closePlaySheet();   // the player's sheet, if it was up: something else is being gone to
+  try { closeTermFly(); } catch {}
   // A link is being picked for a note (startLooking): on a computer what is opened from the pane the note is in goes
   // beside it, so the note's document stays where it is.
   if (looking && !looking.ending && !phone.matches && !back && !starting && pane === looking.pane && path !== looking.doc) side = true;
-  // Opened while writing (an app with `beside`: Writings) goes in a tab of its own beside it, in the same pane, so the
-  // writing stays one press away (22 November 2026, asked: nothing opens on the right unless asked for; it went to the
-  // right pane before). The right pane is asked for: ⌥\\ or "to the right" on the tab bar, ⇧Enter in the apps, a
-  // ⌘/Ctrl/Alt press on a line (aside).
-  if (!back && !starting && !side && hubAppOf(state.panes[pane]?.active)?.beside && path !== state.panes[pane]?.active) keep = true;
-  // An app opens in the right pane, half the window, unless it was moved to the main pane (24 November 2026, asked:
-  // "Apps maybe should open as a half of the right tab by default, and can move"): "← main" on its tab moves it and is
-  // remembered for that app on this device (`state.appsMain`), "to the right →" undoes that. An app open already is
-  // gone to where it is; going back and starting up are taken as they are.
-  if (appOf(path) && !link && !phone.matches && !back && !starting && !side && !state.appsMain?.[appOf(path).id] && !state.panes.some((p) => p.tabs.includes(path)) && appOf(state.panes[pane]?.active || '')?.id !== appOf(path).id) {   // apps opened from their lists default to the right; a link chooses its own destination
-    if (state.panes.length > 1) { pane = 1; keep = true; } else { pane = 0; side = true; }   // `side` is the other pane from `pane`; every app on the right is a tab of its own (asked: "even consecutively, even multiple tabs on the right side")
-  }
-  // `across`: moveAcross itself, the tab already taken out of its pane, so "not open yet" below would send it back to the
-  // right pane it was moved out of (27 November 2026: "← main" on an app's tab did nothing since the line below came in).
-  else if (appOf(path) && side && !back && !link && !across) {
-    const from = state.panes.findIndex((p) => p.tabs.includes(path)), id = appOf(path).id;
-    if (from === 1) state.appsMain = { ...(state.appsMain || {}), [id]: true };
-    else if (from === 0 && state.appsMain?.[id]) { const m = { ...state.appsMain }; delete m[id]; state.appsMain = m; }
-    // Not open yet (a line found's →, "Open beside"): the right pane, in a tab of its own, whichever pane is in use
-    // (25 November 2026, asked: with a page of the Gauntlet in front on the right, "the other pane" was the main one,
-    // and the page took the place of the document read there).
-    else if (from < 0 && !phone.matches) { if (state.panes.length > 1) { pane = 1; keep = true; side = false; } else pane = 0; }
-  }
+  // Opening items replaces the current tab by default unless explicitly asked for a new tab (keep) or side pane (side).
+  // History in Back / context menu handles backtracking cleanly.
   if (phone.matches) { side = false; keep ||= adding; if (adding) drawer(null); else away(); }   // one document at a time on a phone; after the tab bar's +, in a tab of its own
   if (!starting) closeSeek();   // what was found, opened: the search has done its work (not the reader starting, which may come after it was opened)
   // Asked for the other side while it is open on this one (the tab bar's "open on right" / "to other side", or the
@@ -9424,35 +9588,42 @@ function showRecent(pane, from) {
   recentEl.style.maxHeight = Math.max(0, rise ? above : below) + 'px';
   recentEl.style.top = (rise ? r.top - recentEl.offsetHeight - 2 : r.bottom + 2) + 'px';
 }
-addEventListener('pointerdown', (e) => { if (!recentEl.hidden && !recentEl.contains(e.target) && !e.target.closest?.('.tabs > .back, .tabs > .recentB')) hideRecent(); }, true);
+addEventListener('pointerdown', (e) => { if (!recentEl.hidden && !recentEl.contains(e.target) && !e.target.closest?.('.tabs .back, .tabs .recentB')) hideRecent(); }, true);
 addEventListener('keydown', (e) => { if (e.key === 'Escape') hideRecent(); });
+const NAV_BACK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>';
+const NAV_HIST_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14"/></svg>';
+const NAV_UP_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>';
 function renderTabs(pane) {
   if (pane === state.active) queueMicrotask(paintPhoneBar);
   const p = state.panes[pane], bar = views[pane].tabsEl;
   bar.innerHTML = '';
-  const back = el('button', 'back keep', '‹');
+  const nav = el('span', 'tabNav keep');
+  const back = el('button', 'back keep');
+  back.innerHTML = NAV_BACK_SVG;
   const to = backTo(pane);
   back.title = to ? `Back to ${docOf(to.path)?.title || to.path}${to.head && to.path !== p.active ? ' › ' + to.head : to.head ? ': ' + to.head : ''} (${keyLabel('ctrl+arrowleft', MAC)})` : 'Back';
   back.setAttribute('aria-label', 'Back');
   back.disabled = !to;
-  // Held down (or pressed with the other button), back lists the latest opened; so does the mark beside it.
+  // Held down (or right-clicked), back lists the latest opened; so does the history button beside it.
   let held = 0, listed = false;
   back.onpointerdown = () => { listed = false; held = setTimeout(() => { listed = true; showRecent(pane, back); }, 500); };
   back.onpointerup = back.onpointerleave = back.onpointercancel = () => clearTimeout(held);
   back.oncontextmenu = (e) => { e.preventDefault(); clearTimeout(held); listed = true; showRecent(pane, back); };
   back.onclick = () => { if (listed) listed = false; else goBack(pane); };
-  const more = el('button', 'recentB keep', '|');   // a mark drawn as back is (24 November 2026, asked: "change to a | type mark, same kind of look as the < button")
-  more.title = 'The latest opened (also: hold back down)';
-  more.setAttribute('aria-label', 'The latest opened');
+  const more = el('button', 'recentB keep');
+  more.innerHTML = NAV_HIST_SVG;
+  more.title = 'History: latest opened (also: hold back or right-click a tab)';
+  more.setAttribute('aria-label', 'History: latest opened');
   more.onclick = () => (recentEl.hidden ? showRecent(pane, more) : hideRecent());
   const up = upButton(pane, p.active, 'upB keep');
-  up.textContent = '↑';   // a character as back's ‹ is, the same size and ink (asked the same day: "all 3 of them the same style")
+  up.innerHTML = NAV_UP_SVG;
   const find = el('button', 'seekB keep');
   find.innerHTML = SEEK_ICON;
   find.title = 'Search: files, words in them, notes, #tags (/ or Cmd/Ctrl+K)';
   find.setAttribute('aria-label', 'Search');
   find.onclick = () => { state.active = pane; openSeek(); };   // what is chosen opens in this pane
-  bar.append(find, back, more, up);
+  nav.append(back, more, up);
+  bar.append(find, nav);
   for (const path of p.tabs) {
     const d = docOf(path);
     const tab = el('div', 'tab' + (path === p.active ? ' active' : ''));
@@ -9861,14 +10032,16 @@ async function drawDoc(pane, hash, keepScroll) {
             if (/^https?:$/.test(url.protocol) || url.protocol === 'mailto:') goOutside(url.href);
             return;
           }
-          const rel = url.pathname.startsWith('/raw/') ? decodeURIComponent(url.pathname.slice(5)) : null;
+          const rawRel = url.pathname.startsWith('/raw/') ? decodeURIComponent(url.pathname.slice(5)) : null;
+          const rel = rawRel ? resolveDocLink(path, rawRel) : null;
           if (rel && docOf(rel)) openLink(rel, { pane, hash: decodeURIComponent(url.hash.slice(1)), how: linkHow(e), from: path });
-          else if (rel) openOut(url.href, rel.split('/').pop());
+          else if (rawRel) openOut(url.href, rawRel.split('/').pop());
         }, true);
         const follow = perFrame(() => track(pane));
         // Some EPUBs scroll a container inside the page. Those scroll events do not bubble to the window.
         d.addEventListener('scroll', follow, { capture: true, passive: true });
-        frame.contentWindow.addEventListener('scroll', () => { follow(); hideFlyout(); keepPlace(path, frame.contentWindow.scrollY); }, { passive: true });
+        frame.contentWindow.addEventListener('scroll', () => { follow(); hideFlyout(); closeTermFly(); keepPlace(path, frame.contentWindow.scrollY); }, { passive: true });
+        d.addEventListener('click', (e) => { if (!e.target?.closest?.('a, mark')) pressTerm(e, pane, frame); }, false);
         highlightAll(v.surface, path);
         if (isBookPage(path)) placeBookMarks(v.surface, path);   // the engine is fetched now, so that it is there by the time words are selected
         // Turned to by scrolling: the next page begins at its top, the one before at its end, wherever it was left.
@@ -9941,8 +10114,45 @@ async function drawDoc(pane, hash, keepScroll) {
   const scroller = el('div', 'scroller' + (v.plain ? ' docPage' : '')), article = el('article', 'md');   // docPage: a document's margins (index.html)
   // Pictures written into the document itself (data: addresses: a transcript's frames, 15 MB of them) are taken out of
   // the text before it is drawn, and shown only while near the screen (js/pictures.js; heldPictures).
-  const own = /\.md$/i.test(path) ? withoutFront(md) : md, lifted = /\.md$/i.test(path) ? liftPictures(own) : { text: own, pics: [] };
+  const frontMeta = /\.md$/i.test(path) ? parseFront(md) : null;
+  let own = /\.md$/i.test(path) ? withoutFront(md) : md;
+  if (frontMeta && /\.md$/i.test(path)) {
+    // Fold a bare leading <https://...> autolink if it duplicates frontmatter `source`.
+    if (frontMeta.source) {
+      const srcEsc = frontMeta.source.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      own = own.replace(new RegExp('^\\s*<' + srcEsc + '>\\s*(\\r?\\n|$)'), '');
+    }
+    if (frontMeta.title && !/^\s*#\s+/m.test(own.slice(0, 600))) own = `# ${frontMeta.title}\n\n${own}`;
+  }
+  const lifted = /\.md$/i.test(path) ? liftPictures(own) : { text: own, pics: [] };
   article.replaceChildren(safeHtml(lifted.text, { html: isWord(path) }));
+  if (frontMeta && !isFront(path)) {
+    const bits = [];
+    if (frontMeta.source) {
+      try {
+        const u = new URL(frontMeta.source);
+        if (/^https?:$/.test(u.protocol)) {
+          const a = el('a', '', u.hostname.replace(/^www\./, ''));
+          a.href = u.href;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.title = u.href;
+          bits.push(a);
+        }
+      } catch {}
+    }
+    if (frontMeta.type) bits.push(el('span', '', frontMeta.type));
+    if (frontMeta.created) {
+      const dt = new Date(frontMeta.created);
+      bits.push(el('span', '', isNaN(dt) ? frontMeta.created : dt.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })));
+    }
+    if (bits.length) {
+      const bar = el('div', 'docMeta');
+      bits.forEach((b, i) => { if (i) bar.append(' · '); bar.append(b); });
+      const h1 = article.querySelector('h1');
+      if (h1) h1.after(bar); else article.prepend(bar);
+    }
+  }
   if (isHtml(path)) {
     // Its code, being in a codebase: the page it makes, a press away.
     const says = el('p', 'viewAs', 'In a codebase, so shown as its code. '), page = el('button', 'link', 'show the page');
@@ -9951,10 +10161,6 @@ async function drawDoc(pane, hash, keepScroll) {
     says.append(page);
     (article.querySelector('h1') || article.firstChild)?.after(says);
   }
-  // The main front page has, over its title, where you were, the latest notes and highlights and #fav: side by side,
-  // two across, in the page's flow (25 October 2026; REVIEW.md 79; they were a column at the right, which pushed the
-  // folders' cards down below them). Outside the article, so they are not themselves highlighted.
-  // Its pictures first (up to five, chosen from those on the hub; drawFrontPics), then the boxes.
   if (docOf(path)?.front) { const pics = el('div', 'frontPics'), row = el('div', 'latestRow'); row.append(el('aside', 'latest where'), el('aside', 'latest'), el('aside', 'latest tagbox')); scroller.classList.add('has-latest'); scroller.append(pics, row); drawFrontPics(pics); }
   scroller.append(article);
   v.body.replaceChildren(scroller);
@@ -11682,7 +11888,7 @@ function playersRest(name) {
     // The player opens in the main pane, in a tab of its own (22 November 2026, asked: nothing on the right unless asked
     // for; it opened to the right first before). The → beside it is the right. On a phone, which shows one pane, it rises
     // from the foot of the screen instead (openPlaySheet), over the list and whatever is open.
-    title.onclick = () => (phone.matches ? openPlaySheet() : openDoc(music.path, { pane: 0, keep: true }));
+    title.onclick = () => (phone.matches ? openPlaySheet() : openDoc(music.path, { pane: state.active }));
     // Beside the name, the same two ways said plainly (12 November 2026, asked): ○ opens the player here, in the main
     // pane; → in the right pane (not on a phone, which shows one pane).
     const head = el('div', 'mini-head'), here = el('button', 'ic mini-open', '○');
@@ -12147,8 +12353,33 @@ function lightboxBtns(pane) {
 // bar with a way back (the phone's own back swipe closes it too), and a way to hand it to the device: the share
 // sheet, to save it in Files or open it in Books.
 const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+function openNewTab(url) {
+  const a = el('a');
+  a.href = new URL(url, location.href).href;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  a.style.display = 'none';
+  document.body.append(a);
+  a.click();
+  a.remove();
+}
+async function downloadItem(path) {
+  if (net.online) { openOut(rawUrl(path), givenName(path)); return; }
+  const file = await keptFile(path);
+  if (!file) { sayHere(`“${givenName(path)}” is not saved on this device and the hub is offline.`); return; }
+  const url = URL.createObjectURL(file);
+  openNewTab(url);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
 function openOut(url, name, e) {
-  if (!installed()) { if (!e) window.open(url, '_blank', 'noopener'); return; }   // a link opens its own tab
+  if (!installed()) {
+    if (e) {
+      const a = e.currentTarget?.closest?.('a') || e.target?.closest?.('a');
+      if (a) { a.removeAttribute('download'); a.target = '_blank'; a.rel = 'noopener noreferrer'; return; }
+    }
+    openNewTab(url);
+    return;
+  }
   e?.preventDefault();
   document.querySelector('.outView')?.remove();
   const box = el('div', 'outView'), bar = el('div', 'outBar'), back = el('button', 'outBack', '\u2039 Back to the reader'), frame = el('iframe');
@@ -13027,6 +13258,26 @@ async function drawPdf(pane, path, box, bar, copy) {
     const p = pages.get(unit);
     if (!p) return;
     const shapes = [];
+    // Subtle auto-marked concept definitions sit underneath real highlights on the PDF overlay.
+    p.termHits = [];
+    if (mg?.surface && termsScope() !== 'off' && p.text) {
+      const m = buildDocMatcher(path);
+      const sig = `${termsTick}:${termsScope()}:${notesTick}`;
+      if (!p.termCache || p.termCache.sig !== sig) {
+        p.termCache = { sig, hits: m ? findTermMatches(p.text, m, { inCode: false, maxHits: 36 }) : [] };
+      }
+      if (p.termCache.hits.length) {
+        const pr = p.element.getBoundingClientRect();
+        const col = termColours(typeOf(DEFINITION).color);
+        p.termCache.hits.forEach((hit, idx) => {
+          const rects = mg.surface.rects(unit, hit.start, hit.end) || [];
+          if (!rects.length) return;
+          const boxes = rects.map((b) => ({ left: b.left - pr.left, top: b.top - pr.top, width: b.width, height: b.height }));
+          p.termHits[idx] = hit;
+          shapes.push({ annotation: { id: 'term:' + idx, kind: 'underline', color: col.ink }, boxes });
+        });
+      }
+    }
     for (const n of mine()) {
       const at = marks.get(n.id)?.at.find((a) => a.unit === unit);   // a highlight over several pages: its part on this one
       if (at) shapes.push({ annotation: { id: n.id, kind: 'highlight', color: n.type ? typeOf(n.type).color : '#fbeeb0', note: n.text }, boxes: boxesIn(p.viewport, at) });
@@ -13185,8 +13436,18 @@ async function drawPdf(pane, path, box, bar, copy) {
           for (const p of pages.values()) {
             const r = p.element.getBoundingClientRect();
             if (x < r.left || x > r.right || y < r.top || y > r.bottom) continue;
-            const id = p.overlay.hit(x - r.left, y - r.top)[0];
+            const hits = p.overlay.hit(x - r.left, y - r.top);
+            const id = hits.find((h) => !String(h).startsWith('term:')) || hits[0];
             if (!id) break;
+            if (String(id).startsWith('term:')) {
+              const idx = Number(String(id).slice(5));
+              const hit = p.termHits?.[idx];
+              if (hit) {
+                openTermFly(hit, around(p.overlay.boxesOf(id), r), pane);
+                return true;
+              }
+              break;
+            }
             dropPendingMg();
             selectHighlight(id, around(p.overlay.boxesOf(id), r));
             return true;
@@ -13195,7 +13456,7 @@ async function drawPdf(pane, path, box, bar, copy) {
           return false;
         },
       }, { acrossUnits: true });
-      mg = { lib, engine, summary, selection, recolourer: new lib.Recolorer() };
+      mg = { lib, engine, summary, selection, surface, recolourer: new lib.Recolorer() };
       // A PDF with no bookmarks: the contents the engine finds in its text (headings by their size), for the outline.
       engine.sections().then((list) => {
         if (nav.sections.length || !list?.length) return;
@@ -15496,15 +15757,20 @@ const studioOpen = {
   add(k) { const s = this.now(); s.add(k); state.studioOpen = [...s]; save(); },
   delete(k) { const s = this.now(); s.delete(k); state.studioOpen = [...s]; save(); },
 };
-// The bar that writes: "Record an idea", the clip's box and its button (the Studio's, #idea; the Clips page's, none).
+// The bar that writes: "Write an idea" (opens the bottom note box in idea/clip mode, avoiding a second competing
+// textarea above the phone keyboard) and "Record an idea".
 function clipBar(tags, pane) {
-  const bar = el('div', 'musicBar clipBar'), rec = el('button', 'main', tags.includes('idea') ? 'Record an idea' : 'Record a memo');
+  const isIdea = tags.includes('idea');
+  const bar = el('div', 'musicBar clipBar');
+  const write = el('button', 'main', isIdea ? 'Write an idea' : 'Write a clip');
+  write.type = 'button';
+  write.title = (isIdea ? 'Write an idea note using the input at the bottom' : 'Write a clip using the input at the bottom') + (tags.length ? ', under ' + tags.map((t) => '#' + t).join(', ') : '');
+  write.onclick = () => startClipComposer(tags);
+  const rec = el('button', '', isIdea ? 'Record an idea' : 'Record a memo');
   rec.type = 'button';
   rec.title = 'Record a voice memo now' + (tags.length ? ', put under ' + tags.map((t) => '#' + t).join(', ') : '');
   rec.onclick = () => openMemo({ now: true, tags });
-  const f = clipField({ pane, tagsOf: () => tags, done: () => { if (tags.includes('idea')) studioOpen.add('studio:ideas'); if (views[pane]?.body.contains(f.box)) { const n = f.box.value.length; f.box.focus(); f.box.setSelectionRange(n, n); } clipsAgain(); } });   // the box that takes its place is ready for the next (clipKeepCaret)
-  if (tags.length) f.keep.title += ', under ' + tags.map((t) => '#' + t).join(', ');
-  bar.append(f.box, rec, f.keep, f.said);
+  bar.append(write, rec);
   return bar;
 }
 function studioBody(article, pane) {
@@ -15520,7 +15786,7 @@ function studioBody(article, pane) {
     run.append(foldPanel({
       key: 'studio:' + p.id, opened: studioOpen, sign: KIND_ICONS[p.id === 'ideas' ? 'mic' : 'audio'], name: p.name, sub: (list.length ? countOf(list.length, p.one) : 'nothing yet') + ' · ' + p.says,
       fill: (d) => {
-        if (!list.length) return d.append(el('p', 'sub', p.id === 'songs' ? 'A song exported from Chordbook, or anything tagged #song, shows here.' : p.id === 'ideas' ? 'Record an idea, or type one above and keep it as a clip, and it shows here.' : `Put something under #${p.tag} (“Tag…” in its menu) and it shows here.`));
+        if (!list.length) return d.append(el('p', 'sub', p.id === 'songs' ? 'A song exported from Chordbook, or anything tagged #song, shows here.' : p.id === 'ideas' ? 'Tap “Write an idea” (or use the box along the bottom) or record a voice memo, and it shows here.' : `Put something under #${p.tag} (“Tag…” in its menu) and it shows here.`));
         // The clips typed: their lines, newest first, each its own small file (notes on it as on any).
         const typed = p.id === 'ideas' ? list.filter((it) => typedClip(it.path)) : [];
         if (typed.length) d.append(clipRows(typed, pane));
@@ -17387,7 +17653,7 @@ let homeBooksRoom = HOME_BOOKS;   // how many are shown, while the reader is ope
 function homeBooks(article, pane) {
   const all = bookShelf();
   if (!all.length) return;
-  const box = el('div', 'library home homeBooks'), h = el('h5', '', 'Books'), grid = el('div', 'thumbs shelf');
+  const box = el('div', 'library home homeBooks'), h = el('h5', '', 'Books');
   const n = (k) => all.filter((e) => e.kind === k).length, says = [countOf(n('book'), 'book'), n('tag') ? countOf(n('tag'), 'tag') : '', n('collection') ? countOf(n('collection'), 'collection') : ''].filter(Boolean);
   h.append(el('small', '', ` · ${says.join(', ')}, the last read first`));
   const page = el('button', 'qlink homeBooksAll', 'the Books page');
@@ -17395,17 +17661,46 @@ function homeBooks(article, pane) {
   page.dataset.path = kindPath('book');
   page.onclick = (ev) => openDoc(kindPath('book'), { pane, side: aside(ev) });
   h.append(' ', page);
-  grid.style.setProperty('--card', cardSize() + 'px');
+  const tkey = 'home:books', asTable = state.tables?.[tkey] !== false;
+  const viewAs = el('div', 'viewAs');
+  viewAs.setAttribute('role', 'group');
+  viewAs.setAttribute('aria-label', 'Show Books as');
+  for (const [on, label] of [[true, 'table'], [false, 'cards']]) {
+    const b = el('button', '', label);
+    b.type = 'button';
+    b.setAttribute('aria-pressed', String(asTable === on));
+    b.onclick = () => { const tb = { ...(state.tables || {}) }; if (on) delete tb[tkey]; else tb[tkey] = false; state.tables = tb; save(); showDoc(pane, null, true); };
+    viewAs.append(b);
+  }
+  h.append(viewAs);
+  const body = el('div', asTable ? 'homeBooksTable' : 'thumbs shelf');
+  if (!asTable) body.style.setProperty('--card', cardSize() + 'px');
   const more = el('button', 'qlink kindMore');
   more.type = 'button';
+  const toRow = (e, order) => {
+    if (e.kind === 'collection') return { ...collRow(e.c, countOf(e.n, 'book')), order };
+    if (e.kind === 'tag') return { kind: 'tag', tag: e.tag, name: '#' + e.tag, type: 'Tag', rank: 1, sub: countOf(e.n, 'book'), changed: e.added || 0, order };
+    const b = e.b;
+    return b.book
+      ? { kind: 'book', target: encPath(b.path), path: b.path, d: b, name: bookInfoOf(b.path).title, type: 'EPUB', rank: 2, order }
+      : { kind: 'file', target: encPath(b.path), path: b.path, d: b, name: sortName(b), type: sortKind(b) || '—', rank: 2, order };
+  };
   const draw = () => {
-    grid.replaceChildren(...all.slice(0, homeBooksRoom).map((e) => (e.kind === 'book' ? shelfBook(e.b, pane) : shelfCard(e, pane))));
+    const shown = all.slice(0, homeBooksRoom);
+    if (asTable) {
+      const rows = shown.map(toRow);
+      collectionFacts(rows, new Map());
+      const sorted = sortCollection(rows, sortFor('home:books:order'));
+      body.replaceChildren(collectionTable(sorted, pane, 'home:books:order', draw, ITEM_SORTS));
+    } else {
+      body.replaceChildren(...shown.map((e) => (e.kind === 'book' ? shelfBook(e.b, pane) : shelfCard(e, pane))));
+    }
     const left = all.length - homeBooksRoom;
     if (left > 0) more.textContent = `show ${Math.min(HOME_BOOKS, left)} more (${left} left)`; else more.remove();
   };
   more.onclick = () => { homeBooksRoom += HOME_BOOKS; draw(); };
   draw();
-  box.append(h, grid);
+  box.append(h, body);
   if (all.length > homeBooksRoom) box.append(more);
   article.append(box);
 }
@@ -17633,7 +17928,7 @@ async function showConsole(pane) {
 function showGallery(pane, path) {
   const v = views[pane], folder = folderOf(path), kind = docOf(path).gallery;
   const scroller = el('div', 'scroller'), article = el('article', 'md');
-  article.append(el('h1', '', kind === 'collection' ? collById(collIdOf(path))?.name || 'Collection' : kind === 'sheet' ? sheetById(sheetIdOf(path))?.name || collById(sheetIdOf(path))?.name || 'Sheet' : kind === 'tag' ? '#' + tagOfPath(path) : kind === 'inbox' ? 'Inbox' : kind === 'kind' ? kindById(kindIdOf(path))?.name || 'Kind' : kind === 'studio' ? 'Studio' : kind === 'gauntlet' ? GAUNTLET.name : lineName(folder)));
+  article.append(el('h1', '', kind === 'collection' ? collById(collIdOf(path))?.name || 'Collection' : kind === 'sheet' ? sheetById(sheetIdOf(path))?.name || collById(sheetIdOf(path))?.name || 'Sheet' : kind === 'tag' ? '#' + tagOfPath(path) : kind === 'inbox' ? 'Inbox' : kind === 'kind' ? kindById(kindIdOf(path))?.name || 'Kind' : kind === 'studio' ? 'Studio' : kind === 'gauntlet' ? GAUNTLET.name : kind === 'concepts' ? 'Concepts' : kind === 'concept' ? conceptById(conceptIdOf(path))?.title || 'Concept' : lineName(folder)));
   scroller.append(article);
   clipKeepCaret(pane);   // a clip being typed on the page drawn again: the box that takes its place has the caret
   v.body.replaceChildren(scroller);
@@ -17645,6 +17940,8 @@ function showGallery(pane, path) {
   else if (kind === 'kind') kindBody(article, pane, kindIdOf(path));
   else if (kind === 'studio') studioBody(article, pane);
   else if (kind === 'gauntlet') gauntletAppBody(article, pane);
+  else if (kind === 'concepts') conceptsIndexBody(article, pane);
+  else if (kind === 'concept') conceptPageBody(article, pane, conceptIdOf(path));
   else if (kind === 'inbox') inboxBody(article, pane, folder);
   else if (path.endsWith('/')) folderBody(article, pane, folder, ['one', 'set', 'folder'].includes(kind) ? null : kind);
   else {
@@ -17657,14 +17954,15 @@ function showGallery(pane, path) {
     appendBrowse(article, pane, folder, kind, 'browse:' + path);
     addCover(article, folder);
   }
-  if (kind === 'collection' || kind === 'tag' || kind === 'sheet' || kind === 'kind' || kind === 'studio' || kind === 'gauntlet') addCollectionCrumbs(article, pane, path); else addCrumbs(article, pane, path);
+  const virtualKind = kind === 'collection' || kind === 'tag' || kind === 'sheet' || kind === 'kind' || kind === 'studio' || kind === 'gauntlet' || kind === 'concepts' || kind === 'concept';
+  if (virtualKind) addCollectionCrumbs(article, pane, path); else addCrumbs(article, pane, path);
   // A collection's page has what is done to it under its title, as a folder's has; so has a tag's and a sheet's
   // (they were at the page's foot until 14 November 2026, far from the title they act on: REVIEW.md 132).
   if (kind === 'collection') { const acts = el('div', 'editFront'); acts.append(...collectionActs(collIdOf(path))); actsTop(article, acts); }
   if (kind === 'tag') { const acts = el('div', 'editFront'); acts.append(...tagActs(tagOfPath(path), pane)); actsTop(article, acts); }
   if (kind === 'sheet') { const acts = el('div', 'editFront'); acts.append(...sheetActs(sheetIdOf(path))); actsTop(article, acts); }
   // A folder with no front page has these under the page made for it, as a front page has them (not the inbox, which is the reader's own).
-  if (folder && kind !== 'inbox' && kind !== 'collection' && kind !== 'tag' && kind !== 'sheet' && kind !== 'kind' && kind !== 'studio' && kind !== 'gauntlet') {
+  if (folder && kind !== 'inbox' && !virtualKind) {
     const acts = el('div', 'editFront'), say = el('button', '', 'describe…');
     // No front page yet: this gives the folder one (a title and a description), which then stands for it.
     say.title = 'Give this folder a front page: a title and a description of your own';
@@ -17674,7 +17972,7 @@ function showGallery(pane, path) {
     actsTop(article, acts);
   }
   ensureSlider(article);
-  if (folder && kind !== 'inbox' && kind !== 'collection' && kind !== 'tag' && kind !== 'sheet' && kind !== 'kind' && kind !== 'studio' && kind !== 'gauntlet') { addLockTop(article, folder); addKeepTop(article, folder); }
+  if (folder && kind !== 'inbox' && !virtualKind) { addLockTop(article, folder); addKeepTop(article, folder); }
   scroller.addEventListener('scroll', () => keepPlace(path, scroller.scrollTop), { passive: true });
   scroller.scrollTop = scrollMem.get(pane + ':' + path) ?? placesOf()[path] ?? 0;
 }
@@ -17789,62 +18087,145 @@ function inboxUploads(all, when) {
   }
   return out;
 }
+let inboxQuery = '', inboxKind = 'all';
 function inboxBody(article, pane, folder) {
   const when = (d) => (d.musicApp ? d.musicApp.t : d.lock ? d.t : d.book ? Math.max(...d.pages.map((p) => p.changed || 0)) : isPending(d.path) ? Number.MAX_VALUE : d.changed || 0);
   const since = Date.now() / 1000 - LATELY;
   const newest = sortFor('inbox').desc;
   const fresh = (d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since || isPending(d.path) || wasJustAdded(d.path)) && !isFront(d.path) && !d.front && !d.made && !d.gallery && inView(d);
-  // What is behind a lock (a locked tag, collection or folder) is never a card of its own here, open or shut (1 December
-  // 2026, asked: "If items are in a locked tag, they shouldnt show in the inbox by default, only in a folder card for
-  // that tag/collection which has to be unlocked and is only viewable from inside the unlocked tag"): one card for the
-  // lock stands where the latest of its things would be, an upload of its own, and opens its page (the password first, where it is shut).
-  // Worked out from the whole list, `allDocs`, so a lock kept shut on this device has its card too (heldBehindLocks).
   const raw = allDocs.filter(fresh), lockOfPath = anyLock() ? lockKeysOf(raw) : new Map();
-  const locksHere = new Map();   // lock key → the latest time of its things
+  const locksHere = new Map();
   for (const d of raw) { const k = lockOfPath.get(d.path); if (k) locksHere.set(k, Math.max(locksHere.get(k) || 0, isPending(d.path) ? Number.MAX_VALUE : d.changed || 0)); }
-  // The songs out, one Music card for them (inboxMusicCard), where the latest came.
   const { music: songs, rest: others } = musicOut(raw.filter((d) => !lockOfPath.has(d.path) && !gateOf(d.path)), inboxIsTrack);
   const news = musicNews(songs, { songOf: inboxSongKey, when, seen: musicSeen() });
   if (news) news.just = songs.some((d) => wasJustAdded(d.path));
-  const all = [...asItems(others), ...[...locksHere].map(([lock, t]) => ({ lock, t })), ...(news ? [{ musicApp: news, path: kindPath('music') }] : [])]
-    .sort((a, b) => when(b) - when(a));
-  const whenOf = when;
-  article.append(el('p', 'sub', 'What reached the hub in the last two weeks, from any device, and what is in the inbox: the latest uploads first, each as the files sent together, then the rest by when it came. Songs are in the Music app: one card for them, saying what is new. What a lock holds is one card for the lock.'));
+  const special = [...[...locksHere].map(([lock, t]) => ({ lock, t })), ...(news ? [{ musicApp: news, path: kindPath('music') }] : [])].sort((a, b) => when(b) - when(a));
+  const fileItems = asItems(others).sort((a, b) => when(b) - when(a));
+  article.append(el('p', 'sub', 'Recent additions from the last two weeks and everything in the inbox.'));
   const away = asideShown.on ? 0 : asItems(docs.filter((d) => (d.path.startsWith(folder + '/') || (d.changed || 0) >= since || isPending(d.path) || wasJustAdded(d.path)) && !isFront(d.path) && !d.front && !d.made && !d.gallery && putAway(d.path))).length;
   if (away) article.append(asideNote(away, () => showDoc(pane, null, true)));
-  if (!all.length) { article.append(el('p', 'empty', 'Nothing here yet. What is added with “add files”, or anywhere from any device, shows here.')); return; }
-  // One bar over it all, staying in sight as it scrolls: the order of the times, and the size of the cards (marked as
-  // the page's own slider, so ensureSlider adds no other before the first run of cards, which may be inside a line).
+  if (!fileItems.length && !special.length) { article.append(el('p', 'empty', 'Nothing here yet. What is added with “add files”, or anywhere from any device, shows here.')); return; }
+
+  const kindOfItem = (d) => itemKind({ path: d.book || d.path, links: !!d.links, source: !d.book && isSource(d.path) });
+  const kindCounts = new Map();
+  for (const d of fileItems) { const k = kindOfItem(d); kindCounts.set(k, (kindCounts.get(k) || 0) + 1); }
+  if (inboxKind !== 'all' && !kindCounts.has(inboxKind)) inboxKind = 'all';
+
+  const asTable = state.tables?.inbox !== false;
+  const viewAs = el('div', 'viewAs');
+  viewAs.setAttribute('role', 'group');
+  viewAs.setAttribute('aria-label', 'Show as');
+  for (const [on, label] of [[true, 'table'], [false, 'cards']]) {
+    const b = el('button', '', label);
+    b.type = 'button';
+    b.setAttribute('aria-pressed', String(asTable === on));
+    b.onclick = () => { const tb = { ...(state.tables || {}) }; if (on) delete tb.inbox; else tb.inbox = false; state.tables = tb; save(); showDoc(pane, null, true); };
+    viewAs.append(b);
+  }
   const bar = el('div', 'listBar');
-  if (all.length > 1) bar.append(sortToggle('inbox', () => showDoc(pane, null, true)));
-  bar.append(sizeSlider(' auto'));
+  bar.append(viewAs);
+  const filterIn = el('input', 'inboxFilter');
+  filterIn.type = 'search';
+  filterIn.placeholder = 'Filter inbox…';
+  filterIn.setAttribute('aria-label', 'Filter inbox items');
+  filterIn.value = inboxQuery;
+  bar.append(filterIn);
+  if (!asTable && fileItems.length > 1) bar.append(sortToggle('inbox', () => showDoc(pane, null, true)));
+  if (!asTable) bar.append(sizeSlider(' auto'));
+  const countEl = el('small', 'count', '');
+  bar.append(countEl);
   article.append(bar);
-  // Latest: the last INBOX_UPLOADS uploads, the latest first whatever the order chosen (it is what came last). An
-  // upload of one file is a card, uploads of one file one after another sharing a run of cards; one of more is a line.
-  const ups = inboxUploads(all, when), latest = ups.slice(0, INBOX_UPLOADS);
-  const head = el('h2', 'inboxHead', 'Latest');
-  head.dataset.part = 'latest';
-  article.append(head, el('p', 'sub inboxHeadSub', countOf(latest.filter((u) => !u.wait).length, 'upload') + (latest.some((u) => u.wait) ? ', and what waits to be sent' : '') + ', the latest first'));
-  let grid = null;
-  for (const u of latest) {
-    if (u.items.length > 1) { grid = null; article.append(inboxUpload(u, pane, when, article)); continue; }
-    if (!grid) { grid = el('div', 'thumbs inboxLatest'); grid.style.setProperty('--card', cardSize() + 'px'); article.append(grid); }
-    grid.append(u.items[0].musicApp ? inboxMusicCard(u.items[0].musicApp, pane) : u.items[0].lock ? inboxLockCard(u.items[0].lock, pane) : inboxCard(u.items[0], pane));
+
+  let kindBar = null;
+  if (kindCounts.size > 1) {
+    kindBar = el('div', 'inboxKinds');
+    kindBar.setAttribute('role', 'group');
+    kindBar.setAttribute('aria-label', 'Filter by kind');
+    article.append(kindBar);
   }
-  // The first of what was just added brought into sight, once (showUploaded); a redraw after leaves the scroll as it is.
-  if (!justAdded.scrolled && justAdded.paths.size) {
-    justAdded.scrolled = true;
-    requestAnimationFrame(() => article.querySelector('.justAdded')?.scrollIntoView({ block: 'center' }));
+  if (special.length) {
+    const strip = el('div', 'thumbs inboxSpecial');
+    strip.style.setProperty('--card', cardSize() + 'px');
+    for (const s of special) strip.append(s.musicApp ? inboxMusicCard(s.musicApp, pane) : inboxLockCard(s.lock, pane));
+    article.append(strip);
   }
-  // The rest by when it came (inboxPeriods): a line each, open to begin with at two rows of cards.
-  const rest = ups.slice(INBOX_UPLOADS).flatMap((u) => u.items);
-  if (!rest.length) return;
-  const periods = inboxPeriods(rest, whenOf);
-  if (!newest) { periods.reverse(); for (const p of periods) p.items.reverse(); }
-  const h = el('h2', 'inboxHead', 'Before that');
-  h.dataset.part = 'earlier';
-  article.append(h);
-  for (const p of periods) article.append(inboxPeriod(p, pane, article));
+
+  const host = el('div', 'inboxHost');
+  article.append(host);
+
+  const matchesInbox = (d, q) => {
+    if (!q) return true;
+    const p = d.book || d.path;
+    const ext = fileExtLabel(p, d);
+    const info = d.book ? bookInfoOf(d.book) : null;
+    const hay = [sortName(d), p, ext, info?.author || '', info?.title || '', ...docTags(p)].join(' ').toLowerCase();
+    return q.split(/\s+/).every((w) => hay.includes(w));
+  };
+
+  const renderKinds = () => {
+    if (!kindBar) return;
+    kindBar.replaceChildren();
+    const mk = (id, label, n) => {
+      const b = el('button', '', label);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(inboxKind === id));
+      b.append(el('small', '', String(n)));
+      b.onclick = () => { inboxKind = id; renderKinds(); paint(); };
+      return b;
+    };
+    kindBar.append(mk('all', 'All', fileItems.length));
+    for (const k of ITEM_KINDS) {
+      const n = kindCounts.get(k.id);
+      if (n) kindBar.append(mk(k.id, k.name, n));
+    }
+  };
+
+  const paint = () => {
+    const q = inboxQuery.trim().toLowerCase();
+    const shown = fileItems.filter((d) => (inboxKind === 'all' || kindOfItem(d) === inboxKind) && matchesInbox(d, q));
+    countEl.textContent = q || inboxKind !== 'all' ? `${shown.length} of ${fileItems.length}` : countOf(fileItems.length, 'item');
+    host.replaceChildren();
+    if (!shown.length) {
+      host.append(el('p', 'empty', fileItems.length ? 'No matching items in the inbox.' : ''));
+      return;
+    }
+    if (asTable) {
+      host.append(itemsTable(shown, pane, 'inbox:table', ''));
+    } else {
+      const waiting = shown.filter((d) => when(d) === Number.MAX_VALUE);
+      const dated = shown.filter((d) => when(d) !== Number.MAX_VALUE);
+      const periods = inboxPeriods(dated, when);
+      if (!newest) { periods.reverse(); for (const p of periods) p.items.reverse(); }
+      const groups = [...(waiting.length ? [{ key: 'waiting', name: 'Waiting to send', items: waiting }] : []), ...periods];
+      const INITIAL = 12;
+      for (const g of groups) {
+        const sec = el('div', 'inboxSec');
+        sec.append(el('h2', '', g.name), el('small', '', countOf(g.items.length, 'item')));
+        const grid = el('div', 'thumbs');
+        grid.style.setProperty('--card', cardSize() + 'px');
+        let at = Math.min(g.items.length, Math.max(INITIAL, g.items.findLastIndex(inboxJustAdded) + 1));
+        for (const d of g.items.slice(0, at)) grid.append(inboxCard(d, pane));
+        host.append(sec, grid);
+        if (at < g.items.length) {
+          const more = el('button', 'qlink kindMore', `show ${g.items.length - at} more`);
+          more.type = 'button';
+          more.onclick = () => {
+            for (const d of g.items.slice(at)) grid.append(inboxCard(d, pane));
+            more.remove();
+          };
+          host.append(more);
+        }
+      }
+    }
+    if (!justAdded.scrolled && justAdded.paths.size) {
+      justAdded.scrolled = true;
+      requestAnimationFrame(() => host.querySelector('.justAdded')?.scrollIntoView({ block: 'center' }));
+    }
+  };
+
+  filterIn.oninput = () => { inboxQuery = filterIn.value; paint(); };
+  renderKinds();
+  paint();
 }
 // Whether any lock is set (a folder's, a tag's or a collection's), for what has no need to look when none is.
 const anyLock = () => allLocks().some((l) => l?.hash);
@@ -18123,7 +18504,8 @@ function inboxCard(d, pane, within = '') {
   if (sub) { b.textContent = ''; b.classList.add('two'); b.append(el('span', 'nm', name), el('small', '', sub)); }
   t.append(b);
   const read = d.book ? bookProgress(d) : null;
-  if (booky) t.append(el('em', '', d.book ? 'EPUB' + (read != null ? ` · ${read}%` : '') : 'PDF'));
+  const ext = fileExtLabel(p, d);
+  if (ext) t.append(el('em', '', d.book && read != null ? `${ext} · ${read}%` : ext));
   if (!d.book && !isPending(p)) t.append(keepBtn(p, d.same?.map((m) => m.path)));
   if (d.same) t.title += '\nalso at: ' + d.same.filter((m) => m.path !== d.path).map((m) => m.path).join(', ');   // the same bytes at other paths (step 8b)
   const go = (e) => { const side = e.metaKey || e.ctrlKey || e.altKey; if (isAudio(to) && playable(to) && !side) askPlay(to); else openDoc(to, { pane, side }); };
@@ -18266,12 +18648,13 @@ const fileSize = (n) => (n < 1024 ? n + ' B' : n < 1 << 20 ? Math.max(1, Math.ro
 // or card pointed at, the context menu on a computer, or a long press on a touch screen. What each action does is the
 // reader's own (keepCopy, dropCopy, keepFolder, dropFolder, chooseCollection, startPick, openDoc, openOut), so the
 // buttons that were there before do the same as the menu.
-const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.tagbox .tick[data-target], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree summary[data-colls], #tree .file[data-path], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], table.files tr[data-path], table.files tr[data-folder], table.files tr[data-chip], .thumb[data-chip], details.inboxFolder > summary[data-chip], #found .hit[data-path], #seekNow .hit[data-path], .tagTile[data-chip], .clipLines .clipRow[data-path], #notes .note[data-id], #stampFly .sline[data-id], .tab[title], .tag[data-chip]';
-// What an element on the page stands for: { kind: 'file' | 'book' | 'folder' | 'collection' | 'note', path | id }.
+const ITEM_TARGETS = '.acc > summary[data-folder], .acc > summary[data-coll], .accFile[data-path], .sect.group .file[data-target], .latest.tagbox .tick[data-target], .latest.tagbox .chips button[data-tag], .tagList .item[data-target], #tree summary[data-folder], #tree summary[data-coll], #tree summary[data-colls], #tree summary[data-path], #tree .file[data-path], #tree .file[data-book], #tree .file[data-target], .listing .item[data-path], .thumb[data-path], .thumb[data-folder], .thumb[data-coll], .thumb[data-chip], .thumb[data-tag], .tile[data-path], .tile[data-folder], .tile[data-coll], .track[data-path], table.files tr[data-path], table.files tr[data-folder], table.files tr[data-chip], table.files tr[data-coll], details.inboxFolder > summary[data-chip], details.inboxFolder > summary[data-tag], details.inboxFolder > summary[data-path], details.inboxFolder > summary[data-folder], details.inboxFolder > summary[data-coll], #found .hit[data-path], #seekNow .hit[data-path], .tagTile[data-chip], .clipLines .clipRow[data-path], #notes .note[data-id], #stampFly .sline[data-id], .tab[title], .tag[data-chip], .tag[data-tag]';
+// What an element on the page stands for: { kind: 'file' | 'book' | 'folder' | 'collection' | 'note' | 'tag' | 'sheet', path | id | tag }.
 function itemOf(node) {
   const e = node.closest?.(ITEM_TARGETS);
   if (!e) return null;
   if (e.dataset.chip) return { kind: 'tag', tag: e.dataset.chip, el: e };   // a tag's chip
+  if (e.dataset.tag && !e.dataset.target) return { kind: 'tag', tag: e.dataset.tag, el: e };   // a tag button or tag fold header
   if (e.dataset.coll) return { kind: 'collection', id: e.dataset.coll, el: e };
   if (e.dataset.colls) return { kind: 'collections', el: e };   // the file list's "Collections" line, over them all
   if (e.dataset.id && e.matches('#notes .note, #stampFly .sline')) return { kind: 'note', id: e.dataset.id, el: e };
@@ -18281,7 +18664,7 @@ function itemOf(node) {
     const it = kind === 'collection' ? { kind, id: collIdOf(t) } : kind === 'note' ? { kind, id: t.slice(t.indexOf('#note:') + 6) } : kind === 'folder' ? { kind, path } : itemFromPath(path);
     return { ...(it || { kind: 'none' }), el: e };
   }
-  if (e.dataset.book) return { kind: 'book', path: e.dataset.book, el: e };   // a book's line in a table: the book, not the page it opens on
+  if (e.dataset.book) return { kind: 'book', path: e.dataset.book, el: e };   // a book's line in a table or tree: the book, not the page it opens on
   const it = itemFromPath(e.dataset.path ?? e.title);
   return it ? { ...it, el: e } : null;
 }
@@ -18289,6 +18672,7 @@ function itemOf(node) {
 function itemFromPath(path) {
   if (!path) return null;
   if (isCollPath(path)) return { kind: 'collection', id: collIdOf(path) };
+  if (isTagPath(path)) return { kind: 'tag', tag: tagOfPath(path) };
   if (isSheetPath(path)) return sheetById(sheetIdOf(path)) ? { kind: 'sheet', id: sheetIdOf(path) } : null;
   if (isKindPath(path) || path === MOVEOVER || path === STUDIO_PATH) return null;   // a Kind's page, or Move over, is the reader's own: nothing to keep, tag or remove
   if (path.endsWith(':music')) return { kind: 'folder', path: path.slice(0, -6) };
@@ -18306,7 +18690,7 @@ document.body.append(itemMenu);
 const itemDots = el('button', 'ic', '⋯');
 itemDots.id = 'itemDots';
 itemDots.hidden = true;
-itemDots.title = 'What can be done with this';
+itemDots.title = 'Actions';
 itemDots.setAttribute('aria-label', itemDots.title);
 document.body.append(itemDots);
 itemDots.addEventListener('mouseleave', peekOff);
@@ -18329,159 +18713,188 @@ function openOf(it) {
   if (it.kind === 'note') return notes.some((x) => x.id === it.id) ? () => showNote(it.id) : null;
   return null;
 }
-const OPEN = 'Open', ORGANIZED = /^(Tag…|Add to a collection…)$/;   // the two lines "Tags, Collections…" stands for on a phone
-// The menu's lines for an item: [label, what it does, (asks again first)]. The first is "Open", where it has a page.
-function itemActions(it) {
-  const out = [], put = (label, go, ask = false) => out.push([label, go, ask]);
-  { const go = openOf(it); if (go) put(OPEN, go); }
-  // The same bytes at other paths (step 8b: shown as one item in Kinds and the search): each can be opened where it is.
-  if ((it.kind === 'file' || it.kind === 'book') && !gateOf(it.path)) {
-    const at = matesOf(copyUnit(it.path)), name = (p) => `“${folderOf(p) ? folderOf(p) + '/' : ''}${p.split('/').pop()}”`;
-    const openAt = (p) => (bookSet.has(p) ? openDoc(bookTarget({ book: p, pages: docs.filter((d) => inBook(p, d.path)) })) : openDoc(p));
-    for (const p of at.slice(0, 3)) put(`Open at ${name(p)}`, () => openAt(p));
-    if (at.length > 3) put(`Open at another path (${at.length - 3} more)…`, () => showGate('The same file at other paths', (card) => {
-      for (const p of at) { const b = el('button', 'quiet', p); b.onclick = () => { closeGate(); openAt(p); }; card.append(b); }
-    }, true));
-  }
+const OPEN = 'Open', ORGANIZED = /^(Tags…|Add to collection…)$/;   // the two lines "Tags & collections…" stands for on a phone
+const SEP = { sep: true };
+// The menu's lines for an item: [label, what it does, (asks again first), (disabled why), (opts)], SEP dividers, or { sub, items } submenus.
+function itemActions(it, { fromTab = false, activeTab = false } = {}) {
+  const out = [];
+  const put = (label, go, ask = false, why = '', opts = null) => out.push([label, go, ask, why, opts]);
+  const sep = () => out.push(SEP);
+  const sub = (label, items) => { const clean = cleanMenu(items); if (clean.length) out.push({ sub: label, items: clean }); };
   const target = (p) => encPath(p);
-  // "in a new tab": a tab of its own in the middle pane, after the ones there, what is open left open (as after the tab
-  // bar's +); each such press another tab. Not offered for what has a tab already, which openDoc would only go to.
   const tabbed = (has) => state.panes.some((x) => x.tabs.some(has));
-  const newTab = (label, path, has = (t) => t === path) => { if (!tabbed(has)) put(label, () => openDoc(path, { pane: phone.matches ? state.active : 0, keep: true })); };   // a phone shows one pane: that one
+  const newTab = (label, path, has = (t) => t === path) => { if (!tabbed(has)) put(label, () => openDoc(path, { pane: phone.matches ? state.active : 0, keep: true })); };
+
+  // Group 1: Open / Navigation
+  if (!activeTab) {
+    const go = openOf(it);
+    if (go) put(fromTab ? 'Switch to tab' : OPEN, go, false, '', fromTab ? null : { main: true });
+  }
+
   if (it.kind === 'file' || it.kind === 'book') {
     const open = it.page || (it.kind === 'book' ? bookTarget({ book: it.path, pages: docs.filter((d) => inBook(it.path, d.path)) }) : it.path);
-    newTab('Open in a new tab', open, it.kind === 'book' ? (t) => inBook(it.path, t) : undefined);   // a book is one tab, whatever its page
-    if (!phone.matches) put('Open beside', () => openDoc(open, { side: true }));   // a phone shows one pane: there it would only open it
+    if (!fromTab) newTab('Open in new tab', open, it.kind === 'book' ? (t) => inBook(it.path, t) : undefined);
+    if (!phone.matches) put('Open in split view', () => openDoc(open, { side: true }));
     if (it.kind === 'file' && (isAudio(it.path) || isVideo(it.path)) && playable(it.path) && !gateOf(it.path) && nowPath() !== it.path) put('Play next', () => playNext(it.path));
-    { const song = it.kind === 'file' && !gateOf(it.path) ? songOf(it.path) : null; if (song) put(`Formats (${formatsSaid(song)})…`, () => showSongFormats(song)); }   // a song in two formats: which is kept here, the other in its place
+
+    // Group 2: Organize & Edit
+    sep();
+    { const t = pinTarget(it), on = itemPinned(t); put(on ? 'Unpin from sidebar' : 'Pin to sidebar', () => setPinned('pinItems', t, !on)); }
+    put('Add to collection…', () => chooseCollection([target(it.path)], (c) => openDoc(collPath(c.id))));
+    if (it.kind === 'file' && sheetPickable(it.path) && !gateOf(it.path)) put('Add to sheet…', () => askPickSheet([{ path: it.path }]));
+    put('Tags…', () => askTag({ label: refLabel(it.kind === 'book' ? givenName(it.path) : isMedia(it.path) ? showName(it.path) : titleOf(docOf(it.path)) || it.path), target: target(it.path) }));
+    if (it.kind === 'file' && typedClip(it.path) && !gateOf(it.path)) put('Edit clip…', () => openClip({ path: it.path }));
+    if ((it.kind === 'file' || (it.kind === 'book' && !it.page)) && !isPending(it.path) && !gateOf(it.path)) put('Details…', () => askDetails([it.path]));
+    if ((it.kind === 'file' || (it.kind === 'book' && !it.page)) && editable(it.path)) put('Edit in Organize…', () => editInOrganize(it.path));
+
+    // Group 3: File & offline submenu
+    const fileSub = [];
+    if (it.kind === 'file' && !isPending(it.path)) fileSub.push(['Download (open in new tab)', () => downloadItem(it.path)]);
+    if (it.kind === 'file' && fileUpdatable(it.path)) fileSub.push(['Update file…', () => updateFile(it.path)]);
+    { const song = it.kind === 'file' && !gateOf(it.path) ? songOf(it.path) : null; if (song) fileSub.push([`Formats (${formatsSaid(song)})…`, () => showSongFormats(song)]); }
+    if (!gateOf(it.path)) {
+      const at = matesOf(copyUnit(it.path)), name = (p) => `“${folderOf(p) ? folderOf(p) + '/' : ''}${p.split('/').pop()}”`;
+      const openAt = (p) => (bookSet.has(p) ? openDoc(bookTarget({ book: p, pages: docs.filter((d) => inBook(p, d.path)) })) : openDoc(p));
+      if (at.length) {
+        fileSub.push(SEP);
+        for (const p of at.slice(0, 3)) fileSub.push([`Open copy at ${name(p)}`, () => openAt(p)]);
+        if (at.length > 3) fileSub.push([`Other copies (${at.length - 3} more)…`, () => showGate('The same file at other paths', (card) => {
+          for (const p of at) { const b = el('button', 'quiet', p); b.onclick = () => { closeGate(); openAt(p); }; card.append(b); }
+        }, true)]);
+      }
+    }
+    fileSub.push(SEP);
     if (it.kind === 'book') {
       const pages = docs.filter((d) => inBook(it.path, d.path)), missing = pages.filter((d) => !kept.has(d.path) && !isPending(d.path));
-      if (!missing.length && pages.length) put('Remove the book from this device', async () => { for (const d of pages) await dropCopy(d.path); for (const p of [...records]) if (inBook(it.path, p)) await dropCopy(p); views.forEach((_, i) => renderTabs(i)); }, true);
-      else if (net.online && !keeping) put('Keep the whole book on this device', () => keepAll(givenName(it.path).replace(/\.epub$/i, ''), missing, it.path));
+      if (!missing.length && pages.length) fileSub.push(['Remove offline book', async () => { for (const d of pages) await dropCopy(d.path); for (const p of [...records]) if (inBook(it.path, p)) await dropCopy(p); views.forEach((_, i) => renderTabs(i)); }, true]);
+      else if (net.online && !keeping) fileSub.push(['Keep book offline', () => keepAll(givenName(it.path).replace(/\.epub$/i, ''), missing, it.path)]);
     } else if (pinned(it.path)) {
-      put('Always on this device: connection…', () => statusFlyout(phone.matches ? $('mMore') : pointRect(menuAt)));   // under the phone's ⋯, or where the menu was
+      fileSub.push(['Offline & connection…', () => statusFlyout(phone.matches ? $('mMore') : pointRect(menuAt))]);
     } else if (canKeep(it.path) && !gateOf(it.path) && !isPending(it.path)) {
-      if (kept.has(it.path)) put('Remove from this device', () => dropCopy(it.path), true);
-      else if (net.online) put('Keep on this device', () => keepCopy(it.path));
+      if (kept.has(it.path)) fileSub.push(['Remove offline copy', () => dropCopy(it.path), true]);
+      else if (net.online) fileSub.push(['Keep offline', () => keepCopy(it.path)]);
     }
-    { const t = pinTarget(it), on = itemPinned(t); put(on ? 'Unpin from the top of the list' : 'Pin to the top of the list', () => setPinned('pinItems', t, !on)); }
-    put('Add to a collection…', () => chooseCollection([target(it.path)], (c) => openDoc(collPath(c.id))));
-    if (it.kind === 'file' && sheetPickable(it.path) && !gateOf(it.path)) put('Add to a sheet…', () => askPickSheet([{ path: it.path }]));   // a voice memo or a clip, shown there as a clip (5 December 2026)
-    put('Tag…', () => askTag({ label: refLabel(it.kind === 'book' ? givenName(it.path) : isMedia(it.path) ? showName(it.path) : titleOf(docOf(it.path)) || it.path), target: target(it.path) }));
-    if (it.kind === 'file' && typedClip(it.path) && !gateOf(it.path)) put('Edit…', () => openClip({ path: it.path }));   // a clip typed in the hub: its words, in the box that wrote it
-    if ((it.kind === 'file' || (it.kind === 'book' && !it.page)) && !isPending(it.path) && !gateOf(it.path)) put('Details…', () => askDetails([it.path]));
-    if ((it.kind === 'file' || (it.kind === 'book' && !it.page)) && editable(it.path)) put('Edit in Organize…', () => editInOrganize(it.path));   // its name, tags and details at its own line there, as a draft   // its title, artist, album…: yours win over the file's (ORGANIZATION.md, step 6)
-    if (it.kind === 'file' && !isPending(it.path)) put('Download', () => openOut(rawUrl(it.path), givenName(it.path)));
-    if (it.kind === 'file' && fileUpdatable(it.path)) put('Update from this device…', () => updateFile(it.path));   // a newer version of it, beside it (updateFile); with the hub away, held here until it answers (holdUpload)
-    put(thumbOff(it.path) ? 'Show its thumbnail again' : 'Hide its thumbnail (on every device)', () => setThumbOff(it.path, !thumbOff(it.path)));
-    out.push(showHereAct(it));
-    if (putAway(it.path)) put('Bring back (it was put away)', () => bringBack(asideFiles.has(it.path) ? it.path : [...asideDirs].find((d) => it.path.startsWith(d))));
-    else put('Put away on this device', () => putAside([it.path]));
-    if (deletable(it.path)) put('Delete…', () => askDelete(it.path));   // off the hub for every device, kept aside seven days
+    fileSub.push(showHereAct(it));
+    fileSub.push(SEP);
+    fileSub.push([thumbOff(it.path) ? 'Show thumbnail' : 'Hide thumbnail', () => setThumbOff(it.path, !thumbOff(it.path))]);
+    if (putAway(it.path)) fileSub.push(['Unhide on this device', () => bringBack(asideFiles.has(it.path) ? it.path : [...asideDirs].find((d) => it.path.startsWith(d)))]);
+    else fileSub.push(['Hide on this device', () => putAside([it.path])]);
+    sep();
+    sub('File & offline', fileSub);
+
+    // Group 4: Danger
+    if (deletable(it.path)) { sep(); put('Delete…', () => askDelete(it.path), false, '', { danger: true }); }
   } else if (it.kind === 'folder') {
     const page = pageOf(it.path);
-    if (page) newTab('Open in a new tab', page);
+    if (page && !fromTab) newTab('Open in new tab', page);
+    if (page && !phone.matches) put('Open in split view', () => openDoc(page, { side: true }));
+    sep();
+    { const on = (state.pinned || []).includes(it.path); put(on ? 'Unpin from sidebar' : 'Pin to sidebar', () => setPinned('pinned', it.path, !on)); }
+    put('Add to collection…', () => chooseCollection([target(it.path) + '/'], (c) => openDoc(collPath(c.id))));
+    put('Tags…', () => askTag({ label: lineName(it.path), target: target(it.path) + '/' }));
+    const folderSub = [];
     const h = folderHere(it.path);
     if (h.items.length) {
-      if (h.all) put('Remove the copies from this device', () => dropFolder(it.path), true);
-      else if (net.online && !keeping) put(h.here ? 'Keep the rest on this device' : 'Keep all of it on this device', () => keepFolder(it.path));
+      if (h.all) folderSub.push(['Remove offline copies', () => dropFolder(it.path), true]);
+      else if (net.online && !keeping) folderSub.push([h.here ? 'Keep remaining offline' : 'Keep all offline', () => keepFolder(it.path)]);
     }
-    // Pinned or not: its mark on the line is not shown on a phone, where a line is its name and little else.
-    { const on = (state.pinned || []).includes(it.path); put(on ? 'Unpin from the top of the list' : 'Pin to the top of the list', () => setPinned('pinned', it.path, !on)); }   // its mark on the line is not shown on a phone, where a line is its name and little else
-    put('Add to a collection…', () => chooseCollection([target(it.path) + '/'], (c) => openDoc(collPath(c.id))));
-    put('Tag…', () => askTag({ label: lineName(it.path), target: target(it.path) + '/' }));
-    put(thumbOff(it.path + '/') ? 'Show its picture again' : 'Hide its picture (on every device)', () => setThumbOff(it.path + '/', !thumbOff(it.path + '/')));
-    if (!thumbOff(it.path + '/') && !gateOf(frontOf(it.path))) put('Choose its picture…', () => chooseFolderPicture(it.path));
-    out.push(showHereAct(it));
-    if (asideDirs.includes(it.path + '/')) put('Bring back (it was put away)', () => bringBack(it.path + '/'));
-    else put('Put away on this device', () => putAside([it.path + '/']));
+    folderSub.push(showHereAct(it));
+    folderSub.push(SEP);
+    folderSub.push([thumbOff(it.path + '/') ? 'Show cover image' : 'Hide cover image', () => setThumbOff(it.path + '/', !thumbOff(it.path + '/'))]);
+    if (!thumbOff(it.path + '/') && !gateOf(frontOf(it.path))) folderSub.push(['Choose cover image…', () => chooseFolderPicture(it.path)]);
+    if (asideDirs.includes(it.path + '/')) folderSub.push(['Unhide on this device', () => bringBack(it.path + '/')]);
+    else folderSub.push(['Hide on this device', () => putAside([it.path + '/'])]);
+    sep();
+    sub('Folder & offline', folderSub);
   } else if (it.kind === 'collection') {
     const c = collById(it.id);
     if (!c) return out;
-    newTab('Open in a new tab', collPath(it.id));
-    { const t = pinTarget(it), on = itemPinned(t); put(on ? 'Unpin from the top of the list' : 'Pin to the top of the list', () => setPinned('pinItems', t, !on)); }
+    if (!fromTab) newTab('Open in new tab', collPath(it.id));
+    if (!phone.matches) put('Open in split view', () => openDoc(collPath(it.id), { side: true }));
+    sep();
+    put('Add items…', () => startPick([], it.id));
+    put('New sub-collection…', () => askNewCollection(it.id));
+    { const t = pinTarget(it), on = itemPinned(t); put(on ? 'Unpin from sidebar' : 'Pin to sidebar', () => setPinned('pinItems', t, !on)); }
+    put('Tags…', () => askTag({ label: refLabel(c.name), target: 'collection:' + it.id }));
+    put('Rename…', () => showGate(`Rename “${c.name}”`, (card) => { const [w, name] = field('Its name'), go = el('button', 'main', 'Rename'); name.value = c.name; go.onclick = () => { renameCollection(it.id, name.value); closeGate(); }; onEnter(name, () => go.click()); card.append(w, go); }, true));
+    const collSub = [];
     {
       const t = 'collection:' + it.id, h = targetHere(t);
       if (h.items.length && !h.busy) {
-        if (h.all) put('Remove the copies from this device', () => dropPaths(h.items.map((d) => d.path)), true);
-        else if (net.online && !keeping) put(h.here ? `Keep the rest on this device (${h.missingN})` : `Keep all of it on this device (${h.itemsN})`, () => keepAll(t, h.missing));
+        if (h.all) collSub.push(['Remove offline copies', () => dropPaths(h.items.map((d) => d.path)), true]);
+        else if (net.online && !keeping) collSub.push([h.here ? `Keep remaining offline (${h.missingN})` : `Keep all offline (${h.itemsN})`, () => keepAll(t, h.missing)]);
       }
-      out.push(autoAct(t));
-      out.push(...lockActs(t));
+      collSub.push(autoAct(t));
+      collSub.push(...lockActs(t));
     }
-    put('Add things…', () => startPick([], it.id));
-    put('New collection inside…', () => askNewCollection(it.id));
-    put('Tag…', () => askTag({ label: refLabel(c.name), target: 'collection:' + it.id }));
-    put('Rename…', () => showGate(`Rename “${c.name}”`, (card) => { const [w, name] = field('Its name'), go = el('button', 'main', 'Rename'); name.value = c.name; go.onclick = () => { renameCollection(it.id, name.value); closeGate(); }; onEnter(name, () => go.click()); card.append(w, go); }, true));
-    put('Delete collection (nothing in it is removed)', () => { const up = c.parent ? collPath(c.parent) : config.front; deleteCollection(it.id); if (activeDoc() === collPath(it.id) && up && docOf(up)) openDoc(up); }, true);
+    sep();
+    sub('Offline & lock', collSub);
+    sep();
+    put('Delete collection', () => { const up = c.parent ? collPath(c.parent) : config.front; deleteCollection(it.id); if (activeDoc() === collPath(it.id) && up && docOf(up)) openDoc(up); }, true, '', { danger: true });
   } else if (it.kind === 'sheet') {
     const s = sheetById(it.id), h = sheetHere(it.id);
     if (!s) return out;
-    newTab('Open in a new tab', sheetPath(it.id));
-    put('Change what it finds…', () => askSheet(it.id));
-    put('Another like it…', () => askSheet(null, s.rule));
-    if (h.missing.length && net.online && !keeping) put(`Keep the documents it draws from on this device (${h.missing.length})`, () => keepSheet(it.id));
-    put('Delete sheet (no highlight or note is removed)', () => { const was = activeDoc() === sheetPath(it.id); deleteSheet(it.id); if (was && config.front && docOf(config.front)) openDoc(config.front); }, true);
+    if (!fromTab) newTab('Open in new tab', sheetPath(it.id));
+    if (!phone.matches) put('Open in split view', () => openDoc(sheetPath(it.id), { side: true }));
+    sep();
+    put('Edit filter rule…', () => askSheet(it.id));
+    put('Duplicate sheet…', () => askSheet(null, s.rule));
+    if (h.missing.length && net.online && !keeping) put(`Keep source docs offline (${h.missing.length})`, () => keepSheet(it.id));
+    sep();
+    put('Delete sheet', () => { const was = activeDoc() === sheetPath(it.id); deleteSheet(it.id); if (was && config.front && docOf(config.front)) openDoc(config.front); }, true, '', { danger: true });
   } else if (it.kind === 'collections') {
-    // The "Collections" line of the file list had no menu, so a right click on it gave the browser's own (13 November 2026).
     const det = it.el.parentNode, any = [...det.querySelectorAll(':scope > .kids details')];
     put('New collection…', () => askNewCollection(null));
-    if (!det.open) put('Show the collections', () => { det.open = true; });
+    if (!det.open) put('Expand collections', () => { det.open = true; });
     else {
-      put('Put the collections away', () => { det.open = false; });
-      if (any.some((d) => d.open)) put('Close every collection', () => { for (const d of any) d.open = false; });
+      put('Collapse collections', () => { det.open = false; });
+      if (any.some((d) => d.open)) put('Collapse all nested', () => { for (const d of any) d.open = false; });
     }
   } else if (it.kind === 'tag') {
     const g = groups.find((x) => x.tag === it.tag);
-    newTab('Open in a new tab', tagPath(it.tag));
-    if (!phone.matches) put('Open beside', () => openDoc(tagPath(it.tag), { side: true }));
+    if (!fromTab) newTab('Open in new tab', tagPath(it.tag));
+    if (!phone.matches) put('Open in split view', () => openDoc(tagPath(it.tag), { side: true }));
+    sep();
+    put('Find tagged items', () => findTagged(it.tag));
+    put('Add items…', () => askAddTag(it.tag));
+    put('Pick items…', () => startPickInto(it.tag));
+    const tagSub = [];
     const keep = tagKeepAct(it.tag);
-    if (keep) out.push(keep);
-    out.push(autoAct('#' + it.tag));
-    out.push(...lockActs('#' + it.tag));
-    put('Find what carries it', () => findTagged(it.tag));
-    put('Add…', () => askAddTag(it.tag));
-    put('Pick things for it…', () => startPickInto(it.tag));
-    if (g) put('Delete tag (nothing under it is removed)', () => { groups = groups.filter((x) => x !== g); saveGroups(); renderTree(); }, true);
+    if (keep) tagSub.push(keep);
+    tagSub.push(autoAct('#' + it.tag));
+    tagSub.push(...lockActs('#' + it.tag));
+    sep();
+    sub('Offline & lock', tagSub);
+    if (g) { sep(); put('Delete tag', () => { groups = groups.filter((x) => x !== g); saveGroups(); renderTree(); }, true, '', { danger: true }); }
   } else if (it.kind === 'note') {
     const n = notes.find((x) => x.id === it.id);
     if (!n) return out;
-    // A timestamp (js/stamps.js) is named and removed from here; it goes under a tag or into a collection as itself,
-    // a line of its own that goes to its moment (the same target as any note's).
-    if (isStamp(n)) put(n.text ? 'Rename…' : 'Name it…', () => nameStamp(n.id));
-    put('Tag…', () => askTag({ label: noteLabel(n), target: `${target(n.doc)}#note:${n.id}` }));
-    if (!isStamp(n) && !n.replyTo) put('Send to Writings…', () => wrSendTo(n));   // with its replies, into a piece, under a heading (wrSendTo)
-    put('Add to a collection…', () => chooseCollection([`${target(n.doc)}#note:${n.id}`], (c) => { if (it.el?.closest('#stampFly')) sayHere(`Put in “${c.name}”.`); else openDoc(collPath(c.id)); }));
-    if (!gateOf(n.doc)) put('Add to a sheet…', () => askPickSheet([{ id: n.id }]));   // handpicked (5 December 2026): the passage itself, with what is written on it
-    if (isStamp(n)) put('Delete timestamp', () => noteOp({ kind: 'del', id: n.id }), true);
+    sep();
+    if (isStamp(n)) put(n.text ? 'Rename timestamp…' : 'Name timestamp…', () => nameStamp(n.id));
+    put('Tags…', () => askTag({ label: noteLabel(n), target: `${target(n.doc)}#note:${n.id}` }));
+    if (!isStamp(n) && !n.replyTo) put('Send to Writings…', () => wrSendTo(n));
+    put('Add to collection…', () => chooseCollection([`${target(n.doc)}#note:${n.id}`], (c) => { if (it.el?.closest('#stampFly')) sayHere(`Put in “${c.name}”.`); else openDoc(collPath(c.id)); }));
+    if (!gateOf(n.doc)) put('Add to sheet…', () => askPickSheet([{ id: n.id }]));
+    if (isStamp(n)) { sep(); put('Delete timestamp', () => noteOp({ kind: 'del', id: n.id }), true, '', { danger: true }); }
   }
   return out;
 }
-// "Show on this device" (3 November 2026): from an item in the hub to the real file on the device in hand. A page cannot
-// open a file manager, so what it does depends on where the reader is:
-// - on the hub's own computer (the session says `here`), the server shows it there: Finder or File Explorer with it
-//   selected, or its folder opened on Linux (POST /api/reveal; API.md, "Show on this device"). A file, a book's .epub, a
-//   folder. Needs the server running: greyed out, saying so, when it is out of reach.
-// - anywhere else (the phone), only what is saved on this device: the copy kept in this browser's storage is handed to
-//   the share sheet ("Save to Files" on an iPhone, or open it in another app), or where there is none (a computer's
-//   browser), saved as a download. Works with the server off. Greyed out, with the reason, for what is not kept here
-//   (the user's ask: "greyed out if the file isn't saved to the device"), a folder, or a book (kept as its pages, not
-//   as the .epub file).
-// The line: [label, what it does, asks again, why it cannot be done (greyed out) or ''].
 function showHereAct(it) {
-  const label = 'Show on this device', off = (why) => [label, null, false, why];
+  const onHub = !hub.url && session?.here;
+  const label = onHub ? 'Show in file manager' : 'Share / save copy…';
+  const off = (why) => [label, null, false, why];
   const path = it.path;
-  if (path === CONSOLE) return off('The console is a page of the hub, not a file.');
-  if (hubAppOf(path)) return off('An app of the hub, not a file' + (hubAppOf(path).data ? ': what it keeps is “' + hubAppOf(path).data + '”.' : '.'));
-  if (!hub.url && session?.here) {
-    if (isPending(path)) return off('It is still waiting to be sent to the hub, so it is not on this computer’s disk yet.');
-    if (!net.online) return off('The hub’s server is not running: start it, and this shows it in the file manager.');
+  if (path === CONSOLE) return off('The console is a hub page, not a file.');
+  if (hubAppOf(path)) return off('A hub app, not a file' + (hubAppOf(path).data ? ': data stored in “' + hubAppOf(path).data + '”.' : '.'));
+  if (onHub) {
+    if (isPending(path)) return off('Still waiting to sync to the hub disk.');
+    if (!net.online) return off('Start the hub server to reveal files in the file manager.');
     return [label, () => revealHere(path)];
   }
-  if (it.kind === 'folder') return off('A folder can be shown only on the hub’s own computer. Here, show a file in it that is kept on this device.');
-  if (it.kind === 'book') return off('A book is kept here as its pages, not as its .epub file. On the hub’s own computer this shows the file.');
-  if (!kept.has(path)) return off('Not saved on this device. Keep it on this device first (in this menu, with the server in reach).');
-  return [label + '…', () => handOver(path)];
+  if (it.kind === 'folder') return off('Folders can only be revealed on the hub computer.');
+  if (it.kind === 'book') return off('Books are cached as pages here; reveal .epub on the hub computer.');
+  if (!kept.has(path)) return off('Save an offline copy first (Keep offline above).');
+  return [label, () => handOver(path)];
 }
 async function revealHere(path) {
   let r, why = '';
@@ -18529,59 +18942,128 @@ async function handOver(path) {
 // A line on the status box over the file list, for a while; on a phone, where that box is in a drawer out of sight, a
 // card over the page.
 function sayHere(text) {
-  if (phone.matches) return showGate('Show on this device', (card) => card.append(el('p', 'say', text)), true);
+  if (phone.matches) return showGate('File action', (card) => card.append(el('p', 'say', text)), true);
   net.said = text;
   renderNet();
   setTimeout(() => { if (net.said === text) { net.said = ''; renderNet(); } }, 10000);
 }
+// Strip leading/trailing/duplicate dividers and empty entries from any menu list.
+function cleanMenu(list) {
+  const out = [];
+  for (const x of list || []) {
+    if (!x) continue;
+    if (x.sep) { if (out.length && !out[out.length - 1].sep) out.push(SEP); continue; }
+    if (x.sub) { const items = cleanMenu(x.items); if (items.length) out.push({ sub: x.sub, items }); continue; }
+    out.push(x);
+  }
+  while (out.length && out[out.length - 1].sep) out.pop();
+  return out;
+}
 // Show the menu for an item, at a point on the screen (kept inside the window). A line under a tag has, last, the way
 // out from under it.
 function showItemMenu(it, x, y) {
-  const acts = itemActions(it), tag = it.el?.dataset.tag, target = it.el?.dataset.target;
+  const tag = it.el?.dataset.tag, target = it.el?.dataset.target;
   const tabPane = it.el?.matches('.tab[title]') ? views.findIndex((v) => v.tabsEl.contains(it.el)) : -1;
-  if (tabPane >= 0) acts.unshift(['Close this tab', () => closeTab(tabPane, it.el.title)]);   // a tab's own ×, which the ⋯ covered: first, before "Open" (it is open)
-  // Where the fingers do the work (a phone, a tablet), tagging and collections are one line, "Tags, Collections…": the sheet at
-  // the foot, this line selected in it, more added by a tap, and put under tags and in collections until it is closed.
+  const activeTab = tabPane >= 0 && state.panes[tabPane]?.active === it.el.title;
+  const acts = itemActions(it, { fromTab: tabPane >= 0, activeTab });
+  if (tabPane >= 0) {
+    acts.unshift(['Tab history…', () => showRecent(tabPane, it.el)]);
+    acts.unshift(['Close tab', () => closeTab(tabPane, it.el.title)]);
+  }
+  // Where the fingers do the work (a phone, a tablet), tagging and collections are one line, "Tags & collections…".
   const item = (phone.matches || touch.matches) && !pick.on && it.el ? pickLine(it.el) : null;
   if (item) {
-    const at = acts.findIndex(([label]) => ORGANIZED.test(label));
-    if (at >= 0) acts.splice(at, 0, ['Tags, Collections…', () => startPick([item], null, null, true)]);
-    for (let i = acts.length - 1; i >= 0; i--) if (ORGANIZED.test(acts[i][0])) acts.splice(i, 1);
+    const at = acts.findIndex((a) => Array.isArray(a) && ORGANIZED.test(a[0]));
+    if (at >= 0) acts.splice(at, 0, ['Tags & collections…', () => startPick([item], null, null, true)]);
+    for (let i = acts.length - 1; i >= 0; i--) if (Array.isArray(acts[i]) && ORGANIZED.test(acts[i][0])) acts.splice(i, 1);
   }
-  { const inColl = it.el?.closest?.('[data-in-coll]')?.dataset.inColl, as = it.el?.dataset.item; if (inColl && as && collById(inColl)) setVia(as, inColl); }   // "Open" in this menu goes through the collection too (addCrumbs)
-  { const out = collectionOut(it); if (out) acts.push(out); }
-  if (tag && target) acts.push([`Take out of #${tag}`, () => { untag(tag, target, !!it.el.closest('.tagItems')); renderTree(); if (seekOn() && !seekEl.hidden) drawNow(); }, true]);
+  { const inColl = it.el?.closest?.('[data-in-coll]')?.dataset.inColl, as = it.el?.dataset.item; if (inColl && as && collById(inColl)) setVia(as, inColl); }
+  const tail = [];
+  { const out = collectionOut(it); if (out) tail.push([...out, '', { danger: true }]); }
+  if (tag && target) tail.push([`Remove from #${tag}`, () => { untag(tag, target, !!it.el.closest('.tagItems')); renderTree(); if (seekOn() && !seekEl.hidden) drawNow(); }, true, '', { danger: true }]);
+  if (tail.length) acts.push(SEP, ...tail);
   showMenu(acts, x, y);
 }
-// "Remove from collection “name”" (15 November 2026, asked: "remove a folder or anything from a collection with right
-// click"): last in the menu of anything shown as in a collection, wherever it is shown so: its page (the cards and the
-// list's lines), the front page's panel of it, and its lines in the file list. The place marks the collection
-// (`data-in-coll`) and the item what it is in it as (`data-item`, its target); a collection inside it (its `parent`) has
-// no target and is moved up a level instead, to where the collection is. Asked twice. Only the collection changes:
-// nothing is removed from the hub or from this device (takeOutOf, moveCollection).
 function collectionOut(it) {
   const inColl = it.el?.closest?.('[data-in-coll]')?.dataset.inColl, c = inColl && collById(inColl);
   if (!c) return null;
-  const label = `Remove from collection “${c.name}”`, as = it.el.dataset.item;
+  const label = `Remove from “${c.name}”`, as = it.el.dataset.item;
   if (as && isGroup(c)) return inGroup(c, as) ? [label, () => takeOutOf(c.id, as), true] : null;
   if (as) return flatItems(c.items).some((x) => x.target === as) ? [label, () => takeOutOf(c.id, as), true] : null;
   if (it.kind === 'collection' && it.id !== c.id && collById(it.id)?.parent === c.id) return [label, () => moveCollection(it.id, c.parent || null), true];
   return null;
 }
-// The menu itself, for any list of [label, what it does, (asks again first)].
-function showMenu(acts, x, y, above = null) {
-  if (!acts.length) return;
-  menuAt = { x, y };
-  menuSource(null);
-  itemMenu.replaceChildren(...acts.map(([label, go, ask, why], i) => {
-    const b = el('button', i === 0 && label === OPEN ? 'main' : '', label);   // "Open", first, stands out
+function closeSubMenus(except = null) {
+  for (const w of itemMenu.querySelectorAll('.menuSubWrap.open')) {
+    if (w === except) continue;
+    w.classList.remove('open');
+    w.querySelector(':scope > .menuSubBtn')?.setAttribute('aria-expanded', 'false');
+    const sub = w.querySelector(':scope > .subMenu');
+    if (sub) sub.hidden = true;
+  }
+}
+function positionSubMenu(wrap) {
+  const sub = wrap.querySelector(':scope > .subMenu'), btn = wrap.querySelector(':scope > .menuSubBtn');
+  if (!sub || !btn) return;
+  if (phone.matches || touch.matches) { sub.style.left = ''; sub.style.top = ''; sub.style.maxHeight = ''; return; }
+  const br = btn.getBoundingClientRect(), sw = sub.offsetWidth, sh = sub.offsetHeight;
+  const rightSpace = innerWidth - br.right - 8, leftSpace = br.left - 8;
+  const left = rightSpace >= sw || rightSpace >= leftSpace ? Math.min(br.right + 4, innerWidth - sw - 8) : Math.max(8, br.left - sw - 4);
+  const top = Math.max(8, Math.min(br.top - 4, innerHeight - sh - 8));
+  sub.style.left = left + 'px';
+  sub.style.top = top + 'px';
+  sub.style.maxHeight = Math.max(120, innerHeight - 16) + 'px';
+}
+function buildMenuNodes(list, isRoot = true) {
+  return cleanMenu(list).map((entry, i) => {
+    if (entry.sep) {
+      const hr = el('hr', 'menuSep');
+      hr.setAttribute('role', 'separator');
+      return hr;
+    }
+    if (entry.sub) {
+      const wrap = el('div', 'menuSubWrap'), btn = el('button', 'menuSubBtn'), arrow = el('span', 'subArrow', '▸'), panel = el('div', 'subMenu');
+      btn.type = 'button';
+      btn.setAttribute('role', 'menuitem');
+      btn.setAttribute('aria-haspopup', 'menu');
+      btn.setAttribute('aria-expanded', 'false');
+      btn.append(el('span', 'subLabel', entry.sub), arrow);
+      panel.setAttribute('role', 'menu');
+      panel.hidden = true;
+      panel.append(...buildMenuNodes(entry.items, false));
+      const openSub = () => {
+        closeSubMenus(wrap);
+        wrap.classList.add('open');
+        btn.setAttribute('aria-expanded', 'true');
+        panel.hidden = false;
+        positionSubMenu(wrap);
+      };
+      const toggleSub = () => {
+        if (wrap.classList.contains('open')) { closeSubMenus(); btn.focus(); }
+        else openSub();
+      };
+      btn.onclick = (e) => { e.stopPropagation(); toggleSub(); };
+      wrap.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') openSub(); });
+      wrap.append(btn, panel);
+      return wrap;
+    }
+    const [label, go, ask, why, opts] = entry;
+    const isMain = opts?.main || (isRoot && i === 0 && label === OPEN);
+    const b = el('button', (isMain ? 'main' : '') + (opts?.danger ? ' danger' : ''), label);
     b.type = 'button';
     b.setAttribute('role', 'menuitem');
-    // A line that cannot be done here is greyed out with its reason under it, rather than left out or failing silently.
     if (!go) { b.disabled = true; b.setAttribute('aria-disabled', 'true'); b.classList.add('off'); if (why) b.append(el('span', 'why', why)); return b; }
     b.onclick = () => { if (ask && b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = label + ' — sure?'; return; } closeItemMenu(); go(); };
     return b;
-  }));
+  });
+}
+// The menu itself, supporting flat items, dividers ({ sep: true }), and nested submenus ({ sub, items }).
+function showMenu(acts, x, y, above = null) {
+  const clean = cleanMenu(acts);
+  if (!clean.length) return;
+  menuAt = { x, y };
+  menuSource(null);
+  itemMenu.replaceChildren(...buildMenuNodes(clean, true));
   itemMenu.hidden = false;
   itemMenu.style.maxHeight = '';
   itemMenu.classList.remove('scrollMenu');
@@ -18595,37 +19077,58 @@ function showMenu(acts, x, y, above = null) {
   const w = itemMenu.offsetWidth, h = itemMenu.offsetHeight;
   itemMenu.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + 'px';
   itemMenu.style.top = Math.max(8, Math.min(rise ? above - h : y, innerHeight - h - 8)) + 'px';
-  const first = itemMenu.querySelector('button:not(:disabled)');
+  const first = itemMenu.querySelector(':scope > button:not(:disabled), :scope > .menuSubWrap > .menuSubBtn');
   first?.classList.add('cur');
   first?.focus();
 }
-// Where a menu came from, marked while it is up (30 November 2026, asked: "put the + sign glowing behind/at the source
-// point of the context menu to make it clear what it is"): the button it came from glows (`.menuSrc`); with that button
-// out of sight (⌘I with the list shut: the menu in the middle) the menu carries a glowing "+" at its corner (`.fromAdd`).
 function menuSource(btn, off) {
   document.querySelectorAll('.menuSrc').forEach((b) => b.classList.remove('menuSrc'));
   itemMenu.classList.remove('fromAdd');
   if (!btn || itemMenu.hidden) return;
   if (off) itemMenu.classList.add('fromAdd'); else btn.classList.add('menuSrc');
 }
-// Its lines by the keys (30 November 2026, asked: "after Cmd I, arrow keys should navigate the upload context menu"):
-// ↑ ↓ (and ← →) from line to line, round at the ends, Home and End; greyed lines are passed over. Taken first of all the
-// keys while the menu is up (`shortcutKey`, so inside a document's frame too, through `keysIn`), whatever has the focus
-// and with ⌘ or Ctrl still held from the ⌘I that opened it (1 December 2026: "I cant use arrow keys on the context once
-// its open with cmd I?": the arrows came with ⌘ down and were let pass, and Ctrl+← was back). The line the arrows are
-// on is marked (`.cur`), so Enter takes it even where the focus could not follow (a frame keeping it).
-itemMenu.addEventListener('pointerover', (e) => { const b = e.target.closest?.('button:not(:disabled)'); if (b) { itemMenu.querySelectorAll('button.cur').forEach((x) => x.classList.remove('cur')); b.classList.add('cur'); } });   // one line marked: the pointer's, or the arrows'
+itemMenu.addEventListener('pointerover', (e) => {
+  const b = e.target.closest?.('button:not(:disabled)');
+  if (!b) return;
+  if (e.pointerType === 'mouse' && !b.closest('.menuSubWrap')) closeSubMenus();
+  itemMenu.querySelectorAll('button.cur').forEach((x) => x.classList.remove('cur'));
+  b.classList.add('cur');
+});
 function menuKey(e) {
   if (itemMenu.hidden || e.altKey || e.shiftKey) return false;
-  const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key], end = { Home: 'first', End: 'last' }[e.key];
-  const btns = [...itemMenu.querySelectorAll('button:not(:disabled)')];
+  const openSub = itemMenu.querySelector('.menuSubWrap.open > .subMenu:not([hidden])');
+  const activeEl = itemMenu.contains(document.activeElement) ? document.activeElement : itemMenu.querySelector('button.cur');
+  const inSub = openSub && openSub.contains(activeEl);
+  const scope = inSub ? openSub : itemMenu;
+  const btns = [...scope.querySelectorAll(':scope > button:not(:disabled), :scope > .menuSubWrap > .menuSubBtn')];
   if (!btns.length) return false;
-  const at = btns.indexOf(itemMenu.contains(document.activeElement) ? document.activeElement : itemMenu.querySelector('button.cur'));
+  const at = btns.indexOf(activeEl);
+  if (e.key === 'ArrowRight' && !inSub && activeEl?.classList?.contains('menuSubBtn')) {
+    e.preventDefault(); e.stopImmediatePropagation();
+    const wrap = activeEl.closest('.menuSubWrap');
+    closeSubMenus(wrap);
+    wrap.classList.add('open');
+    activeEl.setAttribute('aria-expanded', 'true');
+    const sub = wrap.querySelector(':scope > .subMenu');
+    sub.hidden = false;
+    positionSubMenu(wrap);
+    const first = sub.querySelector('button:not(:disabled)');
+    if (first) { itemMenu.querySelectorAll('button.cur').forEach((b) => b.classList.remove('cur')); first.classList.add('cur'); first.focus(); }
+    return true;
+  }
+  if (e.key === 'ArrowLeft' && inSub) {
+    e.preventDefault(); e.stopImmediatePropagation();
+    const trigger = openSub.closest('.menuSubWrap')?.querySelector(':scope > .menuSubBtn');
+    closeSubMenus();
+    if (trigger) { itemMenu.querySelectorAll('button.cur').forEach((b) => b.classList.remove('cur')); trigger.classList.add('cur'); trigger.focus(); }
+    return true;
+  }
   if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !itemMenu.contains(document.activeElement)) {
     e.preventDefault(); e.stopImmediatePropagation();
     btns[Math.max(0, at)].click();
     return true;
   }
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key], end = { Home: 'first', End: 'last' }[e.key];
   if (!step && !end) return false;
   e.preventDefault();
   e.stopImmediatePropagation();
@@ -18643,25 +19146,22 @@ document.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   showItemMenu(it, e.clientX, e.clientY);
 });
-// On a line of a list or a tab the ⋯ takes a place of its own at the line's end, after its keep mark, arrow and the
-// rest (1 November 2026: lying over the line's end, it covered them): the line keeps that room empty until it is
-// pointed at (a spacer, DOT_ROWS below), so nothing moves when it comes. Over a card, a table's row or a note it
-// still comes over the corner, where they have nothing to press.
-const DOT_ROWS = '.tab[title], .clipLines .clipRow[data-path], #tree .file[data-path], .sect.group .file[data-target], .accList .accFile[data-path], .accList details.acc > summary[data-folder], .accList details.acc > summary[data-coll]';
-document.head.append(el('style', '', `@media (pointer: fine) { :is(${DOT_ROWS})::after { content: ''; flex: none; width: 24px; height: 1px; } :is(${DOT_ROWS}):has(> #itemDots:not([hidden]))::after { display: none; } }`));
+// On a line of a list or a tab, #itemDots.inRow is positioned absolutely on the right inside pre-reserved trailing
+// padding so hovering a row can NEVER alter flex height or width or shift neighbouring items on desktop.
+const DOT_ROWS = '.tab[title], .clipLines .clipRow[data-path], #tree .file[data-path], #tree .file[data-book], #tree .file[data-target], .sect.group .file[data-target], .accList .accFile[data-path], .accList details.acc > summary[data-folder], .accList details.acc > summary[data-coll], .tagList .item[data-target], .latest.tagbox .tick[data-target], .listing .item[data-path]';
+document.head.append(el('style', '', `@media (any-hover: hover) { :is(${DOT_ROWS}) { position: relative; padding-right: 30px !important; } }`));
 function hideDots() { dotsFor = null; itemDots.hidden = true; if (itemDots.parentNode !== document.body) document.body.append(itemDots); }
 document.addEventListener('pointerover', (e) => {
   if (e.pointerType !== 'mouse') return;
-  // Over one of the item's own buttons or links (keep, download, +): where the ⋯ has its own place on the line it stays
-  // beside them; where it would lie over them, it steps aside so that the press reaches them.
   if (e.target !== itemDots && e.target.closest('button:not(.clipGo), a, select, input')) { if (dotsFor && !itemDots.contains(e.target) && !(itemDots.parentNode === dotsFor && dotsFor.contains(e.target))) hideDots(); return; }
   const it = itemOf(e.target);
-  // Off every item (or the item redrawn away), the ⋯ goes: left where it was, it would lie over whatever is there now.
-  if (!it || it.kind === 'collections') { if (e.target !== itemDots && dotsFor) hideDots(); return; }   // (the "Collections" line has its + there, and its menu on a right click)
+  if (!it || it.kind === 'collections' || it.el.matches('#notes .note, .tag[data-chip], .tag[data-tag], .tagTile[data-chip], .latest.tagbox .chips button[data-tag]')) { if (e.target !== itemDots && dotsFor) hideDots(); return; }
   if (it.el === dotsFor) return;
   dotsFor = it.el;
   itemDots.hidden = false;
   if (it.el.matches(DOT_ROWS)) {
+    itemDots.style.left = '';
+    itemDots.style.top = '';
     itemDots.classList.add('inRow');
     it.el.append(itemDots);
     return;
@@ -18669,10 +19169,16 @@ document.addEventListener('pointerover', (e) => {
   itemDots.classList.remove('inRow');
   if (itemDots.parentNode !== document.body) document.body.append(itemDots);
   const r = it.el.getBoundingClientRect();
-  // A line found by the search has its "open on right" arrow at its right end (rightBtn): the ⋯ comes just before it,
-  // never over it (22 November 2026: with longer lists of what was found, it lay over the arrow and took its press).
-  const arrow = it.el.querySelector(':scope > .sideB'), end = arrow && arrow.offsetParent ? arrow.getBoundingClientRect().left - 2 : r.right;
-  itemDots.style.left = Math.max(0, end - 26) + 'px';
+  // Shift floating ⋯ cleanly left of any visible top-right action cluster (keep/play/chevron/table action cells/sidebar buttons) so controls never overlap.
+  let end = r.right;
+  if (it.el.matches('.homeCollGrid .thumb.coll')) end = Math.min(end, r.right - 30);
+  for (const ctl of it.el.querySelectorAll(':scope > :is(button, a, .acts, .fopen, .keepB, .playB, .sideB, .plus, .pin, .st, .quick), :scope > td.dl :is(button, a)')) {
+    if (ctl === itemDots || !ctl.offsetParent) continue;
+    const cr = ctl.getBoundingClientRect();
+    if (!cr.width || !cr.height) continue;
+    if (cr.right > r.left + r.width * 0.4 && cr.top < r.top + 36 && cr.bottom > r.top) end = Math.min(end, cr.left - 4);
+  }
+  itemDots.style.left = Math.max(r.left + 4, end - 26) + 'px';
   itemDots.style.top = (r.top + Math.min(r.height, 28) / 2 - 11) + 'px';
 });
 document.addEventListener('pointerout', (e) => {
@@ -19345,18 +19851,28 @@ function pageMenu() {
   // the … button on docs, takes up room in the context menu, remove those"; REVIEW.md 223): never a line for each tab here.
   const others = (p?.tabs || []).filter((x) => x !== path);
   if (others.length) put(`Other tabs · ${others.length}…`, () => showPageMenu(others.map((t) => [tabName(t), () => { remember(pane); leave(pane); p.active = t; renderTabs(pane); showDoc(pane).then(chrome); }])));
-  if (path) put('Close this tab', () => closeTab(pane, path));
+  if (path) put('Close this tab', () => quickClose());
   put('Open another page in a new tab', () => addTab());
+  put('Look & themes…', () => showLook());
+  if (docOf(kindPath('music'))) put('Music', () => openDoc(kindPath('music'), { pane: 0 }));
+  put('Apps…', () => runKey('apps'));
+  if (phone.matches) put(quickOpen ? 'Hide quick tools' : 'Quick tools…', () => setQuickOpen(!quickOpen));
   put('Settings…', toggleSettings);
   // A thought caught from whatever page is in front (28 November 2026, asked): a clip typed, or a memo recorded at once.
   put('Write a clip…', () => openClip());
   put('Record a voice memo…', () => openMemo({ now: true }));
   const it = path ? itemFromPath(path) : null;
-  if (it) for (const a of itemActions(it).filter(([label]) => label !== 'Open beside' && label !== 'Open' && label !== 'Open its page')) out.push(a);
+  const skipPageOpen = new Set(['Open beside', 'Open', 'Open in new tab', 'Open page', 'Open its page']);
+  const pushAct = (a) => {
+    if (!a || a.sep) return;
+    if (a.sub) { for (const sub of a.items || []) pushAct(sub); return; }
+    if (Array.isArray(a) && !skipPageOpen.has(a[0])) out.push(a);
+  };
+  if (it) for (const a of itemActions(it)) pushAct(a);
   // What is done to a folder or a collection, from the foot of its page (describe, update, lock, remove; rename, move…),
   // and the folders on it as cards or as a list.
   const article = views[pane]?.scroller;
-  for (const b of article?.querySelectorAll('.editFront > button') || []) if (!b.disabled && !out.some(([l]) => l.toLowerCase() === b.textContent.trim().toLowerCase())) put(b.textContent.trim().replace(/^./, (c) => c.toUpperCase()), () => b.click());
+  for (const b of article?.querySelectorAll('.editFront > button') || []) if (!b.disabled && !out.some((x) => Array.isArray(x) && x[0].toLowerCase() === b.textContent.trim().toLowerCase())) put(b.textContent.trim().replace(/^./, (c) => c.toUpperCase()), () => b.click());
   if (article?.querySelector('.thumbs.sets')) put(view.phoneCards ? 'Show the folders as a list' : 'Show the folders as cards', () => { view.phoneCards = !view.phoneCards; store.set('view', view); document.body.classList.toggle('phoneCards', view.phoneCards); });
   return out;
 }
@@ -19370,12 +19886,19 @@ const SORTS = [
   ['notes', true, 'Most notes first'], ['notes', false, 'Fewest notes first'], ['kind', false, 'By kind of file'], ['kind', true, 'By kind of file, reversed'],
 ];
 // A tag's page and the inbox are by when each was put there, latest first, until another rule is chosen.
-const defaultSort = (key) => (key.endsWith(':order') ? { by: 'order', desc: false } : key.startsWith('browse:collection:') || key.startsWith('tag:') || key === 'inbox' ? { by: 'added', desc: true } : { by: 'name', desc: false });
+const defaultSort = (key) => (key.endsWith(':order') ? { by: 'order', desc: false } : key.startsWith('browse:collection:') || key.startsWith('tag:') || key === 'inbox' || key === 'inbox:table' ? { by: 'added', desc: true } : { by: 'name', desc: false });
 const sortFor = (key) => state.sort?.[key] || defaultSort(key);
 function setSort(key, by, desc) { state.sort = { ...(state.sort || {}), [key]: { by, desc } }; save(); }
 const sortName = (d) => (d.book ? d.title : isBinary(d.path) ? showName(d.path) : titleOf(d));
 const sortChanged = (d) => (d.book ? Math.max(0, ...d.pages.map((p) => p.changed || 0)) : d.changed || 0);
 const sortKind = (d) => (d.book ? 'EPUB' : (/\.([a-z0-9]{1,6})$/i.exec(d.path)?.[1] || '').toUpperCase());
+function fileExtLabel(path, d = null) {
+  if (d?.book || /\.epub(\/|$)/i.test(path || '')) return 'EPUB';
+  if (d?.links) return 'LINKS';
+  const base = (path || '').split('/').pop() || '';
+  const m = /\.([a-z0-9]{1,6})$/i.exec(base);
+  return m ? m[1].toUpperCase() : '';
+}
 // `sizes`: what /api/files gave for the folders concerned (sizesIn), for "largest first"; without it sizes are unknown and alike.
 function sortItems(items, { by, desc }, sizes = new Map()) {
   const recent = new Map((state.recent || []).map((p, i) => [p, i]));
@@ -19585,7 +20108,8 @@ function appendBrowse(article, pane, folder, first = null, key = 'browse:' + fol
         t.title = d.path;
         if (isImage(d.path)) { const img = el('img'); img.loading = 'lazy'; img.alt = ''; img.onload = () => shapeCard(img); mediaSrc(d.path).then((src) => { img.src = src; }); t.append(img); }
         else { const still = videoThumb(d.path); still.addEventListener('loadedmetadata', () => shapeCard(still)); t.append(still); }
-        t.append(el('b', '', showName(d.path)), keepBtn(d.path));
+        const ext = fileExtLabel(d.path, d);
+        t.append(el('b', '', showName(d.path)), ...(ext ? [el('em', '', ext)] : []), keepBtn(d.path));
         t.onclick = (e) => openDoc(d.path, { pane, side: e.metaKey || e.ctrlKey || e.altKey });
         grid.append(t);
       }
@@ -19684,24 +20208,20 @@ function goTo(pane, slug) {
 function onDocClick(e, pane) {
   const mark = e.target.closest('mark');
   if (mark) return selectHighlight(mark.dataset.note, mark.getBoundingClientRect());
-  // A picture in a document opens in the viewer, where it can be seen full size.
-  // One of a gallery (a paragraph of nothing but pictures, as a piece published from Writings writes them): the hub's
-  // gallery of the document's pictures, stepped through from it.
   const pic = e.target.closest('img[data-path]');
   if (pic && !e.target.closest('a') && pic.closest('p.gallery')) return openGallery(docGallery(state.panes[pane].active), 'p:' + pic.dataset.path);
   if (pic && !e.target.closest('a') && docOf(pic.dataset.path)) return openDoc(pic.dataset.path, { pane, side: e.metaKey || e.ctrlKey || e.altKey });
   const a = e.target.closest('a');
-  if (!a) return;
+  if (!a) { pressTerm(e, pane); return; }
   const href = a.getAttribute('href') || '';
-  // A link to a note or a highlight by its id (`ann:<id>`, drawn as `#note:<id>`: safeHtml), as a piece published from
-  // Writings cites one: followed as a note's is.
   const ann = href.startsWith('#note:') ? annId(href) : '';
   if (ann && notes.some((n) => n.id === ann)) { e.preventDefault(); return followLink(ann, { pane, how: linkHow(e) }); }
   if (href.startsWith('#')) { e.preventDefault(); return jumpTo(pane, decodeURIComponent(href.slice(1))); }
   if (/^[a-z]+:/i.test(href)) { a.target = '_blank'; a.rel = 'noopener'; return; }
   const [file, hash] = href.split('#');
   if (!file) return;
-  const resolved = resolve(state.panes[pane].active, file);
+  const baseDoc = a.closest('[data-base-doc]')?.dataset.baseDoc || state.panes[pane].active;
+  const resolved = resolveDocLink(baseDoc, file);
   const target = docOf(resolved);
   e.preventDefault();
   if (!target) { if (!hub.url) openOut(rawUrl(resolved), resolved.split('/').pop()); return; }
@@ -20375,12 +20895,20 @@ function renderContext() {
     x.title = 'Drop the quote';
     x.onclick = () => { pendingQuote = ''; dropPendingMg(); renderContext(); renderNotes(false); };
     c.append('On: ', x, el('b', '', '“' + pendingQuote + '”'));
+  } else if (clipModeNow()) {
+    const cm = clipModeNow(), isIdea = cm.tags.includes('idea');
+    const x = el('button', '', '×');
+    x.type = 'button';
+    x.title = isIdea ? 'Cancel idea note' : 'Cancel clip';
+    x.onclick = () => confirmDiscard(() => { composerClip = null; input.value = ''; setClipDraft(''); renderContext(); paintIdle(); input.blur(); });
+    const tagStr = cm.tags.length ? ' · ' + cm.tags.map((t) => '#' + t).join(' ') : '';
+    c.append(el('b', '', isIdea ? 'New idea' : 'New clip'), tagStr, ' ', x);
   } else {
     const cur = views[state.active].cur;
     if (askWords && input.value.trim()) return c.append(el('b', '', mediaFor(d.path) ? 'Mark a moment first' : 'Select the words first'), mediaFor(d.path) ? ': a note goes on a moment (M, or “mark”). It is kept here meanwhile.' : ': a note goes on a highlight. It is kept here meanwhile.');
     c.append('In: ', el('b', '', (d.front ? 'Front page' : titleOf(d)) + (cur && cur.textContent !== d.title ? ' › ' + cur.textContent : '')), mediaFor(d.path) ? (touch.matches ? '  · “mark” pins the note to where it is playing' : '  · M, or “mark”, pins the note to where it is playing') : '  · select words to write a note on them');
   }
-  if (hl || pendingQuote || pendingTime || mine || to) askWords = false;
+  if (hl || pendingQuote || pendingTime || mine || to || clipModeNow()) askWords = false;
 }
 // While nothing is being written, the note box is one line: the button that puts the bars away, the box itself, and #fav.
 // What it is about, the help and "Save note" come when the box is pressed into, or while it holds something (text, a
@@ -20388,25 +20916,75 @@ function renderContext() {
 // press: a button in it must not move from under the finger or the pointer.
 const composerEl = $('composer'), HELP = input.placeholder;
 let pressingComposer = false, idleTimer = 0;
+let composerClip = null;   // { tags: string[] } when writing a Studio idea or clip in the bottom composer
+function clipModeNow() {
+  if (composerClip) return composerClip;
+  if (editingNote || replyTo || hlNote() || pendingQuote || pendingTime) return null;
+  const doc = activeDoc();
+  if (doc === STUDIO_PATH) return { tags: ['idea'], implicit: true };
+  if (doc === kindPath('clip')) return { tags: [], implicit: true };
+  return null;
+}
+function startClipComposer(tags = ['idea']) {
+  const next = [...tags];
+  const open = () => {
+    composerClip = { tags: next };
+    editingNote = null;
+    replyTo = null;
+    activeHl = null;
+    pendingQuote = '';
+    pendingTime = null;
+    dropPendingMg();
+    hideFlyout();
+    if (phone.matches) away();
+    if (!input.value.trim()) { const draft = clipDraftNow(); if (draft) input.value = draft; }
+    renderContext();
+    paintIdle();
+    input.focus();
+    const n = input.value.length;
+    input.setSelectionRange(n, n);
+  };
+  if (!composerClip && unsaved()) return confirmDiscard(open);
+  open();
+}
 // "Save note" with words selected and nothing written is "Highlight" (23 November 2026, asked: the phone's way to the
 // highlight Enter makes on a computer, in the thumb's reach): pressed, the words are highlighted in the colour in use, as
 // the flyout's check does. Back to "Save note" as soon as anything is typed, and never for a reply or an edit.
 const highlightsNow = () => !input.value.trim() && !!pendingQuote && !replyTo && !editingNote && !hlNote() && !!activeDoc();
 function paintSend() {
-  const b = $('send'), hl = highlightsNow(), say = hl ? 'Highlight' : 'Save note';
-  if (b.textContent !== say) { b.textContent = say; b.title = hl ? 'Highlight the words selected, in the colour in use' : 'Save the note'; }
+  const b = $('send'), cm = clipModeNow(), hl = !cm && highlightsNow();
+  const say = cm ? (cm.tags.includes('idea') ? 'Keep idea' : 'Keep clip') : hl ? 'Highlight' : 'Save note';
+  const title = cm ? (cm.tags.includes('idea') ? 'Keep this idea in Studio' : 'Keep this clip') : hl ? 'Highlight the words selected, in the colour in use' : 'Save the note';
+  if (b.textContent !== say) b.textContent = say;
+  b.title = title;
 }
 function paintIdle() {
   clearTimeout(idleTimer);
+  const cm = clipModeNow();
+  if (cm) input.dataset.from = '../'; else delete input.dataset.from;
   paintSend();
-  const busy = !!input.value.trim() || !!replyTo || !!editingNote || !!hlNote() || !!pendingQuote || pick.on || !!linkAsk || document.activeElement === input;
+  const busy = !!input.value.trim() || !!replyTo || !!editingNote || !!hlNote() || !!pendingQuote || !!composerClip || pick.on || !!linkAsk || document.activeElement === input;
   if (!busy && pressingComposer) return;   // tried again when the press is over
   composerEl.classList.toggle('idle', !busy);
   paintQuickRow();
-  input.placeholder = !busy ? 'Write a note…' : touch.matches ? (pendingQuote || hlNote() ? 'Write a note on these words…' : 'Write a note…') : HELP;   // a touch screen has no keys to name (REVIEW.md 66)
+  input.placeholder = cm
+    ? (!busy || touch.matches
+      ? (cm.tags.includes('idea') ? 'Write an idea…' : 'Write a clip…')
+      : (cm.tags.includes('idea') ? `Write an idea…  (${keyLabel('mod+enter', MAC)} to keep)` : `Write a clip…  (${keyLabel('mod+enter', MAC)} to keep)`))
+    : !busy ? 'Write a note…' : touch.matches ? (pendingQuote || hlNote() ? 'Write a note on these words…' : 'Write a note…') : HELP;   // a touch screen has no keys to name (REVIEW.md 66)
 }
-const idleSoon = () => { clearTimeout(idleTimer); idleTimer = setTimeout(paintIdle, 250); };
-input.addEventListener('focus', paintIdle);
+const idleSoon = () => {
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    if (composerClip && !input.value.trim() && document.activeElement !== input && !pressingComposer) { composerClip = null; renderContext(); }
+    paintIdle();
+  }, 250);
+};
+input.addEventListener('focus', () => {
+  if (clipModeNow() && !input.value.trim()) { const draft = clipDraftNow(); if (draft) input.value = draft; }
+  renderContext();
+  paintIdle();
+});
 // While a note is written on words (a selection, or a highlight), the words stay in sight just above the note box: on a
 // phone the box opens taller, and the keyboard comes up under it (REVIEW.md 67). Scrolled only if they are under it.
 function passageInSight() {
@@ -20429,7 +21007,7 @@ function passageInSight() {
   else if (r.top < head) sc.scrollTop -= head - r.top + 24;
 }
 input.addEventListener('focus', () => setTimeout(passageInSight, 250));   // once the box has opened out
-input.addEventListener('input', paintIdle);
+input.addEventListener('input', () => { if (clipModeNow()) setClipDraft(input.value); paintIdle(); });
 composerEl.addEventListener('focusout', idleSoon);
 composerEl.addEventListener('pointerdown', () => { pressingComposer = true; });
 for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, () => { if (pressingComposer) { pressingComposer = false; idleSoon(); } }, true);
@@ -20470,6 +21048,7 @@ function editNote(id) {
 }
 function startEdit(n) {
   const id = n.id;
+  composerClip = null;
   editingNote = id;
   replyTo = null;
   activeHl = null;
@@ -20483,6 +21062,7 @@ function startEdit(n) {
   input.focus();
 }
 function replyToNote(id) {
+  composerClip = null;
   editingNote = null;
   replyTo = id;
   activeHl = null;
@@ -20527,6 +21107,30 @@ $('composer').onsubmit = async (e) => {
   e.preventDefault();
   discardAsk = null;   // saved, not discarded
   const text = input.value.trim(), doc = activeDoc();
+  const cm = clipModeNow();
+  if (cm) {
+    if (!text) return input.focus();
+    const sendB = $('send');
+    if (sendB.disabled) return;
+    sendB.disabled = true;
+    let path = null, why = '';
+    try { path = await addClip(text, cm.tags); } catch (err) { why = err?.message || String(err); }
+    sendB.disabled = false;
+    if (!path || typeof path !== 'string') {
+      clipTell(`Not kept: ${why || 'this device would not keep it'}. Your words are still here.`);
+      return input.focus();
+    }
+    endRefs();
+    input.value = '';
+    setClipDraft('');
+    composerClip = null;
+    if (cm.tags.includes('idea')) studioOpen.add('studio:ideas');
+    renderContext();
+    paintIdle();
+    clipsAgain();
+    clipTell(`Kept${isPending(path) ? ' on this device' : ''}: “${docOf(path)?.title || typedClipName(path)}”.`, 'Open', () => openDoc(path));
+    return;
+  }
   if (highlightsNow()) { await highlightSelection(curType().id); return paintSend(); }   // "Highlight" (paintSend)
   if (!text || !doc) return;
   const hl = hlNote(), to = replyTo && notes.find((n) => n.id === replyTo), mine = editingNote && notes.find((n) => n.id === editingNote);
@@ -20549,7 +21153,7 @@ $('composer').onsubmit = async (e) => {
   renderContext();
   renderNotes();   // the words let go: no "attach selection" left on the notes (the page's highlights as noteOp left them)
   await loadNotes({ quiet: true });   // the server's copy, drawn only if it differs
-  if (!state.notesOpen) setNotesOpen(true);
+  if (!notesVisible()) setNotesOpen(true, { forceEmpty: true });
   // The note itself, wherever it is in the list (newest passage first, so a new one near the top; before 30 October
   // 2026 the list's last element was scrolled to: the oldest).
   (id && notesEl.querySelector(`.note[data-id="${CSS.escape(id)}"]`))?.scrollIntoView({ block: 'nearest' });
@@ -20560,6 +21164,7 @@ input.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     endRefs();
     if (discardAsk) discardNow();   // asked already: Escape again lets it go
+    else if (composerClip) confirmDiscard(() => { composerClip = null; input.value = ''; setClipDraft(''); renderContext(); paintIdle(); input.blur(); });
     else if (editingNote) confirmDiscard(() => { editingNote = null; input.value = ''; renderContext(); renderNotes(false); });
     else if (replyTo) { replyTo = null; renderContext(); }   // what is written stays, now a note of its own
   }
@@ -22339,14 +22944,27 @@ function orgContextMenu(e) {
 // The reader's lines for one thing, as Organize offers them: a line that opens a page closes Organize first (its draft
 // kept), "Edit in Organize…" left out, and the table drawn again after (a tag given, a copy kept, a file deleted).
 function orgWrapActs(acts) {
-  return acts.filter(([label]) => label !== 'Edit in Organize…').map(([label, go, ask, why]) => [label, go && (async () => {
-    if (/^Open/.test(label)) closeOrganize();
-    const again = () => { orgRowsAt = null; if (org) orgRepaint(); };
-    await go();
-    again();
-    // A line that asks first (Tag…, Details…, Delete…) changes things when its dialog is done: drawn again then too.
-    if (!gate.hidden) { const mo = new MutationObserver(() => { if (gate.hidden) { mo.disconnect(); again(); } }); mo.observe(gate, { attributes: true, attributeFilter: ['hidden'] }); }
-  }), ask, why]);
+  const out = [];
+  for (const entry of acts) {
+    if (!entry) continue;
+    if (entry.sep) { out.push(entry); continue; }
+    if (entry.sub) {
+      const wrapped = orgWrapActs(entry.items || []);
+      if (wrapped.length) out.push({ sub: entry.sub, items: wrapped });
+      continue;
+    }
+    const [label, go, ask, why, opts] = entry;
+    if (label === 'Edit in Organize…') continue;
+    out.push([label, go && (async () => {
+      if (/^Open/.test(label)) closeOrganize();
+      const again = () => { orgRowsAt = null; if (org) orgRepaint(); };
+      await go();
+      again();
+      // A line that asks first (Tag…, Details…, Delete…) changes things when its dialog is done: drawn again then too.
+      if (!gate.hidden) { const mo = new MutationObserver(() => { if (gate.hidden) { mo.disconnect(); again(); } }); mo.observe(gate, { attributes: true, attributeFilter: ['hidden'] }); }
+    }), ask, why, opts]);
+  }
+  return out;
 }
 function orgOneActs(path) {
   const it = itemFromPath(path);
@@ -26019,18 +26637,9 @@ function seatLow() {
 }
 function seatBar() {
   seatLow();
-  const c = $('composer');
-  const inRow = document.body.classList.contains('qbar') && c.classList.contains('idle') && getComputedStyle(c).display !== 'none';
-  const files = $('mFiles'), find = $('mFind'), notes = $('mNotes'), more = $('mMore');
-  if (inRow === barInRow()) return;
-  if (inRow) {
-    quickRow.prepend(files, find); quickRow.querySelector('[data-key="notes"]').after(notes); quickRow.querySelector('[data-key="closeTab"]').before(more);
-    find.textContent = 'find';
-    quickRow.classList.remove('folded');
-  } else {
-    $('mobileBar').append(...BAR_HOME.map((id) => $(id)));
-    find.textContent = 'find';   // find in this page is the word wherever it is; the magnifier is the search of the hub (2 December 2026, asked: "find and search, need to make sure they're differentiated")
-  }
+  // Keep navigation buttons permanently anchored in #mobileBar so controls never jump when typing or switching pages.
+  if (barInRow()) $('mobileBar').append(...BAR_HOME.map((id) => $(id)));
+  $('mFind').textContent = 'find';
 }
 barHook = placeBar;
 phone.addEventListener('change', placeBar);
@@ -26102,11 +26711,18 @@ function paintQuickRow() {
   seatBar();
   if (!phone.matches && !document.body.classList.contains('dquick')) return;
   const a = activeDoc() || '', tabs = state.panes[state.active]?.tabs || [];
-  const doc = document.body.classList.contains('fullable'), below = document.body.classList.contains('qbar');
-  quickRow.classList.toggle('shut', doc && !quickOpen && !below);
-  bareQuick.hidden = !doc || below;
-  bareQuick.setAttribute('aria-pressed', doc && quickOpen);
-  const show = { find: !!a && findable(a) && !!(isPdf(a) || views[state.active]?.surface), music: !!docOf(kindPath('music')), prevTab: tabs.length > 1, nextTab: tabs.length > 1, closeTab: !!a && !(tabs.length === 1 && a === config.front) };
+  // On phone, keep the bottom dock to two clean rows by default; #quickRow opens on demand from ⋯ -> Quick tools.
+  quickRow.classList.toggle('shut', phone.matches && !quickOpen);
+  bareQuick.hidden = true;
+  bareQuick.setAttribute('aria-pressed', String(phone.matches && quickOpen));
+  const show = {
+    find: !!a && findable(a) && !!(isPdf(a) || views[state.active]?.surface),
+    music: !!docOf(kindPath('music')),
+    prevTab: !phone.matches && tabs.length > 1,
+    nextTab: !phone.matches && tabs.length > 1,
+    closeTab: !phone.matches && !!a && !(tabs.length === 1 && a === config.front),
+    notes: !phone.matches,
+  };
   for (const b of quickRow.children) if (b.dataset.key in show) b.hidden = !show[b.dataset.key];
   // How many tabs lie before this one and after it: the row's ‹ and › greyed where there are none, the faint ones
   // beside the page's name only where there are some.
@@ -26122,33 +26738,45 @@ function paintQuickRow() {
   const n = ($('mNotes').textContent.match(/\((\d+)\)/) || [])[1] || '';
   $('mNotes').dataset.n = n;
   if (quickCount.textContent !== n) { quickCount.textContent = n; const nb = quickCount.parentElement; nb.setAttribute('aria-label', nb.title + (n ? `, ${n}` : '')); }
-  // What is in front changed: the row is out again (a page opened at its remembered place, or one too short to scroll,
-  // never folds it by itself: only the reader's own scrolling does).
+  if (phone.matches && !$('composer').classList.contains('idle')) document.body.classList.remove('m-scroll-hide');
+  // Switching pages restores the bottom navigation row cleanly.
   const now = state.active + '\n' + a;
-  if (now !== quickFront) { quickFront = now; quickRow.classList.remove('folded'); if (quickOpen) { quickOpen = false; quickRow.classList.toggle('shut', doc && !below); bareQuick.setAttribute('aria-pressed', 'false'); } }
+  if (now !== quickFront) {
+    quickFront = now;
+    quickRow.classList.remove('folded');
+    document.body.classList.remove('m-scroll-hide');
+    if (quickOpen) { quickOpen = false; quickRow.classList.toggle('shut', phone.matches); bareQuick.setAttribute('aria-pressed', 'false'); }
+  }
 }
 let quickFront = '';
 placeBar();   // here, once all the row's own are made
-// Folded away while the page is scrolled on by the reader's finger, back when scrolled up 24 px or more or near the
-// top. Only the page's own scroller counts (not a code block or a table scrolled sideways), only just after a touch
-// moved (not a place restored as a page opens), and not while the fold itself moves the page's end (--note-room
-// follows the note box's height, and a page at its end is pulled up as it shrinks: that is not the reader scrolling).
+// Auto-collapse the secondary phone navigation row while scrolling down to read, and restore it on upward scroll or at top/bottom.
 const quickTop = new WeakMap();
 let quickMoved = 0, quickToggled = 0;
 document.addEventListener('touchmove', () => { quickMoved = Date.now(); }, { passive: true, capture: true });
-const quickFold = (on) => { if (on && barInRow()) return;   /* the only way to the list, ⋯ and the notes: never folded away */ if (quickRow.classList.contains('folded') !== on) { quickRow.classList.toggle('folded', on); quickToggled = Date.now(); } };
+const quickFold = (on) => {
+  if (!phone.matches) return;
+  const activeTyping = !$('composer').classList.contains('idle');
+  const next = on && !activeTyping;
+  if (document.body.classList.contains('m-scroll-hide') !== next) {
+    document.body.classList.toggle('m-scroll-hide', next);
+    quickToggled = Date.now();
+  }
+  if (quickRow.classList.contains('folded') !== next) quickRow.classList.toggle('folded', next);
+};
 document.addEventListener('scroll', (e) => {
   const at = e.target;
   if (!phone.matches || !(at?.classList?.contains('scroller') || at?.classList?.contains('pdfpages')) || !at.closest?.('#panes .pane')) return;
   const was = quickTop.get(at), now = at.scrollTop, t = Date.now();
   if (was === now) return;   // sideways
   quickTop.set(at, now);
-  if (was == null || t - quickMoved > 1000 || t - quickToggled < 400) return;
-  if (quickOpen && Math.abs(now - was) > 8) return setQuickOpen(false);   // asked for over a document: reading on puts it away
-  if (now <= 48) quickFold(false);
-  else if (now > was) quickFold(true);
+  if (was == null || t - quickMoved > 1000 || t - quickToggled < 320) return;
+  if (quickOpen && Math.abs(now - was) > 8) return setQuickOpen(false);
+  const nearBottom = at.scrollHeight - (now + at.clientHeight) <= 40;
+  if (now <= 48 || nearBottom) quickFold(false);
+  else if (now - was >= 14) quickFold(true);
   else if (was - now >= 24) quickFold(false);
-  else quickTop.set(at, was);   // a small step up: measured from where it was
+  else quickTop.set(at, was);
 }, true);
 // The page's title swiped sideways (23 November 2026, asked): the next tab (swiped left) or the one before. A tap still
 // opens the contents; the title starts past the left edge's 24 px, so the drawers' swipes are not taken from it.
@@ -26311,6 +26939,7 @@ function tagFrontBox(article, tag) {
   const f = (Array.isArray(config.tagFronts) ? config.tagFronts : []).find((x) => tagFold(x.tag) === tagFold(tag));
   if (!f || !docOf(f.path) || gateOf(f.path)) return;
   const box = el('section', 'tagFront'), open = el('button', 'qlink', 'open the folder’s front page');
+  box.dataset.baseDoc = f.path;
   open.type = 'button';
   open.onclick = (e) => openDoc(f.path, { side: e.metaKey || e.ctrlKey || e.altKey });
   article.append(box);
@@ -26841,11 +27470,36 @@ function showMark(bar, mark) {
   if (b.left < a.left || b.right > a.right) bar.scrollLeft += b.left - a.left - 8;
 }
 function forgetTagScrolls(where) { for (const k of [...tagScrolls.keys()]) if (k.startsWith(where + '|')) tagScrolls.delete(k); }
-// Only tags supplied exclusively by Focus Aid clips are tucked away. Shared and user-created tags stay general.
+// Split tags into general hub tags, Focus Aid clips-only tags, and music-only tags (shown inside the Music app).
+function isMusicPath(p) {
+  return !!p && isAudio(p) && itemKind({ path: p }) === 'music';
+}
+function isMusicTarget(raw) {
+  const kind = targetKind(raw);
+  if (kind === 'collection' || kind === 'tag') return false;
+  const p = targetPath(raw);
+  if (!p) return false;
+  if (kind === 'folder') {
+    const prefix = p.endsWith('/') ? p : p + '/';
+    const inside = docs.filter((d) => d.path.startsWith(prefix) && !d.gallery && !isFront(d.path));
+    return inside.length > 0 && inside.every((d) => isMusicPath(d.path));
+  }
+  return isMusicPath(p);
+}
 function tagSplit(every) {
   const fromClips = (t) => !t.group && t.files.length > 0 && t.files.every((p) =>
     p.split('/').some((part) => /^focus[ -]aid[ -]clips$/i.test(part)));
-  return { general: every.filter((t) => !fromClips(t)), clips: every.filter(fromClips) };
+  const fromMusic = (t) => {
+    if (lowEq(t.tag, FAV)) return false;
+    const items = flatItems(t.items || []), files = t.files || [];
+    if (!items.length && !files.length) return false;
+    return items.every((it) => isMusicTarget(it.target)) && files.every((p) => isMusicPath(p));
+  };
+  return {
+    general: every.filter((t) => !fromClips(t) && !fromMusic(t)),
+    clips: every.filter(fromClips),
+    music: every.filter((t) => !fromClips(t) && fromMusic(t)),
+  };
 }
 // A fold of tags ("Tags (12)"), opened or closed as it was left on this device (state.navTagsOpen).
 function drawTagFold(section, redraw, key, label, list) {
@@ -27240,7 +27894,7 @@ function showBacklinks(id) {
   if (!hl) return;
   const linked = passageNotes(hl).filter((n) => linkedFrom(n.id).length);
   for (const n of linked) openBack.add(n.id);
-  if (phone.matches) { if (!document.body.classList.contains('m-right')) drawer('right'); } else if (!state.notesOpen) setNotesOpen(true);
+  if (phone.matches) { if (!document.body.classList.contains('m-right')) drawer('right'); } else if (!notesVisible()) setNotesOpen(true, { forceEmpty: true });
   renderNotes(false);
   notesEl.querySelector(`.note[data-id="${CSS.escape((linked[0] || hl).id)}"] .backLinks`)?.scrollIntoView({ block: 'nearest' });
 }
@@ -27255,7 +27909,7 @@ async function followLink(id, { side = false, from = '', pane = state.active, ho
   if (!beside) way.leave({ ...paneSpot(state.active), pane: state.active, note: from });
   await openLink(n.doc, { pane, how });
   linkedTo = id;
-  if (!phone.matches && !state.notesOpen) setNotesOpen(true);
+  if (!phone.matches && !notesVisible()) setNotesOpen(true, { forceEmpty: true });
   showNote(id);
   renderNotes(false);
   notesEl.querySelector(`.note[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
@@ -28054,6 +28708,7 @@ async function highlightSelection(typeId) {
   activeHl = n.id;
   await loadNotes();
   renderContext();
+  if (typeId === DEFINITION && noteMemo?.recorder?.state !== 'recording') askTerm(n.id);
 }
 async function pickType(typeId) {
   const hl = hlNote();
@@ -28063,6 +28718,8 @@ async function pickType(typeId) {
   await noteOp({ kind: 'set', id: hl.id, fields: { type: typeId } });
   await loadNotes();
   renderContext();
+  repaintAllTerms();
+  if (typeId === DEFINITION && noteMemo?.recorder?.state !== 'recording') askTerm(hl.id);
 }
 function selectHighlight(id, rect) {
   activeHl = id;
@@ -28112,7 +28769,7 @@ function renderTypes() {
   for (const t of types()) { const sw = el('span', 'swatch'); sw.style.background = t.color; sw.title = t.name; sum.append(sw); }
   sum.append(el('span', '', 'highlight types'));
   box.append(sum);
-  const saveTypes = async () => { config = ours(await api('/api/config', 'PUT', { highlights: types() })); renderNotes(); };
+  const saveTypes = async () => { config = ours(await api('/api/config', 'PUT', { highlights: types() })); applyTermStyle(); renderNotes(); };
   for (const t of types()) {
     const row = el('div', 'type' + (t.id === curType().id ? ' cur' : ''));
     const color = el('input');
@@ -28120,13 +28777,25 @@ function renderTypes() {
     color.value = t.color;
     color.title = 'Change colour';
     color.onchange = () => { t.color = color.value; saveTypes(); };
-    const name = el('span', '', t.name);
-    name.contentEditable = 'plaintext-only';
-    name.spellcheck = false;
-    name.title = 'Click to rename';
-    name.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); name.blur(); } };
-    name.onblur = () => { const v = name.textContent.trim(); if (v && v !== t.name) { t.name = v; saveTypes(); } else name.textContent = t.name; };
-    row.append(color, name);
+    if (t.id === DEFINITION) {
+      const name = el('span', 'fixed', t.name);
+      name.title = 'Definition highlights automatically mark defined concepts across your documents';
+      const scope = el('select', 'termScope');
+      scope.title = 'Where defined concepts are subtly auto-marked as you read';
+      scope.setAttribute('aria-label', 'Concept auto-mark scope');
+      for (const [val, lbl] of [['off', 'off'], ['doc', 'this doc'], ['workspace', 'workspace'], ['hub', 'everywhere']]) scope.append(new Option(lbl, val));
+      scope.value = termsScope();
+      scope.onchange = () => setTermsScope(scope.value);
+      row.append(color, name, scope);
+    } else {
+      const name = el('span', '', t.name);
+      name.contentEditable = 'plaintext-only';
+      name.spellcheck = false;
+      name.title = 'Click to rename';
+      name.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); name.blur(); } };
+      name.onblur = () => { const v = name.textContent.trim(); if (v && v !== t.name) { t.name = v; saveTypes(); } else name.textContent = t.name; };
+      row.append(color, name);
+    }
     box.append(row);
   }
   const add = el('button', '', '+ add a type');
@@ -28579,6 +29248,11 @@ function renderNotes(rehighlight = true) {
   const carry = carryLines(doc);
   if (carry) notesEl.append(carry);
   if (!mine.length) notesEl.append(el('p', 'empty', 'Select text to highlight it, or write a note below.'));
+  const wasVis = notesVisible(), wasCount = notesCountNow;
+  notesEmpty = !(mine.length > 0 || !!carry || !!wayB || !!looking);
+  notesCountNow = mine.length;
+  if (notesForcedDoc !== null && notesForcedDoc !== doc) notesForcedDoc = null;
+  if (notesVisible() !== wasVis || notesCountNow !== wasCount) applyLayout();
   // Replies are shown under the note they answer, in its thread, oldest first; a reply to a reply goes in the same
   // thread. A reply whose note was removed stands on its own, and says so.
   const byId = new Map(mine.map((n) => [n.id, n]));
@@ -28629,6 +29303,23 @@ function renderNotes(rehighlight = true) {
       if (lost.has(n.id)) div.classList.add('lost');
       if (n.id === linkedTo) div.classList.add('linkedTo');   // a link was followed to this one
       if (n.text) div.append(noteText(n.text, { at: n.id, chain: [n.id] }));
+      if (n.type === DEFINITION) {
+        const defRow = el('div', 'defines');
+        const setB = el('button', 'defTerm', n.term ? `defines “${n.term}”` : 'set term…');
+        setB.type = 'button';
+        setB.title = 'Choose the defined term, match mode, and concept this definition belongs to';
+        setB.onclick = () => askTerm(n.id);
+        defRow.append(setB);
+        const linked = n.conceptId ? conceptById(n.conceptId) : null;
+        if (linked) {
+          const go = el('button', 'defConcept', `→ ${linked.title}`);
+          go.type = 'button';
+          go.title = `Open the “${linked.title}” concept page`;
+          go.onclick = () => openDoc(conceptPath(linked.id));
+          defRow.append(' ', go);
+        }
+        div.append(defRow);
+      }
       const fromMark = carriedMark(n);
       if (fromMark) div.append(fromMark);
 
@@ -28833,7 +29524,7 @@ function renderLatest() {
   // the rest, a long name cut in its middle (whole in its title and over the list); the list is its first lines with
   // "show more", and nothing in the box scrolls by itself.
   for (const box of document.querySelectorAll('.latest.tagbox')) {
-    const every = byLatestAdded(tagsShown());
+    const every = byLatestAdded(tagSplit(tagsShown()).general);
     box.hidden = !every.length;
     if (!every.length) continue;
     const fav = every.find((x) => x.tag === FAV), marks = [...(fav ? [fav] : []), ...every.filter((x) => x !== fav)];
@@ -28956,7 +29647,7 @@ const placeIn = (map, n, article) => locate(map, { quote: n.quote, anchor: n.anc
 // counts): when it is as it was when they were last drawn there, a redraw of the notes leaves the page alone. Putting
 // them in again walks the whole page (the engine's domMap): about 110 ms for 150 highlights, each time a note changed.
 const hlSig = new WeakMap();   // a page's article -> marksSig when its highlights were drawn
-const marksSig = (path) => JSON.stringify(notes.filter((n) => n.doc === path && (n.quote || n.replyTo)).map((n) => [n.id, n.quote, n.anchor, n.mg?.anchor, n.type && typeOf(n.type).color, n.heading, !!n.text, n.replyTo]));
+const marksSig = (path) => JSON.stringify([termsTick, termsScope(), notes.filter((n) => n.doc === path && (n.quote || n.replyTo)).map((n) => [n.id, n.quote, n.anchor, n.mg?.anchor, n.type && typeOf(n.type).color, n.heading, !!n.text, n.replyTo, n.term || '', n.conceptId || ''])]);
 function highlightAll(article, path) {
   hlSig.set(article, marksSig(path));
   clear(article);   // first, so a book's page is measured as it is without marks (bookSpot)
@@ -28980,6 +29671,7 @@ function highlightAll(article, path) {
   for (const d of notesEl.querySelectorAll('.note')) d.classList.toggle('lost', lost.has(d.dataset.id));
   marginCounts(article, path);
   markActive();
+  paintTerms(article, path);
   if (isBookPage(path) && mine.some((n) => n.mg?.anchor && mgPlaces.get(n.id)?.exact !== n.mg.anchor.quote?.exact)) placeBookMarks(article, path);   // a highlight the engine has not been asked about yet
 }
 // The first character of a page's map at or after `offset` in the page's whole text (what the engine counts in).
@@ -29017,12 +29709,1055 @@ function marginCounts(article, path) {
     e.preventDefault();
     e.stopPropagation();
     if (phone.matches) { if (!document.body.classList.contains('m-right')) drawer('right'); }   // drawer() toggles: out already (beside the page on a phone on its side), it stays
-    else if (!state.notesOpen) setNotesOpen(true);
+    else if (!notesVisible()) setNotesOpen(true, { forceEmpty: true });
     const entries = b.dataset.noteIds.split(' ').map((id) => notesEl.querySelector(`.note[data-id="${CSS.escape(id)}"]`)).filter(Boolean);
     entries[0]?.scrollIntoView({ block: 'nearest' });
     for (const d of entries) flash(d);
   }, true);
 }
+
+// ---- Concept-based definitions & living knowledge layer --------------------------
+let concepts = [];
+let termsTick = 0;
+const CONCEPTS_PATH = 'concepts:/';
+const conceptPath = (id) => 'concept:' + id + '/';
+const isConceptPath = (p) => typeof p === 'string' && p.startsWith('concept:') && p.endsWith('/');
+const conceptIdOf = (p) => (isConceptPath(p) ? p.slice(8, -1) : '');
+const conceptById = (id) => concepts.find((c) => c.id === id) || null;
+const termsScope = () => store.get('termsScope') || 'doc';
+
+function setTermsScope(v) {
+  const val = ['off', 'doc', 'workspace', 'hub'].includes(v) ? v : 'doc';
+  store.set('termsScope', val);
+  termsTick++;
+  repaintAllTerms();
+}
+
+function applyTermStyle(targetDoc = document) {
+  const col = termColours(typeOf(DEFINITION).color);
+  try {
+    targetDoc.documentElement.style.setProperty('--term-tint', col.tint);
+    targetDoc.documentElement.style.setProperty('--term-ink', col.ink);
+    if (targetDoc !== document && !targetDoc.getElementById('hub-term-style')) {
+      const st = targetDoc.createElement('style');
+      st.id = 'hub-term-style';
+      st.textContent = `::highlight(hub-term) { background-color: var(--term-tint, ${col.tint}); text-decoration: underline dotted var(--term-ink, ${col.ink}); text-underline-offset: 2px; }`;
+      targetDoc.head?.append(st);
+    }
+  } catch {}
+}
+
+function loadConceptsFromConfig() {
+  const raw = Array.isArray(config.concepts) ? config.concepts : store.get('concepts:' + config.root) || [];
+  concepts = validConcepts(raw);
+  store.set('concepts:' + config.root, concepts);
+  applyTermStyle();
+  registerConcepts();
+}
+
+async function saveConcepts() {
+  concepts = validConcepts(concepts);
+  termsTick++;
+  store.set('concepts:' + config.root, concepts);
+  registerConcepts();
+  refreshConceptPages();
+  repaintAllTerms();
+  renderTree();
+  try {
+    const saved = await api('/api/concepts', 'PUT', concepts);
+    if (Array.isArray(saved)) {
+      concepts = validConcepts(saved);
+      store.set('concepts:' + config.root, concepts);
+    }
+  } catch {}
+}
+
+function registerConcepts() {
+  for (const k of [...docMap.keys()]) {
+    if (k === CONCEPTS_PATH || isConceptPath(k)) docMap.delete(k);
+  }
+  docMap.set(CONCEPTS_PATH, { path: CONCEPTS_PATH, title: 'Concepts', gallery: 'concepts' });
+  for (const c of concepts) {
+    const p = conceptPath(c.id);
+    docMap.set(p, { path: p, title: c.title, gallery: 'concept' });
+  }
+}
+
+function refreshConceptPages() {
+  for (const [i, p] of state.panes.entries()) {
+    if (p.active === CONCEPTS_PATH || isConceptPath(p.active)) {
+      if (isConceptPath(p.active) && !conceptById(conceptIdOf(p.active))) openDoc(CONCEPTS_PATH, { pane: i });
+      else showDoc(i, null, true);
+    }
+  }
+  chrome();
+}
+
+function drawConceptsNav(section) {
+  if (finding) return;
+  const count = concepts.length;
+  const det = el('details', 'leaf nav-concepts');
+  const sum = el('summary');
+  sum.dataset.target = CONCEPTS_PATH;
+  sum.title = count ? `${count} defined ${count === 1 ? 'concept' : 'concepts'}` : 'Defined concepts and glossary';
+  if (activeDoc() === CONCEPTS_PATH || isConceptPath(activeDoc())) sum.classList.add('active');
+  sum.append(kindIcon('doc'), document.createTextNode('Concepts'));
+  if (count) sum.append(el('small', '', ' \u00b7 ' + count));
+  sum.onclick = (e) => { e.preventDefault(); openDoc(CONCEPTS_PATH, { side: aside(e) }); };
+  det.append(sum);
+  section(' cat concepts').append(det);
+}
+
+function visibleDefNotesForConcept(conceptId) {
+  return notes.filter((n) => n.type === DEFINITION && n.conceptId === conceptId && (!n.doc || !gateOf(n.doc)));
+}
+
+function visibleOrphanDefsForKey(key) {
+  return notes.filter((n) => n.type === DEFINITION && !n.conceptId && n.term && termKey(n.term) === key && (!n.doc || !gateOf(n.doc)));
+}
+
+function threadsForConcept(conceptId) {
+  const cPath = conceptPath(conceptId);
+  const defIds = new Set(visibleDefNotesForConcept(conceptId).map((n) => n.id));
+  const out = [];
+  const seen = new Set();
+  const push = (n) => { if (!n || seen.has(n.id)) return; if (n.doc && !isConceptPath(n.doc) && gateOf(n.doc)) return; seen.add(n.id); out.push(n); };
+  for (const n of notes) {
+    if (n.doc === cPath) push(n);
+    else if (n.replyTo && defIds.has(n.replyTo)) push(n);
+  }
+  // Follow nested replies to already collected thread items
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const n of notes) {
+      if (n.replyTo && seen.has(n.replyTo) && !seen.has(n.id)) { push(n); grew = true; }
+    }
+  }
+  return out.sort(byTime);
+}
+
+function buildDocMatcher(path) {
+  return buildMatcher(concepts, notes, {
+    scope: termsScope(),
+    docPath: path || '',
+    isVisible: (n) => !n.doc || !gateOf(n.doc),
+  });
+}
+
+function docLangOf(path, node) {
+  const codeEl = node?.parentElement?.closest?.('code, pre');
+  if (codeEl) {
+    const m = /\blang(?:uage)?-([a-z0-9_+#-]+)/i.exec(codeEl.className || '');
+    if (m) return m[1].toLowerCase();
+  }
+  const ext = (path || '').split('.').pop()?.toLowerCase() || '';
+  if (['cpp', 'cc', 'cxx', 'hpp', 'hh', 'hxx', 'c', 'h'].includes(ext)) return 'cpp';
+  if (['js', 'mjs', 'cjs'].includes(ext)) return 'js';
+  if (['ts', 'tsx'].includes(ext)) return 'ts';
+  if (['py'].includes(ext)) return 'python';
+  return '';
+}
+
+const termIndex = new WeakMap();
+const TERM_SKIP = 'a, button, input, textarea, select, nav, script, style, mark, .docMeta, .crumbs, .tiles, .browse, .listing, .editFront, .conceptPage, .conceptsIdx';
+const TERM_BLOCK = 'p, li, pre, code, td, th, h1, h2, h3, h4, h5, h6, blockquote, dd, dt, div';
+
+function paintTerms(article, path) {
+  if (!article) return;
+  const doc = article.ownerDocument || document;
+  const win = doc.defaultView || window;
+  applyTermStyle(doc);
+  termIndex.delete(article);
+  if (win.CSS?.highlights) win.CSS.highlights.delete('hub-term');
+  if (!path || path === CONCEPTS_PATH || isConceptPath(path) || termsScope() === 'off') return;
+
+  const matcher = buildDocMatcher(path);
+  if (!matcher) return;
+
+  const byBlock = new Map();
+  const ranges = [];
+  const docIsCode = /\.(?:c|h|cc|cpp|cxx|hpp|hh|js|mjs|ts|tsx|py|rs|go|java|rb|sh|sql|css)$/i.test(path);
+  const walker = doc.createTreeWalker(article, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+      const p = node.parentElement;
+      if (!p || p.closest(TERM_SKIP)) return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+
+  let node;
+  let total = 0;
+  const MAX_TOTAL = 400;
+  while ((node = walker.nextNode()) && total < MAX_TOTAL) {
+    const inCode = docIsCode || !!node.parentElement?.closest('code, pre');
+    const lang = docLangOf(path, node);
+    const hits = findTermMatches(node.nodeValue, matcher, { inCode, lang, maxHits: 40 });
+    if (!hits.length) continue;
+    const block = node.parentElement?.closest(TERM_BLOCK) || article;
+    if (!byBlock.has(block)) byBlock.set(block, []);
+    const bucket = byBlock.get(block);
+    for (const h of hits) {
+      if (total >= MAX_TOTAL) break;
+      try {
+        const range = doc.createRange();
+        range.setStart(node, h.start);
+        range.setEnd(node, h.end);
+        ranges.push(range);
+        bucket.push({ range, ...h });
+        total++;
+      } catch {}
+    }
+  }
+
+  if (ranges.length && win.CSS?.highlights && typeof win.Highlight === 'function') {
+    // Merge ranges from all open surfaces sharing the same document (e.g. split panes)
+    const allRanges = [...ranges];
+    if (doc === document) {
+      for (const v of views) {
+        if (v.surface && v.surface !== article && v.surface.ownerDocument === document) {
+          const other = termIndex.get(v.surface);
+          if (other?.ranges?.length) allRanges.push(...other.ranges);
+        }
+      }
+    }
+    try { win.CSS.highlights.set('hub-term', new win.Highlight(...allRanges)); } catch {}
+  }
+  termIndex.set(article, { byBlock, ranges });
+}
+
+function repaintAllTerms() {
+  for (const [i, v] of views.entries()) {
+    const p = state.panes[i]?.active;
+    if (v.surface && p) paintTerms(v.surface, p);
+    if (v.pdfMarks) v.pdfMarks.paint();
+  }
+}
+
+function pressTerm(e, pane, frame = null) {
+  if (!e || e.button > 0) return false;
+  const targetDoc = frame?.contentDocument || document;
+  const sel = targetDoc.getSelection?.();
+  if (sel && !sel.isCollapsed && sel.toString().trim()) return false;
+  const v = views[pane];
+  const surface = v?.surface;
+  if (!surface) return false;
+  const idx = termIndex.get(surface);
+  if (!idx || !idx.byBlock.size) return false;
+  const block = e.target?.closest?.(TERM_BLOCK) || surface;
+  let candidates = idx.byBlock.get(block);
+  if (!candidates?.length) {
+    // Also check direct parent block (e.g. click landed on a nested <span> inside <code> or <p>)
+    for (let cur = block?.parentElement; cur && surface.contains(cur); cur = cur.parentElement) {
+      if (idx.byBlock.has(cur)) { candidates = idx.byBlock.get(cur); break; }
+    }
+  }
+  if (!candidates?.length) return false;
+
+  const x = e.clientX, y = e.clientY;
+  for (const hit of candidates) {
+    const rects = hit.range.getClientRects();
+    for (const r of rects) {
+      if (x >= r.left - 2 && x <= r.right + 2 && y >= r.top - 2 && y <= r.bottom + 2) {
+        const fRect = frame ? frame.getBoundingClientRect() : { left: 0, top: 0 };
+        const screenRect = { left: fRect.left + r.left, right: fRect.left + r.right, top: fRect.top + r.top, bottom: fRect.top + r.bottom, width: r.width, height: r.height };
+        openTermFly(hit, screenRect, pane);
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// ---- Definition Term & Concept Picker (askTerm) ----------------------------------
+function askTerm(noteId) {
+  const n = notes.find((x) => x.id === noteId);
+  if (!n) return;
+  showGate('Define concept', (card) => {
+    card.classList.add('termAsk');
+    const tokens = wordsOf(n.quote || '');
+    const inp = el('input', 'termInput');
+    inp.type = 'text';
+    inp.placeholder = 'Term or symbol (e.g. injective, &, ->)';
+    inp.value = n.term || guessTerm(n.quote || '');
+
+    const modeSel = el('select');
+    for (const [val, lbl] of [['whole-term', 'Whole term (prose)'], ['literal', 'Exact symbol / operator'], ['contextual', 'Contextual C/C++ symbol']]) {
+      modeSel.append(new Option(lbl, val));
+    }
+
+    const roleRow = el('label', 'termField');
+    roleRow.append(el('span', '', 'Syntax role'));
+    const roleSel = el('select');
+    for (const [val, lbl] of Object.entries(ROLE_LABELS)) roleSel.append(new Option(lbl, val));
+    roleRow.append(roleSel);
+
+    const existingConcept = n.conceptId ? conceptById(n.conceptId) : null;
+    const matchedAlias = existingConcept?.aliases?.find((a) => termKey(a.text) === termKey(inp.value));
+    modeSel.value = matchedAlias?.mode || defaultMatchMode(inp.value);
+    roleSel.value = matchedAlias?.syntaxRole || '';
+
+    const syncModeUi = () => {
+      const sym = cleanTerm(inp.value);
+      const showRole = modeSel.value === 'contextual' && (sym === '&' || sym === '*');
+      roleRow.hidden = !showRole;
+    };
+    syncModeUi();
+
+    if (tokens.length) {
+      const hint = el('p', 'sub', 'Tap one word or tap start and end words to pick the term, or type below:');
+      const strip = el('div', 'termWords');
+      let pickStart = -1, pickEnd = -1;
+      const btns = [];
+      const paintPicked = () => {
+        btns.forEach((b, idx) => b.classList.toggle('on', pickStart >= 0 && idx >= Math.min(pickStart, pickEnd) && idx <= Math.max(pickStart, pickEnd)));
+      };
+      tokens.forEach((tok, idx) => {
+        const b = el('button', 'termTok', tok.text);
+        b.type = 'button';
+        b.onclick = () => {
+          if (pickStart < 0 || pickStart !== pickEnd) { pickStart = idx; pickEnd = idx; }
+          else { pickEnd = idx; }
+          const picked = termFrom(n.quote, tokens, pickStart, pickEnd);
+          if (picked) {
+            inp.value = picked;
+            modeSel.value = defaultMatchMode(picked);
+            syncModeUi();
+          }
+          paintPicked();
+        };
+        btns.push(b);
+        strip.append(b);
+      });
+      card.append(hint, strip);
+    }
+
+    const termField = el('label', 'termField');
+    termField.append(el('span', '', 'Term / symbol'), inp);
+    inp.oninput = () => {
+      const val = cleanTerm(inp.value);
+      if (isSymbolTerm(val) && modeSel.value === 'whole-term') modeSel.value = defaultMatchMode(val);
+      syncModeUi();
+    };
+    modeSel.onchange = syncModeUi;
+
+    const modeField = el('label', 'termField');
+    modeField.append(el('span', '', 'Matching'), modeSel);
+
+    const conceptSel = el('select');
+    conceptSel.append(new Option('+ Create new concept', '__new__'));
+    const sorted = [...concepts].sort((a, b) => a.title.localeCompare(b.title));
+    for (const c of sorted) conceptSel.append(new Option(c.title, c.id));
+    if (existingConcept) {
+      conceptSel.value = existingConcept.id;
+    } else {
+      const autoMatch = concepts.find((c) => termKey(c.title) === termKey(inp.value) || c.aliases.some((a) => termKey(a.text) === termKey(inp.value)));
+      conceptSel.value = autoMatch ? autoMatch.id : '__new__';
+    }
+
+    const conceptField = el('label', 'termField');
+    conceptField.append(el('span', '', 'Concept'), conceptSel);
+
+    // Optional relationship to another concept
+    const relRow = el('div', 'termRelRow');
+    const relKind = el('select');
+    relKind.append(new Option('No link', ''));
+    for (const k of RELATION_KINDS) relKind.append(new Option(RELATION_LABELS[k] || k, k));
+    const relTarget = el('select');
+    relTarget.append(new Option('Choose concept…', ''));
+    for (const c of sorted) relTarget.append(new Option(c.title, c.id));
+    relTarget.disabled = true;
+    relKind.onchange = () => { relTarget.disabled = !relKind.value; };
+    if (sorted.length) {
+      const relWrap = el('label', 'termField');
+      relWrap.append(el('span', '', 'Link to concept (optional)'), relRow);
+      relRow.append(relKind, relTarget);
+      card.append(termField, modeField, roleRow, conceptField, relWrap);
+    } else {
+      card.append(termField, modeField, roleRow, conceptField);
+    }
+
+    const actions = el('div', 'termActs');
+    const saveB = el('button', 'main', 'Save concept');
+    saveB.type = 'button';
+    const cancelB = el('button', '', 'Cancel');
+    cancelB.type = 'button';
+    cancelB.onclick = closeGate;
+
+    saveB.onclick = async () => {
+      const term = cleanTerm(inp.value);
+      if (!term) { inp.focus(); return; }
+      const aliasObj = cleanAlias({
+        text: term,
+        mode: modeSel.value,
+        caseSensitive: modeSel.value !== 'whole-term',
+        language: modeSel.value === 'contextual' ? 'cpp' : '',
+        syntaxRole: roleRow.hidden ? '' : roleSel.value,
+      });
+      let targetId = conceptSel.value;
+      const now = new Date().toISOString();
+      if (targetId === '__new__') {
+        const title = roleRow.hidden || !roleSel.value ? term : `${term} (${ROLE_LABELS[roleSel.value] || roleSel.value})`;
+        const c = {
+          id: newConceptId(),
+          title,
+          aliases: aliasObj ? [aliasObj] : [],
+          summary: '',
+          relationships: [],
+          suppressed: false,
+          createdAt: now,
+          updatedAt: now,
+        };
+        concepts.push(c);
+        targetId = c.id;
+      } else {
+        const c = conceptById(targetId);
+        if (c && aliasObj) {
+          const exists = c.aliases.some((a) => a.text.toLowerCase() === aliasObj.text.toLowerCase() && a.mode === aliasObj.mode && a.syntaxRole === aliasObj.syntaxRole);
+          if (!exists) c.aliases.push(aliasObj);
+          c.updatedAt = now;
+        }
+      }
+      if (relKind.value && relTarget.value && relTarget.value !== targetId) {
+        linkConcepts(targetId, relTarget.value, relKind.value);
+      }
+      closeGate();
+      await noteOp({ kind: 'set', id: n.id, fields: { term, conceptId: targetId } });
+      await saveConcepts();
+    };
+
+    onEnter(inp, () => saveB.click());
+    actions.append(saveB, cancelB);
+    card.append(actions);
+    setTimeout(() => inp.focus(), 20);
+  }, true);
+}
+
+function linkConcepts(aId, bId, kind = 'related') {
+  const a = conceptById(aId), b = conceptById(bId);
+  if (!a || !b || aId === bId) return;
+  const k = RELATION_KINDS.includes(kind) ? kind : 'related';
+  const rec = RECIPROCAL_RELATION[k] || 'related';
+  if (!a.relationships.some((r) => r.toId === bId && r.kind === k)) a.relationships.push({ toId: bId, kind: k });
+  if (!b.relationships.some((r) => r.toId === aId && r.kind === rec)) b.relationships.push({ toId: aId, kind: rec });
+  const now = new Date().toISOString();
+  a.updatedAt = now;
+  b.updatedAt = now;
+}
+
+function unlinkConcepts(aId, bId, kind) {
+  const a = conceptById(aId), b = conceptById(bId);
+  const rec = RECIPROCAL_RELATION[kind] || 'related';
+  if (a) a.relationships = a.relationships.filter((r) => !(r.toId === bId && r.kind === kind));
+  if (b) b.relationships = b.relationships.filter((r) => !(r.toId === aId && r.kind === rec));
+}
+
+// ---- Interactive Term Card (#termFly) --------------------------------------------
+let termFly = null;
+function ensureTermFly() {
+  if (termFly) return termFly;
+  termFly = el('div');
+  termFly.id = 'termFly';
+  termFly.setAttribute('role', 'dialog');
+  termFly.tabIndex = -1;
+  termFly.hidden = true;
+  document.body.append(termFly);
+  document.addEventListener('pointerdown', (e) => {
+    if (!termFly.hidden && !termFly.contains(e.target)) closeTermFly();
+  }, true);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && termFly && !termFly.hidden) { e.stopPropagation(); closeTermFly(); }
+  }, true);
+  return termFly;
+}
+
+function closeTermFly() {
+  if (!termFly || termFly.hidden) return;
+  termFly.hidden = true;
+  termFly.replaceChildren();
+}
+
+function promoteOrphanToConcept(key) {
+  const defs = visibleOrphanDefsForKey(key);
+  if (!defs.length) return null;
+  const title = cleanTerm(defs[0].term) || key;
+  const now = new Date().toISOString();
+  const c = {
+    id: newConceptId(),
+    title,
+    aliases: [cleanAlias(title)].filter(Boolean),
+    summary: '',
+    relationships: [],
+    suppressed: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+  concepts.push(c);
+  for (const d of defs) noteOp({ kind: 'set', id: d.id, fields: { conceptId: c.id } });
+  saveConcepts();
+  return c;
+}
+
+function openTermFly(hit, rect, pane) {
+  const fly = ensureTermFly();
+  const ids = (hit.conceptIds || []).filter(Boolean);
+  if (!ids.length) return;
+  let activeId = ids[0];
+
+  const renderCard = () => {
+    fly.replaceChildren();
+    const isSynth = activeId.startsWith('term:');
+    const synthKey = isSynth ? activeId.slice(5) : '';
+    const c = isSynth ? null : conceptById(activeId);
+    const defs = isSynth ? visibleOrphanDefsForKey(synthKey) : (c ? visibleDefNotesForConcept(c.id) : []);
+    const threads = c ? threadsForConcept(c.id) : [];
+
+    // Candidate switcher if multiple concepts match the same symbol/term
+    if (ids.length > 1) {
+      const sw = el('div', 'tfSwitch');
+      if (hit.role) sw.append(el('span', 'tfRole', ROLE_LABELS[hit.role] || hit.role));
+      for (const cid of ids) {
+        const cand = cid.startsWith('term:') ? { title: cid.slice(5) } : conceptById(cid);
+        if (!cand) continue;
+        const b = el('button', cid === activeId ? 'on' : '', cand.title);
+        b.type = 'button';
+        b.onclick = () => { activeId = cid; renderCard(); };
+        sw.append(b);
+      }
+      fly.append(sw);
+    }
+
+    const head = el('div', 'tfHead');
+    const titleWrap = el('div', 'tfTitleWrap');
+    titleWrap.append(el('h3', 'tfTitle', c ? c.title : (defs[0]?.term || hit.text)));
+    if (c && c.aliases.length > 1) {
+      const alt = c.aliases.map((a) => a.text).filter((t) => termKey(t) !== termKey(c.title));
+      if (alt.length) titleWrap.append(el('div', 'tfAliases', 'Also: ' + alt.join(', ')));
+    } else if (hit.role && ids.length === 1) {
+      titleWrap.append(el('div', 'tfAliases', ROLE_LABELS[hit.role] || hit.role));
+    }
+    const closeB = el('button', 'tfClose', '×');
+    closeB.type = 'button';
+    closeB.setAttribute('aria-label', 'Close definition card');
+    closeB.onclick = closeTermFly;
+    head.append(titleWrap, closeB);
+    fly.append(head);
+
+    const body = el('div', 'tfBody');
+    if (c?.summary?.trim()) {
+      const sumBox = el('div', 'tfSummary');
+      sumBox.append(el('div', 'tfSectLabel', 'My understanding'));
+      const md = el('div', 'tfMd');
+      md.innerHTML = safeHtml(c.summary.trim().slice(0, 600));
+      sumBox.append(md);
+      body.append(sumBox);
+    }
+
+    if (defs.length) {
+      const defBox = el('div', 'tfDefs');
+      defBox.append(el('div', 'tfSectLabel', defs.length === 1 ? 'Definition' : `Definitions (${defs.length})`));
+      for (const d of defs.slice(0, 4)) {
+        const item = el('div', 'tfDef');
+        if (d.quote) item.append(el('blockquote', '', d.quote.length > 260 ? d.quote.slice(0, 260) + '…' : d.quote));
+        if (d.text) item.append(el('p', 'tfNote', d.text));
+        const srcB = el('button', 'tfSrc', (docOf(d.doc)?.title || d.doc.split('/').pop()) + (d.headingText ? ` · ${d.headingText}` : ''));
+        srcB.type = 'button';
+        srcB.onclick = async () => {
+          closeTermFly();
+          await openDoc(d.doc, { pane });
+          setTimeout(() => seekNote(d), 120);
+        };
+        item.append(srcB);
+        defBox.append(item);
+      }
+      if (defs.length > 4) defBox.append(el('div', 'tfMore', `+ ${defs.length - 4} more on concept page`));
+      body.append(defBox);
+    }
+
+    if (threads.length) {
+      const thBox = el('div', 'tfThreads');
+      thBox.append(el('div', 'tfSectLabel', `Notes & discussion (${threads.length})`));
+      for (const t of threads.slice(-3)) {
+        const row = el('div', 'tfThread');
+        row.append(el('span', 'tfThreadText', t.text.length > 180 ? t.text.slice(0, 180) + '…' : t.text));
+        thBox.append(row);
+      }
+      body.append(thBox);
+    }
+
+    if (c?.relationships?.length) {
+      const relBox = el('div', 'tfRels');
+      relBox.append(el('div', 'tfSectLabel', 'Related'));
+      const relList = el('div', 'tfRelList');
+      for (const r of c.relationships.slice(0, 6)) {
+        const target = conceptById(r.toId);
+        if (!target) continue;
+        const rb = el('button', 'tfRelBtn', `${RELATION_LABELS[r.kind] || r.kind}: ${target.title}`);
+        rb.type = 'button';
+        rb.onclick = () => { closeTermFly(); openDoc(conceptPath(target.id), { pane }); };
+        relList.append(rb);
+      }
+      if (relList.childElementCount) { relBox.append(relList); body.append(relBox); }
+    }
+
+    // Inline quick note on this concept
+    const quickForm = el('form', 'tfQuick');
+    const quickIn = el('input');
+    quickIn.type = 'text';
+    quickIn.placeholder = 'Add a note to this concept…';
+    const quickGo = el('button', '', 'Add');
+    quickGo.type = 'submit';
+    quickForm.onsubmit = async (ev) => {
+      ev.preventDefault();
+      const txt = quickIn.value.trim();
+      if (!txt) return;
+      const targetConcept = c || promoteOrphanToConcept(synthKey);
+      if (!targetConcept) return;
+      quickIn.value = '';
+      await noteOp({ kind: 'add', note: makeNote({ doc: conceptPath(targetConcept.id), headingText: targetConcept.title, text: txt }) });
+      activeId = targetConcept.id;
+      renderCard();
+    };
+    quickForm.append(quickIn, quickGo);
+    body.append(quickForm);
+    fly.append(body);
+
+    const foot = el('div', 'tfFoot');
+    const openB = el('button', 'tfOpen', 'Open concept page →');
+    openB.type = 'button';
+    openB.onclick = () => {
+      const targetConcept = c || promoteOrphanToConcept(synthKey);
+      closeTermFly();
+      if (targetConcept) openDoc(conceptPath(targetConcept.id), { pane });
+    };
+    const muteB = el('button', 'tfMute', c?.suppressed ? 'Unmute marks' : 'Mute marks');
+    muteB.type = 'button';
+    muteB.onclick = async () => {
+      const targetConcept = c || promoteOrphanToConcept(synthKey);
+      if (!targetConcept) return;
+      targetConcept.suppressed = !targetConcept.suppressed;
+      targetConcept.updatedAt = new Date().toISOString();
+      await saveConcepts();
+      closeTermFly();
+    };
+    foot.append(openB, muteB);
+    if (defs[0]) {
+      const editB = el('button', 'tfEdit', 'Edit term');
+      editB.type = 'button';
+      editB.onclick = () => { closeTermFly(); askTerm(defs[0].id); };
+      foot.append(editB);
+    }
+    fly.append(foot);
+  };
+
+  renderCard();
+  fly.hidden = false;
+  if (!phone.matches && rect) {
+    const fw = Math.min(380, window.innerWidth - 20);
+    fly.style.width = fw + 'px';
+    const fh = fly.offsetHeight || 280;
+    let left = Math.max(10, Math.min(rect.left, window.innerWidth - fw - 10));
+    let top = rect.bottom + 8;
+    if (top + fh > window.innerHeight - 10) top = Math.max(10, rect.top - fh - 8);
+    fly.style.left = left + 'px';
+    fly.style.top = top + 'px';
+  } else {
+    fly.style.left = '';
+    fly.style.top = '';
+    fly.style.width = '';
+  }
+}
+
+// ---- Native Concepts Index & Concept Page ---------------------------------------
+function conceptsIndexBody(article, pane) {
+  const wrap = el('div', 'conceptsIdx');
+  const bar = el('div', 'ciBar');
+  const filter = el('input', 'ciFilter');
+  filter.type = 'search';
+  filter.placeholder = 'Filter concepts or aliases…';
+  const scopeSel = el('select', 'ciScope');
+  scopeSel.title = 'Where defined concepts are subtly auto-marked';
+  for (const [val, lbl] of [['off', 'Auto-mark: off'], ['doc', 'Auto-mark: this doc'], ['workspace', 'Auto-mark: workspace'], ['hub', 'Auto-mark: everywhere']]) {
+    scopeSel.append(new Option(lbl, val));
+  }
+  scopeSel.value = termsScope();
+  scopeSel.onchange = () => setTermsScope(scopeSel.value);
+
+  const addB = el('button', 'main', '+ New concept');
+  addB.type = 'button';
+  addB.onclick = () => showGate('New concept', (card) => {
+    const [w, name] = field('Concept title');
+    const go = el('button', 'main', 'Create');
+    go.onclick = async () => {
+      const title = cleanTerm(name.value);
+      if (!title) return;
+      const now = new Date().toISOString();
+      const c = { id: newConceptId(), title, aliases: [cleanAlias(title)].filter(Boolean), summary: '', relationships: [], suppressed: false, createdAt: now, updatedAt: now };
+      concepts.push(c);
+      closeGate();
+      await saveConcepts();
+      openDoc(conceptPath(c.id), { pane });
+    };
+    onEnter(name, () => go.click());
+    card.append(w, go);
+  }, true);
+
+  bar.append(filter, scopeSel, addB);
+  const list = el('div', 'ciList');
+
+  const drawList = () => {
+    list.replaceChildren();
+    const q = filter.value.trim().toLowerCase();
+    const items = concepts
+      .filter((c) => !q || c.title.toLowerCase().includes(q) || c.aliases.some((a) => a.text.toLowerCase().includes(q)) || (c.summary || '').toLowerCase().includes(q))
+      .sort((a, b) => a.title.localeCompare(b.title));
+    if (!items.length) {
+      list.append(el('p', 'empty', concepts.length ? 'No matching concepts.' : 'No concepts yet. Highlight any passage with “definition” or click “+ New concept” to start building your glossary.'));
+      return;
+    }
+    for (const c of items) {
+      const row = el('div', 'ciRow' + (c.suppressed ? ' muted' : ''));
+      const main = el('button', 'ciMain');
+      main.type = 'button';
+      const title = el('span', 'ciTitle', c.title);
+      const defsCount = visibleDefNotesForConcept(c.id).length;
+      const thCount = threadsForConcept(c.id).length;
+      const alt = c.aliases.map((a) => a.text).filter((t) => termKey(t) !== termKey(c.title));
+      const meta = el('span', 'ciMeta', [alt.length ? alt.join(', ') : '', `${defsCount} ${defsCount === 1 ? 'definition' : 'definitions'}`, thCount ? `${thCount} ${thCount === 1 ? 'note' : 'notes'}` : '', c.suppressed ? 'muted' : ''].filter(Boolean).join(' · '));
+      main.append(title, meta);
+      main.onclick = () => openDoc(conceptPath(c.id), { pane });
+
+      const mute = el('button', 'ciMute', c.suppressed ? 'Unmute' : 'Mute');
+      mute.type = 'button';
+      mute.onclick = async (e) => {
+        e.stopPropagation();
+        c.suppressed = !c.suppressed;
+        c.updatedAt = new Date().toISOString();
+        await saveConcepts();
+        drawList();
+      };
+      row.append(main, mute);
+      list.append(row);
+    }
+  };
+
+  filter.oninput = drawList;
+  drawList();
+  wrap.append(bar, list);
+  article.append(wrap);
+}
+
+function conceptPageBody(article, pane, id) {
+  const c = conceptById(id);
+  if (!c) {
+    article.append(el('p', 'empty', 'This concept no longer exists.'));
+    return;
+  }
+  const wrap = el('div', 'conceptPage');
+  const defs = visibleDefNotesForConcept(c.id);
+  const threads = threadsForConcept(c.id);
+  const sources = new Set(defs.map((d) => d.doc));
+
+  // Stats & top actions bar
+  const stats = el('p', 'cpStats', `${defs.length} ${defs.length === 1 ? 'definition' : 'definitions'} · ${threads.length} ${threads.length === 1 ? 'note' : 'notes'} · ${sources.size} ${sources.size === 1 ? 'source' : 'sources'}${c.suppressed ? ' · auto-marks muted' : ''}`);
+  const acts = el('div', 'editFront top');
+
+  const renameB = el('button', '', 'rename…');
+  renameB.onclick = () => showGate(`Rename “${c.title}”`, (card) => {
+    const [w, inp] = field('Title');
+    inp.value = c.title;
+    const go = el('button', 'main', 'Rename');
+    go.onclick = async () => {
+      const t = cleanTerm(inp.value);
+      if (!t) return;
+      c.title = t;
+      c.updatedAt = new Date().toISOString();
+      closeGate();
+      await saveConcepts();
+    };
+    onEnter(inp, () => go.click());
+    card.append(w, go);
+  }, true);
+
+  const muteB = el('button', '', c.suppressed ? 'unmute auto-marks' : 'mute auto-marks');
+  muteB.onclick = async () => {
+    c.suppressed = !c.suppressed;
+    c.updatedAt = new Date().toISOString();
+    await saveConcepts();
+  };
+
+  const mergeB = el('button', '', 'merge into…');
+  mergeB.onclick = () => {
+    const others = concepts.filter((x) => x.id !== c.id).sort((a, b) => a.title.localeCompare(b.title));
+    if (!others.length) return quickSay('No other concepts to merge into.');
+    showGate(`Merge “${c.title}” into…`, (card) => {
+      const sel = el('select');
+      for (const o of others) sel.append(new Option(o.title, o.id));
+      const go = el('button', 'main', 'Merge');
+      go.onclick = async () => {
+        const dest = conceptById(sel.value);
+        if (!dest) return;
+        const snapConcepts = JSON.parse(JSON.stringify(concepts));
+        const movedNotes = [];
+        for (const a of c.aliases) {
+          if (!dest.aliases.some((x) => x.text.toLowerCase() === a.text.toLowerCase() && x.mode === a.mode && x.syntaxRole === a.syntaxRole)) {
+            dest.aliases.push({ ...a });
+          }
+        }
+        if (c.summary?.trim()) dest.summary = dest.summary?.trim() ? dest.summary.trim() + '\n\n' + c.summary.trim() : c.summary.trim();
+        for (const r of c.relationships) {
+          if (r.toId !== dest.id) linkConcepts(dest.id, r.toId, r.kind);
+        }
+        for (const n of notes) {
+          if (n.conceptId === c.id) {
+            movedNotes.push({ id: n.id, prev: { conceptId: n.conceptId } });
+            await noteOp({ kind: 'set', id: n.id, fields: { conceptId: dest.id } });
+          } else if (n.doc === conceptPath(c.id)) {
+            movedNotes.push({ id: n.id, prev: { doc: n.doc, headingText: n.headingText } });
+            await noteOp({ kind: 'set', id: n.id, fields: { doc: conceptPath(dest.id), headingText: dest.title } });
+          }
+        }
+        // Clean references to removed concept
+        for (const other of concepts) other.relationships = other.relationships.filter((r) => r.toId !== c.id);
+        concepts = concepts.filter((x) => x.id !== c.id);
+        dest.updatedAt = new Date().toISOString();
+        closeGate();
+        await saveConcepts();
+        openDoc(conceptPath(dest.id), { pane });
+        quickSay(`Merged “${c.title}” into “${dest.title}”.`, 'Undo', async () => {
+          concepts = snapConcepts;
+          for (const m of movedNotes) await noteOp({ kind: 'set', id: m.id, fields: m.prev });
+          await saveConcepts();
+          openDoc(conceptPath(c.id), { pane });
+        });
+      };
+      card.append(el('p', 'sub', 'All aliases, definitions, notes, and relationships will move into the chosen concept.'), sel, go);
+    }, true);
+  };
+
+  const expB = el('button', '', 'export .md');
+  expB.onclick = () => {
+    const md = conceptToMarkdown(c, defs, threads, concepts, (p) => docOf(p)?.title || p);
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = el('a');
+    a.href = url;
+    a.download = (c.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'concept') + '.md';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const delB = el('button', 'danger', 'delete concept');
+  delB.onclick = async () => {
+    if (delB.textContent === 'delete concept') { delB.textContent = 'really delete? (highlights stay)'; return; }
+    for (const n of notes) if (n.conceptId === c.id) await noteOp({ kind: 'set', id: n.id, fields: { conceptId: '' } });
+    for (const other of concepts) other.relationships = other.relationships.filter((r) => r.toId !== c.id);
+    concepts = concepts.filter((x) => x.id !== c.id);
+    await saveConcepts();
+    openDoc(CONCEPTS_PATH, { pane });
+  };
+
+  acts.append(renameB, muteB, mergeB, expB, delB);
+  actsTop(article, acts);
+  wrap.append(stats);
+
+  // Section 1: Aliases & Matching
+  const aliasSec = el('section', 'cpSection');
+  aliasSec.append(el('h2', '', 'Aliases & matching'));
+  const aliasList = el('div', 'cpAliases');
+  for (const [idx, a] of c.aliases.entries()) {
+    const row = el('div', 'cpAliasRow');
+    const detail = [a.mode === 'contextual' ? 'contextual C/C++' : a.mode, a.syntaxRole ? ROLE_LABELS[a.syntaxRole] || a.syntaxRole : ''].filter(Boolean).join(' · ');
+    row.append(el('code', '', a.text), el('span', 'cpAliasMeta', detail));
+    if (c.aliases.length > 1) {
+      const rm = el('button', 'cpAliasRm', '×');
+      rm.type = 'button';
+      rm.title = 'Remove alias';
+      rm.onclick = async () => { c.aliases.splice(idx, 1); c.updatedAt = new Date().toISOString(); await saveConcepts(); };
+      row.append(rm);
+    }
+    aliasList.append(row);
+  }
+  const addAliasForm = el('form', 'cpAddAlias');
+  const aIn = el('input');
+  aIn.type = 'text';
+  aIn.placeholder = 'Add alias or symbol…';
+  const aMode = el('select');
+  for (const [v, l] of [['whole-term', 'whole term'], ['literal', 'exact symbol'], ['contextual', 'contextual C/C++']]) aMode.append(new Option(l, v));
+  const aRole = el('select');
+  for (const [v, l] of Object.entries(ROLE_LABELS)) aRole.append(new Option(l, v));
+  aRole.hidden = true;
+  const syncARole = () => { const t = cleanTerm(aIn.value); aRole.hidden = !(aMode.value === 'contextual' && (t === '&' || t === '*')); };
+  aIn.oninput = () => { if (isSymbolTerm(cleanTerm(aIn.value)) && aMode.value === 'whole-term') aMode.value = defaultMatchMode(cleanTerm(aIn.value)); syncARole(); };
+  aMode.onchange = syncARole;
+  const aBtn = el('button', '', '+ Add');
+  aBtn.type = 'submit';
+  addAliasForm.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const ca = cleanAlias({ text: aIn.value, mode: aMode.value, caseSensitive: aMode.value !== 'whole-term', language: aMode.value === 'contextual' ? 'cpp' : '', syntaxRole: aRole.hidden ? '' : aRole.value });
+    if (!ca) return;
+    c.aliases.push(ca);
+    c.updatedAt = new Date().toISOString();
+    await saveConcepts();
+  };
+  addAliasForm.append(aIn, aMode, aRole, aBtn);
+  aliasSec.append(aliasList, addAliasForm);
+  wrap.append(aliasSec);
+
+  // Section 2: My understanding (synthesis)
+  const sumSec = el('section', 'cpSection');
+  const sumHead = el('div', 'cpSecHead');
+  sumHead.append(el('h2', '', 'My understanding'));
+  const editSumB = el('button', '', c.summary?.trim() ? 'Edit' : 'Write synthesis');
+  editSumB.type = 'button';
+  sumHead.append(editSumB);
+  const sumBody = el('div', 'cpSummary');
+  const renderSummary = (editing = false) => {
+    sumBody.replaceChildren();
+    if (!editing) {
+      if (c.summary?.trim()) {
+        const md = el('div', 'cpMd');
+        md.innerHTML = safeHtml(c.summary);
+        sumBody.append(md);
+      } else {
+        sumBody.append(el('p', 'empty', 'Write your own concise synthesis of this concept in Markdown.'));
+      }
+      return;
+    }
+    const ta = el('textarea', 'cpSumEdit');
+    ta.rows = 6;
+    ta.value = c.summary || '';
+    ta.placeholder = 'Summarize this concept in your own words (Markdown supported)…';
+    const saveS = el('button', 'main', 'Save');
+    saveS.type = 'button';
+    const cancelS = el('button', '', 'Cancel');
+    cancelS.type = 'button';
+    saveS.onclick = async () => { c.summary = ta.value; c.updatedAt = new Date().toISOString(); await saveConcepts(); };
+    cancelS.onclick = () => renderSummary(false);
+    const bar = el('div', 'cpSumActs');
+    bar.append(saveS, cancelS);
+    sumBody.append(ta, bar);
+    ta.focus();
+  };
+  editSumB.onclick = () => renderSummary(true);
+  renderSummary(false);
+  sumSec.append(sumHead, sumBody);
+  wrap.append(sumSec);
+
+  // Section 3: Collected definitions
+  const defSec = el('section', 'cpSection');
+  defSec.append(el('h2', '', `Collected definitions (${defs.length})`));
+  if (!defs.length) {
+    defSec.append(el('p', 'empty', 'No definition highlights linked yet. Highlight any passage with “definition” to collect it here.'));
+  } else {
+    for (const d of defs) {
+      const card = el('div', 'cpDefCard');
+      if (d.quote) card.append(el('blockquote', '', d.quote));
+      if (d.text) card.append(el('p', 'cpDefNote', d.text));
+      const foot = el('div', 'cpDefFoot');
+      const src = el('button', 'cpSrcLink', (docOf(d.doc)?.title || d.doc.split('/').pop()) + (d.headingText ? ` · ${d.headingText}` : ''));
+      src.type = 'button';
+      src.onclick = async () => { await openDoc(d.doc, { pane }); setTimeout(() => seekNote(d), 120); };
+      const unlink = el('button', 'cpUnlink', 'unlink');
+      unlink.type = 'button';
+      unlink.onclick = async () => { await noteOp({ kind: 'set', id: d.id, fields: { conceptId: '' } }); refreshConceptPages(); repaintAllTerms(); };
+      foot.append(src, unlink);
+      card.append(foot);
+      defSec.append(card);
+    }
+  }
+  const unlinkedDefs = notes.filter((n) => n.type === DEFINITION && !n.conceptId && (!n.doc || !gateOf(n.doc)));
+  if (unlinkedDefs.length) {
+    const attachRow = el('div', 'cpAttach');
+    const sel = el('select');
+    sel.append(new Option('+ Attach an unlinked definition highlight…', ''));
+    for (const u of unlinkedDefs) sel.append(new Option(`${u.term || (u.quote || '').slice(0, 48)} (${docOf(u.doc)?.title || u.doc.split('/').pop()})`, u.id));
+    sel.onchange = async () => {
+      if (!sel.value) return;
+      await noteOp({ kind: 'set', id: sel.value, fields: { conceptId: c.id } });
+      refreshConceptPages();
+      repaintAllTerms();
+    };
+    attachRow.append(sel);
+    defSec.append(attachRow);
+  }
+  wrap.append(defSec);
+
+  // Section 4: Unified discussion & threads
+  const thSec = el('section', 'cpSection');
+  thSec.append(el('h2', '', `Discussion & notes (${threads.length})`));
+  if (threads.length) {
+    for (const t of threads) {
+      const item = el('div', 'cpThread');
+      item.append(noteText(t.text, { at: t.id, chain: [t.id] }));
+      const meta = el('div', 'cpThreadMeta', (t.doc === conceptPath(c.id) ? 'Concept note' : (docOf(t.doc)?.title || t.doc.split('/').pop())) + ' · ' + new Date(t.ts).toLocaleDateString());
+      item.append(meta);
+      thSec.append(item);
+    }
+  }
+  const addNoteForm = el('form', 'cpAddNote');
+  const nIn = el('input');
+  nIn.type = 'text';
+  nIn.placeholder = 'Write a note or question on this concept…';
+  const nBtn = el('button', '', 'Post');
+  nBtn.type = 'submit';
+  addNoteForm.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const txt = nIn.value.trim();
+    if (!txt) return;
+    nIn.value = '';
+    await noteOp({ kind: 'add', note: makeNote({ doc: conceptPath(c.id), headingText: c.title, text: txt }) });
+    refreshConceptPages();
+  };
+  addNoteForm.append(nIn, nBtn);
+  thSec.append(addNoteForm);
+  wrap.append(thSec);
+
+  // Section 5: Related concepts
+  const relSec = el('section', 'cpSection');
+  relSec.append(el('h2', '', 'Related concepts'));
+  if (c.relationships.length) {
+    const rList = el('div', 'cpRelList');
+    for (const r of c.relationships) {
+      const target = conceptById(r.toId);
+      if (!target) continue;
+      const row = el('div', 'cpRelRow');
+      row.append(el('span', 'cpRelKind', RELATION_LABELS[r.kind] || r.kind));
+      const go = el('button', 'cpRelLink', target.title);
+      go.type = 'button';
+      go.onclick = () => openDoc(conceptPath(target.id), { pane });
+      const rm = el('button', 'cpAliasRm', '×');
+      rm.type = 'button';
+      rm.onclick = async () => { unlinkConcepts(c.id, r.toId, r.kind); await saveConcepts(); };
+      row.append(go, rm);
+      rList.append(row);
+    }
+    relSec.append(rList);
+  }
+  const linkable = concepts.filter((x) => x.id !== c.id).sort((a, b) => a.title.localeCompare(b.title));
+  if (linkable.length) {
+    const relForm = el('form', 'cpAddRel');
+    const kSel = el('select');
+    for (const k of RELATION_KINDS) kSel.append(new Option(RELATION_LABELS[k] || k, k));
+    const tSel = el('select');
+    tSel.append(new Option('Link concept…', ''));
+    for (const o of linkable) tSel.append(new Option(o.title, o.id));
+    const go = el('button', '', 'Link');
+    go.type = 'submit';
+    relForm.onsubmit = async (ev) => {
+      ev.preventDefault();
+      if (!tSel.value) return;
+      linkConcepts(c.id, tSel.value, kSel.value);
+      await saveConcepts();
+    };
+    relForm.append(kSel, tSel, go);
+    relSec.append(relForm);
+  }
+  wrap.append(relSec);
+  article.append(wrap);
+}
+
 // ---- live reload when files change on disk --------------------------------------
 let events = null;
 let asking = 0;
@@ -29344,7 +31079,7 @@ function runKey(id) {
     case 'settings': return toggleSettings();
     case 'notes':
       if (phone.matches) return drawer(document.body.classList.contains('m-right') ? null : 'right');
-      setNotesOpen(!state.notesOpen); save(); return;
+      toggleNotes(); return;
     case 'zoomIn': return zoomKey(1);
     case 'zoomOut': return zoomKey(-1);
     case 'zoomReset': return zoomKey(0);
@@ -29531,15 +31266,16 @@ function pickList(title, items, { cards = false, at = 0, look, take, gone, sub }
 // path to what they do. A theme moved onto with the arrows is tried; Enter or a press keeps it, the dialog staying
 // open; Escape or "close" puts back the theme last kept.
 function themeColours(v) {
+  const keys = ['--paper', '--ink', '--accent', '--rail', '--margin', '--accent2'];
   if (v === 'plain') {   // the defaults, :root's own: a probe would take the theme in use
     for (const sh of document.styleSheets) { let rules; try { rules = sh.cssRules; } catch { continue; }
-      for (const r of rules) if (r.selectorText === ':root' && r.style.getPropertyValue('--paper')) return ['--paper', '--ink', '--accent'].map((k) => r.style.getPropertyValue(k).trim()); }
+      for (const r of rules) if (r.selectorText?.includes(':root') && r.style.getPropertyValue('--paper')) return keys.map((k) => r.style.getPropertyValue(k).trim()); }
   }
   const probe = el('span');
   probe.dataset.theme = v;
   probe.hidden = true;
   document.body.append(probe);
-  const cs = getComputedStyle(probe), got = ['--paper', '--ink', '--accent'].map((k) => cs.getPropertyValue(k).trim());
+  const cs = getComputedStyle(probe), got = keys.map((k) => cs.getPropertyValue(k).trim());
   probe.remove();
   return got;
 }
@@ -29568,8 +31304,17 @@ function showLook() {
         b.type = 'button';
         b.setAttribute('role', 'radio');
         b.dataset.value = it.value;
-        const [paper, ink, accent] = themeColours(it.value), sw = el('span', 'lookSw', 'Aa');
-        Object.assign(sw.style, { background: paper, color: ink, borderColor: accent || ink });
+        const [paper, ink, accent, rail, margin, accent2] = themeColours(it.value);
+        const sw = el('span', 'lookSw'), swRail = el('span', 'swRail'), swMid = el('span', 'swMid', 'Aa'), swMargin = el('span', 'swMargin');
+        const dot1 = el('span', 'swDot'), dot2 = el('span', 'swDot');
+        swRail.style.background = rail || paper;
+        Object.assign(swMid.style, { background: paper, color: ink });
+        swMargin.style.background = margin || paper;
+        dot1.style.background = accent || ink;
+        dot2.style.background = accent2 || accent || ink;
+        swMargin.append(dot1, dot2);
+        sw.style.borderColor = accent || ink;
+        sw.append(swRail, swMid, swMargin);
         b.append(sw, el('span', 'pickName', it.name));
         b.onfocus = () => setTheme(it.value, false);
         b.onclick = () => { themeWas = it.value; setTheme(themeWas); mark(); };
@@ -29578,7 +31323,7 @@ function showLook() {
       }
       const sec = section(g.name);
       sec.append(list);
-      if (g.items.some((it) => it.value === 'custom')) { const own = el('div', 'setGroup'), box = $('ownBox'); lend(box, own); box.hidden = false; sec.append(own); }   // Your colour's controls, under its line
+      if (g.items.some((it) => it.value === 'custom')) { sec.classList.add('lookOwn'); const own = el('div', 'setGroup'), box = $('ownBox'); lend(box, own); box.hidden = false; sec.append(own); }   // Your colour's controls, under its line
     }
     ownChosen = () => { themeWas = sel.value; mark(); };   // a colour chosen here puts the reader in it, and keeps it
     const panes = el('div', 'setGroup');
@@ -29625,7 +31370,7 @@ function appItems() {
 function openApp(it, right) {
   if (it.url) { seenApp(it.url); return goOutside(it.url); }
   if (right && !phone.matches) return openDoc(it.page, { pane: 0, side: true, keep: true });
-  openDoc(it.page, { pane: phone.matches ? state.active : 0, keep: true });
+  openDoc(it.page, { pane: state.active });
 }
 // ⌘⇧Space: the apps as cards, left to right; ←→ choose, Enter a new tab of the main pane, ⇧Enter on the right.
 function showApps() {

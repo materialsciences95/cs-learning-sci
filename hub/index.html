@@ -6,6 +6,9 @@
 <!-- viewport-fit=cover: on a phone on its side, the page reaches past the camera's cut-out, and pads itself by the side insets
      (see "a phone on its side"). The bottom inset (the home bar) is never kept free: the note box runs to the foot of the screen, as it did. -->
 <title>Art-servr</title>
+<meta name="description" content="Personal document, book, and media reader with highlights, notes, tags, and collections.">
+<meta property="og:title" content="Art-servr">
+<meta property="og:description" content="Personal document, book, and media reader with highlights, notes, tags, and collections.">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="icon" href="/icon-192.png">
@@ -34,25 +37,51 @@
      the rest of the reader: the values here are the Plain theme. */
   :root, [data-theme] {
     color-scheme: light;
-    --paper: #fdfcf7;
-    --shade: #f4f1e8;
-    --ink: #1d1b16;
-    --muted: #6f6a5f;
-    --rule: #ddd8ca;
-    --accent: #8c2f1b;
-    --mark: #fbeeb0;
-    --reply: #eef3ea;
-    --field: #fff;
-    --quote: #3b382f;
-    --c-kw: #8c2f1b; --c-str: #2f6f4f; --c-com: #8a8473; --c-num: #a05a00; --c-fn: #1f4e8c; --c-type: #6b3fa0;
-    --press: #1d163e; --press-ink: #fff;   /* a button or link being pressed (or pointed at, with a mouse) */
-    /* states: kept or connected, offline (the dot, with --warn-edge for a line), waiting to be sent, wrong; and the edge of a field.
-       The values are the ones written into the rules before they were tokens, so a theme that sets none draws as it did; the
-       themes for reading comfort (29 October 2026) set their own (EVALUATION.md, its bars) */
+    /* Gestalt 3-plane atmospheric ground system (Plain — Archival Atelier):
+       --paper  : figure plane for focused reading (warm archival alabaster)
+       --rail   : left library / navigation ground (cool mist-slate — recedes implicitly)
+       --margin : right notes / marginalia ground (soft botanical sage-linen)
+       --chrome : top tab bar & docked foot bar (quiet architectural stone)
+       --toc-bg : recessed outline region inside the left rail (Common Region)
+       --elevated : crisp lifted cards, modals, search & active composer */
+    --paper: #fdfcf9;
+    --canvas: color-mix(in srgb, var(--paper) 30%, var(--chrome));
+    --band: color-mix(in srgb, var(--paper) 58%, var(--chrome));
+    --rail: #eff3f7;
+    --margin: #f4f5ef;
+    --chrome: #eaeff4;
+    --toc-bg: #e7edf3;
+    --elevated: #ffffff;
+    --shade: #eef1f4;
+    --ink: #1c2026;
+    --muted: #555e6b;
+    --rule: #d5dce3;
+    --hairline: color-mix(in srgb, var(--ink) 9%, transparent);
+    --sheet-edge: color-mix(in srgb, var(--ink) 8%, transparent);
+    --accent: #245082;
+    --accent2: #b8522a;
+    --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
+    /* Semantic category hues (Gestalt Similarity — implicit grouping without clutter) */
+    --cat-tag: #21685a;
+    --cat-coll: #8f5a14;
+    --cat-note: #6b4278;
+    --code-bg: #eef2f6;
+    --code-border: color-mix(in srgb, var(--ink) 10%, transparent);
+    --quote-bg: #f6f3ec;
+    --mark: #fbe9a6;
+    --reply: #ebf3ee;
+    --field: #ffffff;
+    --quote: #38414e;
+    --c-kw: #8c2f3b; --c-str: #1f6b4f; --c-com: #76808c; --c-num: #9e5214; --c-fn: #1f4e8c; --c-type: #693f94;
+    --hover-bg: color-mix(in srgb, var(--accent) 11%, transparent);
+    --hover-ink: var(--accent);
+    --press: #1c3556; --press-ink: #ffffff;
+    --shadow-sm: 0 1px 3px rgba(18, 26, 38, .06), 0 1px 2px rgba(18, 26, 38, .04);
+    --shadow-md: 0 8px 24px -6px rgba(18, 26, 38, .12), 0 2px 6px rgba(18, 26, 38, .06);
+    --shadow-lg: 0 20px 48px -12px rgba(18, 26, 38, .22), 0 4px 12px rgba(18, 26, 38, .08);
     /* the smallest text anywhere: 12 px, 13 on a phone (below); what was 9 to 11.5 px before 29 October 2026 (REVIEW.md 93) */
     --fs-xs: 12px;
-    --ok: #3f8f4f; --warn: #e2a400; --warn-edge: var(--warn); --off: #3d7fd9; --wait: #b9770e; --bad: #c0392b; --field-edge: var(--rule);
-    --accent2: var(--accent);              /* a second accent for small marks (progress, what is playing); most themes have just the one */
+    --ok: #2e7d47; --warn: #d49400; --warn-edge: var(--warn); --off: #3574cc; --wait: #ad6c0c; --bad: #b83327; --field-edge: #aeb8c4;
     /* a page's title (its h1): the reader's own themes as they always were; the panel themes, in Ballet in their hover ink */
     --title-face: var(--head); --title-ink: var(--ink); --title-weight: 700; --title-scale: 1;
     /* on in the panel themes alone (set empty there): what uses it is left as it was everywhere else (see #hubTitle) */
@@ -61,79 +90,114 @@
        overflow and how it is cut, hidden and with an ellipsis but in the panel themes */
     --title-overflow: initial; --title-cut: initial;
   }
-  /* Themes. Each one only redefines the colour tokens above. */
-  #side[data-theme], #work[data-theme], #right[data-theme], #left[data-theme] { background: var(--paper); color: var(--ink); }   /* a pane with a theme of its own */
+  /* Default Plain theme: warm dimmed archival stone outer margins distinct from cool mist-slate rail & sage-linen notes */
+  :root:not([data-theme]) { --canvas: #f1f0eb; --band: #f6f5f0; }
+  /* Themes. Each defines a coordinated multi-plane Gestalt palette (paper figure, canvas margin mat, rail ground, margin ground, chrome, and semantic category hues). */
+  #side[data-theme] { background: var(--rail); color: var(--ink); }
+  #work[data-theme] { background: var(--canvas); color: var(--ink); }
+  #right[data-theme], #left[data-theme] { background: var(--margin); color: var(--ink); }
   :is(#mobileBar, .pane > .tabs, #seek, #sideEdge, #dial)[data-theme] { color: var(--ink); }   /* the frame with a theme of its own (themeFrame); each keeps its own background, in the frame's colours */
-  [data-theme="selenized"] { /* Selenized Light */
-    --paper: #fbf3db; --shade: #ece3cc; --ink: #3a4d53; --muted: #53676d; --rule: #d5cdb6;
-    --accent: #0072d4; --mark: #f1dc9a; --reply: #e6ebcb; --field: #fffaea; --quote: #53676d;
-    --c-kw: #8762c6; --c-str: #009c8f; --c-com: #909995; --c-num: #c25d1e; --c-fn: #0072d4; --c-type: #ad8900;
+  [data-theme="selenized"] { /* Selenized Light — Solarized Coastal Studio */
+    --paper: #fbf4df; --rail: #e9efef; --margin: #f2eedf; --chrome: #e3eaeb; --toc-bg: #dce6e7; --elevated: #fffbf0; --shade: #ece3cc;
+    --ink: #35474d; --muted: #52666c; --rule: #d0cbb6; --field-edge: #9ea8a4;
+    --accent: #006ec7; --accent2: #c25d1e; --cat-tag: #007e73; --cat-coll: #9a7200; --cat-note: #7b52b8;
+    --code-bg: #eef0e4; --quote-bg: #f3ecda; --mark: #f1dc9a; --reply: #e6ebcb; --field: #fffaea; --quote: #4e6268;
+    --c-kw: #8762c6; --c-str: #008a7e; --c-com: #768480; --c-num: #c25d1e; --c-fn: #006ec7; --c-type: #997400;
   }
-  [data-theme="lime"] { /* pale lime, a touch cool; golden-sepia ink and accents */
-    --paper: #eff9e9; --shade: #e1f0d9; --ink: #4d3c1f; --muted: #7b6535; --rule: #c6dbbb;
-    --accent: #8f6a14; --mark: #f6e58d; --reply: #d6ead0; --field: #f9fdf5; --quote: #5f4c2a;
-    --c-kw: #8a3b6b; --c-str: #2e7d4f; --c-com: #66725a; --c-num: #a35a00; --c-fn: #1e5fa8; --c-type: #6b3fa0;
+  [data-theme="lime"] { /* Pale Lime — Meadow Paper & Cool Mint-Slate Rail */
+    --paper: #f1f9ec; --rail: #e6f0ec; --margin: #f7f5e8; --chrome: #e0ece7; --toc-bg: #d8e6e0; --elevated: #f9fdf6; --shade: #e2f0da;
+    --ink: #38301a; --muted: #655935; --rule: #c5d9bd; --field-edge: #94a88e;
+    --accent: #6e5410; --accent2: #246a52; --cat-tag: #246a52; --cat-coll: #8c5c12; --cat-note: #723f6e;
+    --code-bg: #e7f1e5; --quote-bg: #eef4e2; --mark: #f6e58d; --reply: #d8ebd2; --field: #f9fdf5; --quote: #534625;
+    --c-kw: #8a3b6b; --c-str: #287046; --c-com: #606e56; --c-num: #9c5400; --c-fn: #1e5fa8; --c-type: #6b3fa0;
   }
-  [data-theme="sky"] { /* pale sky blue, a touch warm; golden-sepia ink and accents */
-    --paper: #f1f6f9; --shade: #e4edf3; --ink: #4d3c1f; --muted: #7b6535; --rule: #cbd9e3;
-    --accent: #8f6a14; --mark: #fbe9a6; --reply: #e2ede4; --field: #fcfdfe; --quote: #5f4c2a;
-    --c-kw: #8a3fa0; --c-str: #1f7a5c; --c-com: #5d7082; --c-num: #b25a00; --c-fn: #1668a8; --c-type: #5a4fc0;
+  [data-theme="sky"] { /* Pale Sky — Nordic Daylight with Birch Margin */
+    --paper: #f3f7fa; --rail: #e7eef6; --margin: #f7f5ee; --chrome: #e1eaf3; --toc-bg: #d9e4f0; --elevated: #fcfeff; --shade: #e4edf3;
+    --ink: #2b313a; --muted: #566370; --rule: #cbd8e3; --field-edge: #93a6b8;
+    --accent: #1f5b8c; --accent2: #9e6414; --cat-tag: #1f6e56; --cat-coll: #8f6014; --cat-note: #65458e;
+    --code-bg: #e9f0f6; --quote-bg: #f1f2ec; --mark: #fbe9a6; --reply: #e2ede4; --field: #fcfdfe; --quote: #4a535e;
+    --c-kw: #8a3fa0; --c-str: #1f7356; --c-com: #586c7e; --c-num: #a85400; --c-fn: #16629e; --c-type: #5a4fc0;
   }
-  [data-theme="lime-dark"] { /* Pale Lime at night: deep leaf green, with the same golden sepia turned light for ink and accents */
+  [data-theme="lime-dark"] { /* Lime Night — Deep Botanical Canopy & Warm Amber Margin */
     color-scheme: dark;
-    --paper: #17290f; --shade: #11210b; --ink: #ecdfc2; --muted: #b9a878; --rule: #2f4a22;
-    --accent: #dcb24e; --mark: #f0d877; --reply: #1f3a1c; --field: #0c1907; --quote: #d6c8a6;
-    --press: #ecdfc2; --press-ink: #17290f;
+    --paper: #172711; --rail: #122014; --margin: #1c2414; --chrome: #0f1b11; --toc-bg: #0e1911; --elevated: #1f3318; --shade: #12210d;
+    --ink: #ecdfc2; --muted: #b8aa82; --rule: #2f4926; --hairline: color-mix(in srgb, #ecdfc2 11%, transparent); --field-edge: #56734a;
+    --accent: #e0b854; --accent2: #76c89a; --cat-tag: #76c89a; --cat-coll: #e0b854; --cat-note: #d6a4dc;
+    --code-bg: #13210e; --quote-bg: #1c2d15; --mark: #f0d877; --reply: #1f3a1c; --field: #0e1a09; --quote: #d6c8a6;
+    --hover-bg: color-mix(in srgb, var(--accent) 16%, transparent); --hover-ink: var(--accent);
+    --press: #ecdfc2; --press-ink: #172711;
+    --shadow-sm: 0 1px 3px rgba(0, 0, 0, .28); --shadow-md: 0 10px 28px rgba(0, 0, 0, .38); --shadow-lg: 0 22px 52px rgba(0, 0, 0, .52);
     --c-kw: #e79ac6; --c-str: #8fd6a4; --c-com: #8c9a7c; --c-num: #f0a860; --c-fn: #8fbff2; --c-type: #c3a6f0;
   }
-  [data-theme="sky-dark"] { /* Pale Sky at night: deep sky blue, with the same golden sepia turned light for ink and accents */
+  [data-theme="sky-dark"] { /* Sky Night — Deep Fjord Navy & Pine-Teal Margin */
     color-scheme: dark;
-    --paper: #12283a; --shade: #0e2031; --ink: #ecdfc2; --muted: #b9a878; --rule: #274761;
-    --accent: #dcb24e; --mark: #f3dd8c; --reply: #173a44; --field: #0a1926; --quote: #d6c8a6;
-    --press: #ecdfc2; --press-ink: #12283a;
+    --paper: #122638; --rail: #0d1d2d; --margin: #13272c; --chrome: #0b1927; --toc-bg: #0a1623; --elevated: #193247; --shade: #0e2031;
+    --ink: #ecdfc2; --muted: #b4a987; --rule: #274560; --hairline: color-mix(in srgb, #ecdfc2 11%, transparent); --field-edge: #4e6f8c;
+    --accent: #e0b854; --accent2: #72c4e8; --cat-tag: #78d2b4; --cat-coll: #e0b854; --cat-note: #cfa4ec;
+    --code-bg: #0e2030; --quote-bg: #162c3f; --mark: #f3dd8c; --reply: #173a44; --field: #0a1926; --quote: #d6c8a6;
+    --hover-bg: color-mix(in srgb, var(--accent) 16%, transparent); --hover-ink: var(--accent);
+    --press: #ecdfc2; --press-ink: #122638;
+    --shadow-sm: 0 1px 3px rgba(0, 0, 0, .3); --shadow-md: 0 10px 28px rgba(0, 0, 0, .4); --shadow-lg: 0 22px 52px rgba(0, 0, 0, .55);
     --c-kw: #d9a0f0; --c-str: #86d6b8; --c-com: #8296a8; --c-num: #f2a85e; --c-fn: #8cc4f5; --c-type: #b3acf7;
   }
-  [data-theme="eva"] { /* Eva Night: its colours for text and code, on navy (the theme's own page is a blue-grey that reads as grey) */
+  [data-theme="eva"] { /* Eva Night — Indigo Studio, Orchid & Cyan Accents */
     color-scheme: dark;
-    --paper: #1b2540; --shade: #161e36; --ink: #b7c5d3; --muted: #8391a2; --rule: #344160;
-    --accent: #cf68e1; --mark: #e4bf7f; --reply: #1e3348; --field: #121930; --quote: #a3b1c0;
-    --c-kw: #cf68e1; --c-str: #98c379; --c-com: #6b7686; --c-num: #ff9070; --c-fn: #6495ee; --c-type: #e4bf7f;
+    --paper: #1b243e; --rail: #141b30; --margin: #1c2035; --chrome: #12182b; --toc-bg: #101526; --elevated: #232e4e; --shade: #161e36;
+    --ink: #c6d2df; --muted: #8b99ab; --rule: #344160; --hairline: color-mix(in srgb, #c6d2df 12%, transparent); --field-edge: #56668a;
+    --accent: #d47ae8; --accent2: #72b2f5; --cat-tag: #7fd4a2; --cat-coll: #e8bf7a; --cat-note: #e294f0;
+    --code-bg: #151d33; --quote-bg: #202a47; --mark: #e4bf7f; --reply: #1e3348; --field: #121930; --quote: #aebbc9;
+    --hover-bg: color-mix(in srgb, var(--accent) 18%, transparent); --hover-ink: var(--accent);
+    --press: #d47ae8; --press-ink: #12182b;
+    --shadow-sm: 0 1px 3px rgba(0, 0, 0, .3); --shadow-md: 0 10px 28px rgba(0, 0, 0, .42); --shadow-lg: 0 22px 52px rgba(0, 0, 0, .55);
+    --c-kw: #d47ae8; --c-str: #98c379; --c-com: #788496; --c-num: #ff9070; --c-fn: #72b2f5; --c-type: #e4bf7f;
   }
-  [data-theme="triple-m"] {
+  [data-theme="triple-m"] { /* Triple-M — Velvet Indigo, Warm Gold & Rose */
     color-scheme: dark;
-    --press: #fffffc; --press-ink: #1d163e;   /* this theme's page is the press colour, so the two swap */
-    --paper: #1d163e; --shade: #271e54; --ink: #fffffc; --muted: #b3abd8; --rule: #3e3372;
-    --accent: #8f6a14; --accent2: #ff8fc7; --mark: #ffd166; --reply: #2a2563; --field: #150f31; --quote: #dcd7f2;   /* the same golden sepia as Pale Sky, with pink for the small marks */
-    --c-kw: #ff8fc7; --c-str: #9be7c4; --c-com: #8d84b8; --c-num: #ffd166; --c-fn: #8ec5ff; --c-type: #c9a7ff;
+    --press: #fffffc; --press-ink: #1d163e;
+    --paper: #1d163e; --rail: #151030; --margin: #221942; --chrome: #130e2c; --toc-bg: #110c26; --elevated: #271f52; --shade: #271e54;
+    --ink: #fffffc; --muted: #b8b0dc; --rule: #3e3372; --hairline: color-mix(in srgb, #fffffc 12%, transparent); --field-edge: #62559e;
+    --accent: #f0c05a; --accent2: #ff8fc7; --cat-tag: #8ee0be; --cat-coll: #f0c05a; --cat-note: #ff9fd0;
+    --code-bg: #171134; --quote-bg: #241c4c; --mark: #ffd166; --reply: #2a2563; --field: #150f31; --quote: #dcd7f2;
+    --hover-bg: color-mix(in srgb, var(--accent2) 18%, transparent); --hover-ink: var(--accent2);
+    --shadow-sm: 0 1px 3px rgba(0, 0, 0, .32); --shadow-md: 0 10px 28px rgba(0, 0, 0, .45); --shadow-lg: 0 22px 52px rgba(0, 0, 0, .58);
+    --c-kw: #ff8fc7; --c-str: #9be7c4; --c-com: #9a91c4; --c-num: #ffd166; --c-fn: #8ec5ff; --c-type: #c9a7ff;
   }
-  [data-theme="periwinkle"] { /* Periwinkle: pale lavender paper, deep indigo ink; the accent is the ink itself, as in the screen it was taken from */
-    --paper: #e8e4f7; --shade: #dcd8ee; --ink: #1c163c; --muted: #49426d; --rule: #cfc9e4;
-    --accent: #1c163c; --accent2: #c9a227; --mark: #f3dc8a; --reply: #f0edf8; --field: #f0edf8; --quote: #49426d;
-    --c-kw: #6b2fa0; --c-str: #1f6f55; --c-com: #6e6890; --c-num: #8f6a14; --c-fn: #1f4e8c; --c-type: #49426d;
+  [data-theme="periwinkle"] { /* Periwinkle — Lavender Paper, Cornflower Rail & Orchid Margin */
+    --paper: #ece9f8; --rail: #e2e7f6; --margin: #f3edf5; --chrome: #dce1f3; --toc-bg: #d5dbf0; --elevated: #f6f4fd; --shade: #dcd8ee;
+    --ink: #1c163c; --muted: #49426d; --rule: #ccc6e3; --field-edge: #8f87b5;
+    --accent: #2c2668; --accent2: #b88a12; --cat-tag: #1f6b5e; --cat-coll: #8f6410; --cat-note: #783a8a;
+    --code-bg: #e3e0f3; --quote-bg: #f1edf9; --mark: #f3dc8a; --reply: #ece9f8; --field: #f7f5fc; --quote: #423b66;
+    --c-kw: #6b2fa0; --c-str: #1f6f55; --c-com: #655e88; --c-num: #8f6a14; --c-fn: #1f4e8c; --c-type: #49426d;
   }
-  /* Gold, in small amounts: the line over the active pane and tab, the reading-progress line, the current heading's edge, the playing track. */
-  [data-theme="periwinkle"] .pane.active .tabs { box-shadow: inset 0 3px 0 var(--accent2); }
   [data-theme="periwinkle"] .pane.active .tab.active { border-top-color: var(--accent2); }
   [data-theme="periwinkle"] .md blockquote { border-left-color: var(--accent2); }
-  [data-theme="mahogany"] { /* Mahogany: a cold, deep brown, the leather of an old briefcase, down to almost black in the fields; silver ink and accent; cobalt for the small marks and for a press */
+  [data-theme="mahogany"] { /* Mahogany — Briefcase Leather, Umber Slate Rail & Walnut Margin */
     color-scheme: dark;
-    --paper: #281c17; --shade: #32251f; --ink: #e6e3e0; --muted: #b0a69f; --rule: #524039;
-    --accent: #c8ccd2; --accent2: #5b8def; --mark: #d3d7dc; --reply: #3a2b24; --field: #18110e; --quote: #cfc8c3;   /* cobalt itself (#0047ab) is too dark to see on the paper, so the marks use a lighter one */
+    --paper: #271c17; --rail: #1e1717; --margin: #241f19; --chrome: #1a1413; --toc-bg: #171211; --elevated: #33251f; --shade: #32251f;
+    --ink: #e8e4e0; --muted: #b5aba3; --rule: #524039; --hairline: color-mix(in srgb, #e8e4e0 12%, transparent); --field-edge: #7c645a;
+    --accent: #9ec0f5; --accent2: #e3a76b; --cat-tag: #8cc89e; --cat-coll: #e3b878; --cat-note: #d4a4e0;
+    --code-bg: #1f1612; --quote-bg: #2f221c; --mark: #d3d7dc; --reply: #3a2b24; --field: #18110e; --quote: #d2cbc6;
+    --hover-bg: color-mix(in srgb, var(--accent) 16%, transparent); --hover-ink: var(--accent);
     --press: #0047ab; --press-ink: #f2f3f5;
-    --c-kw: #7ea6ff; --c-str: #a9d29a; --c-com: #94857c; --c-num: #f2a65a; --c-fn: #a9c8ff; --c-type: #e0b88a;
+    --shadow-sm: 0 1px 3px rgba(0, 0, 0, .32); --shadow-md: 0 10px 28px rgba(0, 0, 0, .44); --shadow-lg: 0 22px 52px rgba(0, 0, 0, .58);
+    --c-kw: #7ea6ff; --c-str: #a9d29a; --c-com: #9c8d84; --c-num: #f2a65a; --c-fn: #a9c8ff; --c-type: #e0b88a;
   }
-  [data-theme="mahogany"] .pane.active .tabs { box-shadow: inset 0 3px 0 var(--accent2); }
   [data-theme="mahogany"] .pane.active .tab.active { border-top-color: var(--accent2); }
   [data-theme="mahogany"] .md blockquote { border-left-color: var(--accent2); }
   /* Sun Sound: the whole reader is one colour at a time, and that colour moves
-     through hot pinks and oranges so slowly it is hardly seen to change. It is a
-     colour animated over time, not a gradient across the page: every panel,
-     dialog and drawer shows the same colour at the same moment. */
+     through hot pinks and oranges so slowly it is hardly seen to change. */
   @property --sun { syntax: '<color>'; inherits: true; initial-value: #ff69b4; }
   [data-theme="sun-sound"] {
     --paper: var(--sun);
+    --rail: color-mix(in srgb, var(--sun) 92%, #1b0612);
+    --margin: color-mix(in srgb, var(--sun) 93%, #fffdf7);
+    --chrome: color-mix(in srgb, var(--sun) 88%, #1b0612);
+    --toc-bg: color-mix(in srgb, var(--sun) 85%, #1b0612);
+    --elevated: color-mix(in srgb, var(--sun) 80%, #fffdf7);
     --shade: rgba(27, 6, 18, .07); --ink: #1b0612; --muted: #4a1030; --rule: rgba(27, 6, 18, .26);
-    --accent: #0047ab; --accent2: #fffdf7; --mark: #fffdf4; --reply: rgba(255, 255, 255, .22); --field: rgba(255, 255, 255, .3); --quote: #3a0c22;
+    --accent: #0047ab; --accent2: #fffdf7; --cat-tag: #0b4d2c; --cat-coll: #6b2400; --cat-note: #5a0050;
+    --code-bg: rgba(27, 6, 18, .08); --quote-bg: rgba(255, 255, 255, .18);
+    --mark: #fffdf4; --reply: rgba(255, 255, 255, .22); --field: rgba(255, 255, 255, .34); --quote: #3a0c22;
     --press: #1b0612; --press-ink: #fffdf7;
     --c-kw: #5a0050; --c-str: #0b4d2c; --c-com: #5a2a3a; --c-num: #6b2400; --c-fn: #0047ab; --c-type: #3a1a8a;
   }
@@ -148,17 +212,18 @@
     66.6% { --sun: #ffa500; }      /* orange */
     83.3% { --sun: #ff8c00; }      /* dark orange */
   }
-  /* Your colour (24 November 2026, asked): as Sun Sound, one colour at a time moving so slowly it is hardly seen to
-     change, but around a colour the user chose (the settings, or ⌘8): its hue a few degrees either side, a little
-     lighter and darker, over four minutes and back. The colours it passes through, and every token drawn on them, are
-     worked out on the device from that colour (js/tint.js, `tintCss`) and written into <style id="ownTheme"> by the
-     reader (`ownStyle` in app.js); what is here is only what does not depend on it. It moves in small steps, two a
-     second, so the page is drawn again twice a second rather than at every frame. Over it a cloth: folds of cloth hanging as a curtain's, each swaying on its own time over minutes, their shadows and lights at a few
-     hundredths of the ink's and white (js/tint.js, FOLDS), drawn by the reader on a small canvas (#drape) ten times a
-     second. It is over the whole reader when the reader's theme is Your colour (a pane with it alone has the colour
-     moving, not the cloth), and is never pressed: pointer-events none. With reduced motion, neither moves. */
+  /* Your colour (js/tint.js): derives harmonious multi-plane shifts automatically around --own. */
   @property --own { syntax: '<color>'; inherits: true; initial-value: #ffd6a5; }
-  [data-theme="custom"] { --paper: var(--own); }
+  [data-theme="custom"] {
+    --paper: var(--own);
+    --rail: color-mix(in oklch, var(--own) 92%, var(--ink));
+    --margin: color-mix(in oklch, var(--own) 94%, var(--accent));
+    --chrome: color-mix(in oklch, var(--own) 89%, var(--ink));
+    --toc-bg: color-mix(in oklch, var(--own) 86%, var(--ink));
+    --elevated: color-mix(in oklch, var(--own) 92%, var(--field));
+    --code-bg: var(--shade); --quote-bg: color-mix(in srgb, var(--shade) 65%, transparent);
+    --cat-tag: var(--c-str); --cat-coll: var(--c-num); --cat-note: var(--c-type);
+  }
   @media (prefers-reduced-motion: no-preference) {
     [data-theme="custom"] { animation: ownDrift 240s steps(80) infinite; }
   }
@@ -166,214 +231,285 @@
   #drape { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 2147483000; pointer-events: none; }
   #drape[hidden] { display: none; }
   @media print { #drape { display: none; } }
-  /* The panel themes (25 October 2026; from the panel of ig-rb-ext, its ThemeContext.tsx, by the user's guide "Panel
-     Theme Guides"), after the reader's own. Each role of the panel's in the reader's token: paper its background,
-     shade its expanded rows, ink its text, muted its quieter text, rule its border, quote its secondary text; the accent
-     its "info" colour (the one that reads as text on the paper); its hover ink, the colour of a control pressed or
-     pointed at, is the reader's press and second accent; the code colours from its status colours. Their titles are in
-     Ballet, the panel's script, in the hover ink (below); the reader's own themes are as they were. */
+  /* The panel themes (ig-rb-ext): keep their expressive hover ink (--hover-bg: var(--press)) and Ballet titles, upgraded with distinct multi-hue rail & margin planes. */
   [data-theme="panel-light"] { /* Light: hover ink Shocking Pink */
     color-scheme: light;
-    --paper: #ffffff; --shade: #f5f5f5; --ink: #1a1a1a; --muted: #666666; --rule: #e0e0e0;
-    --accent: #2563eb; --accent2: #fc0fc0; --mark: #f3d3af; --reply: #e3f4e9; --field: #ffffff; --quote: #4a4a4a;
+    --paper: #ffffff; --rail: #f1f4f9; --margin: #fbf5f9; --chrome: #ecf0f6; --toc-bg: #e7ecf4; --elevated: #ffffff; --shade: #f4f5f7;
+    --ink: #1a1a1a; --muted: #5d6470; --rule: #dde1e8;
+    --accent: #2563eb; --accent2: #fc0fc0; --cat-tag: #15803d; --cat-coll: #b45309; --cat-note: #a2137e;
+    --code-bg: #f1f4f9; --quote-bg: #faf5f9; --mark: #f3d3af; --reply: #e3f4e9; --field: #ffffff; --quote: #4a4a4a;
+    --hover-bg: var(--press); --hover-ink: var(--press-ink);
     --press: #fc0fc0; --press-ink: #000000;
-    --c-kw: #dc2626; --c-str: #16a34a; --c-com: #888888; --c-num: #a05b0c; --c-fn: #2563eb; --c-type: #a2137e;
+    --c-kw: #dc2626; --c-str: #16a34a; --c-com: #767d88; --c-num: #a05b0c; --c-fn: #2563eb; --c-type: #a2137e;
     --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ; --title-overflow: visible; --title-cut: clip;
   }
   [data-theme="panel-periwinkle"] { /* Periwinkle (panel): hover ink neon orange */
     color-scheme: light;
-    --paper: #f0f2ff; --shade: #e4e8fc; --ink: #2d2d4a; --muted: #5a5a7a; --rule: #d5d9f1;
-    --accent: #6366f1; --accent2: #ff5f1f; --mark: #f3d3af; --reply: #d4e7ed; --field: #f9faff; --quote: #4a4a6a;
+    --paper: #f2f4ff; --rail: #e7ebfb; --margin: #faf2ee; --chrome: #e1e6f9; --toc-bg: #dadff6; --elevated: #fbfcff; --shade: #e4e8fc;
+    --ink: #2d2d4a; --muted: #5a5a7a; --rule: #d2d7f0;
+    --accent: #4f52e2; --accent2: #ff5f1f; --cat-tag: #058059; --cat-coll: #b45309; --cat-note: #7c3aed;
+    --code-bg: #e8ecfc; --quote-bg: #f7f0ec; --mark: #f3d3af; --reply: #d4e7ed; --field: #f9faff; --quote: #4a4a6a;
+    --hover-bg: var(--press); --hover-ink: var(--press-ink);
     --press: #ff5f1f; --press-ink: #000000;
-    --c-kw: #dc2626; --c-str: #059669; --c-com: #7a7a9a; --c-num: #a5611a; --c-fn: #6366f1; --c-type: #ab4b30;
+    --c-kw: #dc2626; --c-str: #059669; --c-com: #707094; --c-num: #a5611a; --c-fn: #4f52e2; --c-type: #ab4b30;
     --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ; --title-overflow: visible; --title-cut: clip;
   }
   [data-theme="panel-gold"] { /* Gold: hover ink International Klein Blue */
     color-scheme: light;
-    --paper: #fffcf5; --shade: #faf1de; --ink: #3d3020; --muted: #6a5a40; --rule: #ece3d1;
-    --accent: #8a6914; --accent2: #002fa7; --mark: #e8d8b1; --reply: #ebeedd; --field: #fffefb; --quote: #5a4a35;
+    --paper: #fffcf5; --rail: #eff2f8; --margin: #faf3e4; --chrome: #eaeef5; --toc-bg: #e3e8f2; --elevated: #fffefb; --shade: #f7eed9;
+    --ink: #382c1d; --muted: #66573e; --rule: #e6dcc6;
+    --accent: #002fa7; --accent2: #8a6914; --cat-tag: #2d6a4f; --cat-coll: #8a6914; --cat-note: #6d3b6e;
+    --code-bg: #f2f3f5; --quote-bg: #faf2df; --mark: #e8d8b1; --reply: #ebeedd; --field: #fffefb; --quote: #564733;
+    --hover-bg: var(--press); --hover-ink: var(--press-ink);
     --press: #002fa7; --press-ink: #fff6e0;
-    --c-kw: #c44a30; --c-str: #5a8a30; --c-com: #8a7a60; --c-num: #936c11; --c-fn: #8a6914; --c-type: #182f71;
+    --c-kw: #c44a30; --c-str: #4c7a26; --c-com: #7a6b54; --c-num: #936c11; --c-fn: #002fa7; --c-type: #182f71;
     --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ; --title-overflow: visible; --title-cut: clip;
   }
   [data-theme="panel-mint"] { /* Mint: hover ink quinacridone magenta */
     color-scheme: light;
-    --paper: #f2fcf8; --shade: #e0f2eb; --ink: #1e3a32; --muted: #4a6a60; --rule: #c5e3d8;
-    --accent: #0e7490; --accent2: #e4007c; --mark: #edd5b1; --reply: #d7eee6; --field: #fafefc; --quote: #35574c;
+    --paper: #f2fcf8; --rail: #e5f2f4; --margin: #fbf2f6; --chrome: #deedf0; --toc-bg: #d6e7eb; --elevated: #fafefc; --shade: #e0f2eb;
+    --ink: #1c3830; --muted: #46665c; --rule: #c4e2d7;
+    --accent: #0e7490; --accent2: #e4007c; --cat-tag: #0f7a55; --cat-coll: #946314; --cat-note: #a61562;
+    --code-bg: #e6f4f0; --quote-bg: #f8eff4; --mark: #edd5b1; --reply: #d7eee6; --field: #fafefc; --quote: #35574c;
+    --hover-bg: var(--press); --hover-ink: var(--press-ink);
     --press: #e4007c; --press-ink: #ffffff;
-    --c-kw: #d14343; --c-str: #0f8a5f; --c-com: #6b8a80; --c-num: #946916; --c-fn: #0e7490; --c-type: #95175e;
+    --c-kw: #c83737; --c-str: #0f7a55; --c-com: #5c7a70; --c-num: #946916; --c-fn: #0e7490; --c-type: #95175e;
     --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ; --title-overflow: visible; --title-cut: clip;
   }
   [data-theme="panel-rose"] { /* Rose: hover ink neon viridian */
     color-scheme: light;
-    --paper: #fff5f7; --shade: #fae8ec; --ink: #4a1f2e; --muted: #7a4a5a; --rule: #f1d3dc;
-    --accent: #b0336a; --accent2: #00d47e; --mark: #ebd1b1; --reply: #e6e8e3; --field: #fffbfc; --quote: #6a3547;
+    --paper: #fff6f8; --rail: #eef4f2; --margin: #f8eef3; --chrome: #e7f0ed; --toc-bg: #dfe9e5; --elevated: #fffbfc; --shade: #fae8ec;
+    --ink: #471d2c; --muted: #764858; --rule: #edd0d9;
+    --accent: #a62b60; --accent2: #009e5e; --cat-tag: #187a52; --cat-coll: #965414; --cat-note: #7c3078;
+    --code-bg: #f3eff2; --quote-bg: #f7ecf0; --mark: #ebd1b1; --reply: #e6ede8; --field: #fffbfc; --quote: #663345;
+    --hover-bg: var(--press); --hover-ink: var(--press-ink);
     --press: #00d47e; --press-ink: #000000;
-    --c-kw: #c02650; --c-str: #2f8a4f; --c-com: #9a6a7a; --c-num: #9e5815; --c-fn: #b0336a; --c-type: #1e8c5e;
+    --c-kw: #c02650; --c-str: #257a44; --c-com: #8c5e6e; --c-num: #9e5815; --c-fn: #a62b60; --c-type: #187a52;
     --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ; --title-overflow: visible; --title-cut: clip;
   }
   [data-theme="panel-dark"] { /* Dark (dark): hover ink Opera Pink */
     color-scheme: dark;
-    --paper: #17171a; --shade: #2e2e31; --ink: #ececf0; --muted: #a0a0aa; --rule: #515153;
-    --accent: #60a5fa; --accent2: #ff36a3; --mark: #fbbf24; --reply: #203b2c; --field: #101012; --quote: #b4b4bc;
+    --paper: #17181c; --rail: #12141a; --margin: #1c181d; --chrome: #101218; --toc-bg: #0e1016; --elevated: #212329; --shade: #282a30;
+    --ink: #ececf0; --muted: #a2a4b0; --rule: #3e404a; --hairline: color-mix(in srgb, #ececf0 11%, transparent);
+    --accent: #60a5fa; --accent2: #ff36a3; --cat-tag: #4ade80; --cat-coll: #fbbf24; --cat-note: #f77fc2;
+    --code-bg: #13151b; --quote-bg: #1f1b21; --mark: #fbbf24; --reply: #203b2c; --field: #101115; --quote: #b8b8c2;
+    --hover-bg: var(--press); --hover-ink: var(--press-ink);
     --press: #ff36a3; --press-ink: #000000;
-    --c-kw: #f87171; --c-str: #4ade80; --c-com: #80808a; --c-num: #fbbf24; --c-fn: #60a5fa; --c-type: #f77fc2;
+    --shadow-sm: 0 1px 3px rgba(0, 0, 0, .35); --shadow-md: 0 10px 28px rgba(0, 0, 0, .48); --shadow-lg: 0 22px 52px rgba(0, 0, 0, .62);
+    --c-kw: #f87171; --c-str: #4ade80; --c-com: #888a96; --c-num: #fbbf24; --c-fn: #60a5fa; --c-type: #f77fc2;
     --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ; --title-overflow: visible; --title-cut: clip;
   }
   [data-theme="panel-midnight"] { /* Midnight (dark): hover ink cadmium yellow light */
     color-scheme: dark;
-    --paper: #0f1327; --shade: #191f3c; --ink: #e4e8ff; --muted: #9aa4d8; --rule: #29325d;
-    --accent: #818cf8; --accent2: #fff600; --mark: #fbbf24; --reply: #16363c; --field: #0a0e1b; --quote: #aab2d8;
+    --paper: #0f1428; --rail: #0b0f20; --margin: #151728; --chrome: #090c1b; --toc-bg: #080b18; --elevated: #171e3b; --shade: #191f3c;
+    --ink: #e4e8ff; --muted: #9ca6da; --rule: #29325d; --hairline: color-mix(in srgb, #e4e8ff 12%, transparent);
+    --accent: #818cf8; --accent2: #fff600; --cat-tag: #34d399; --cat-coll: #facc15; --cat-note: #c084fc;
+    --code-bg: #0b0f20; --quote-bg: #151b36; --mark: #fbbf24; --reply: #16363c; --field: #0a0e1b; --quote: #aeb6dc;
+    --hover-bg: var(--press); --hover-ink: var(--press-ink);
     --press: #fff600; --press-ink: #0f1428;
-    --c-kw: #fb7185; --c-str: #34d399; --c-com: #737ca8; --c-num: #fbbf24; --c-fn: #818cf8; --c-type: #f4f066;
+    --shadow-sm: 0 1px 3px rgba(0, 0, 0, .38); --shadow-md: 0 10px 28px rgba(0, 0, 0, .5); --shadow-lg: 0 22px 52px rgba(0, 0, 0, .65);
+    --c-kw: #fb7185; --c-str: #34d399; --c-com: #7f88b4; --c-num: #fbbf24; --c-fn: #818cf8; --c-type: #f4f066;
     --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ; --title-overflow: visible; --title-cut: clip;
   }
   [data-theme="panel-forest"] { /* Forest (dark): hover ink vermilion */
     color-scheme: dark;
-    --paper: #111d17; --shade: #1d2e24; --ink: #e2f2e6; --muted: #94b8a0; --rule: #2e4837;
-    --accent: #7dd3c0; --accent2: #ff4433; --mark: #e8c060; --reply: #224130; --field: #0c1410; --quote: #a8c8b0;
+    --paper: #111d17; --rail: #0c1614; --margin: #181c16; --chrome: #0a1310; --toc-bg: #09100e; --elevated: #192b22; --shade: #1d2e24;
+    --ink: #e2f2e6; --muted: #98bba4; --rule: #2e4837; --hairline: color-mix(in srgb, #e2f2e6 11%, transparent);
+    --accent: #7dd3c0; --accent2: #ff4433; --cat-tag: #6ee7a0; --cat-coll: #e8c060; --cat-note: #f58a7a;
+    --code-bg: #0d1712; --quote-bg: #17261e; --mark: #e8c060; --reply: #224130; --field: #0c1410; --quote: #accbb4;
+    --hover-bg: var(--press); --hover-ink: var(--press-ink);
     --press: #ff4433; --press-ink: #000000;
-    --c-kw: #f58a7a; --c-str: #6ee7a0; --c-com: #739a7e; --c-num: #e8c060; --c-fn: #7dd3c0; --c-type: #f38a7b;
+    --shadow-sm: 0 1px 3px rgba(0, 0, 0, .35); --shadow-md: 0 10px 28px rgba(0, 0, 0, .48); --shadow-lg: 0 22px 52px rgba(0, 0, 0, .62);
+    --c-kw: #f58a7a; --c-str: #6ee7a0; --c-com: #7ca387; --c-num: #e8c060; --c-fn: #7dd3c0; --c-type: #f38a7b;
     --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ; --title-overflow: visible; --title-cut: clip;
   }
   [data-theme="panel-mocha"] { /* Mocha (dark): hover ink cerulean */
     color-scheme: dark;
-    --paper: #231b17; --shade: #352921; --ink: #f2e6da; --muted: #b8a08a; --rule: #513f2f;
-    --accent: #e0a870; --accent2: #00b4ff; --mark: #f2b950; --reply: #3a3d28; --field: #181310; --quote: #cdb8a2;
+    --paper: #231b17; --rail: #1a1617; --margin: #201d18; --chrome: #161212; --toc-bg: #141010; --elevated: #2e241f; --shade: #352921;
+    --ink: #f2e6da; --muted: #bca48e; --rule: #513f2f; --hairline: color-mix(in srgb, #f2e6da 12%, transparent);
+    --accent: #e0a870; --accent2: #00b4ff; --cat-tag: #a3d977; --cat-coll: #f2b950; --cat-note: #61c8f0;
+    --code-bg: #1b1411; --quote-bg: #2a211b; --mark: #f2b950; --reply: #3a3d28; --field: #181310; --quote: #d2bda7;
+    --hover-bg: var(--press); --hover-ink: var(--press-ink);
     --press: #00b4ff; --press-ink: #000000;
-    --c-kw: #f08a6e; --c-str: #a3d977; --c-com: #9a8470; --c-num: #f2b950; --c-fn: #e0a870; --c-type: #61c8f0;
+    --shadow-sm: 0 1px 3px rgba(0, 0, 0, .35); --shadow-md: 0 10px 28px rgba(0, 0, 0, .48); --shadow-lg: 0 22px 52px rgba(0, 0, 0, .62);
+    --c-kw: #f08a6e; --c-str: #a3d977; --c-com: #a38d79; --c-num: #f2b950; --c-fn: #e0a870; --c-type: #61c8f0;
     --title-face: "Ballet", var(--head); --title-ink: var(--press); --title-weight: 400; --title-scale: 1.5; --panel-on: ; --title-overflow: visible; --title-cut: clip;
   }
-  /* Themes for reading comfort (29 October 2026; REVIEW.md 97). Each meets EVALUATION.md's bars, measured: body text 7:1 or more,
-     secondary text and links 4.5:1, every code colour 4.5:1 on the code's own background, a field's edge and the status marks 3:1.
-     Each sets its own state colours (--ok, --warn, --wait, --bad) and field edge. The themes above are as they were. */
-  [data-theme="quiet"] { /* Quiet paper: warm off-white and a soft dark ink, about 12:1; no pure white or black, a muted accent: low glare for long reading */
+  /* Themes for reading comfort (EVALUATION.md bars: text >=7:1, secondary/links >=4.5:1, field edges >=3:1), upgraded with multi-hue atmospheric planes. */
+  [data-theme="quiet"] { /* Quiet paper — Warm Botanical Study */
     color-scheme: light;
-    --paper: #f4efe4; --shade: #ebe4d6; --ink: #2e2a24; --muted: #5b5347; --rule: #d8cfbf;
-    --accent: #6b4426; --mark: #f1e2a6; --reply: #e4e8d8; --field: #faf7f0; --quote: #433c33;
-    --c-kw: #7b3a2a; --c-str: #3a5e40; --c-com: #615a4c; --c-num: #73501a; --c-fn: #38506c; --c-type: #5a4676;
-    --ok: #2f6e3e; --warn: #d8a21c; --wait: #7a4e10; --bad: #9e321e; --field-edge: #8f8574;
+    --paper: #f6f2e8; --rail: #eaece6; --margin: #f2ebe3; --chrome: #e5e7df; --toc-bg: #dfe4db; --elevated: #fbf9f4; --shade: #ebe4d6;
+    --ink: #2c2923; --muted: #575044; --rule: #d5ccbc;
+    --accent: #2d5c4e; --accent2: #9a4c28; --cat-tag: #355878; --cat-coll: #855a18; --cat-note: #6e4466;
+    --code-bg: #eceae2; --quote-bg: #efe9dc; --mark: #f1e2a6; --reply: #e4e9db; --field: #faf7f0; --quote: #433c33;
+    --c-kw: #7b3a2a; --c-str: #355e3d; --c-com: #5c5649; --c-num: #73501a; --c-fn: #324e6e; --c-type: #5a4474;
+    --ok: #2f6e3e; --warn: #d8a21c; --wait: #7a4e10; --bad: #9e321e; --field-edge: #8a8272;
   }
-  [data-theme="cream"] { /* Cream: a cream tint, for those who read better on one */
+  [data-theme="cream"] { /* Cream — Sunlit Tuscan Library */
     color-scheme: light;
-    --paper: #fbf3dc; --shade: #f1e6c6; --ink: #2b2618; --muted: #5a503b; --rule: #e2d5ae;
-    --accent: #7a4810; --mark: #f5dc82; --reply: #ebe9cf; --field: #fffaea; --quote: #463e2c;
-    --c-kw: #7f3524; --c-str: #3d5f2e; --c-com: #5f5642; --c-num: #7a4f12; --c-fn: #2f4f72; --c-type: #5b4277;
-    --ok: #2f6c34; --warn: #dba318; --wait: #7a4a0c; --bad: #a1311c; --field-edge: #948562;
+    --paper: #fbf4e1; --rail: #edf0e8; --margin: #f6ede4; --chrome: #e7ebe1; --toc-bg: #e1e6da; --elevated: #fffdf7; --shade: #f1e6c6;
+    --ink: #2b2518; --muted: #584e39; --rule: #dfd2ac;
+    --accent: #7a4312; --accent2: #286657; --cat-tag: #286657; --cat-coll: #945a12; --cat-note: #6d3f68;
+    --code-bg: #f1edd9; --quote-bg: #f5ebd2; --mark: #f5dc82; --reply: #ebe9cf; --field: #fffaea; --quote: #463e2c;
+    --c-kw: #7f3524; --c-str: #3a5c2c; --c-com: #5c5440; --c-num: #7a4f12; --c-fn: #2c4e72; --c-type: #5b4277;
+    --ok: #2f6c34; --warn: #dba318; --wait: #7a4a0c; --bad: #a1311c; --field-edge: #908260;
   }
-  [data-theme="rosetint"] { /* Rose tint: a rose tint, for those who read better on one */
+  [data-theme="rosetint"] { /* Rose tint — Camellia & Lilac-Stone */
     color-scheme: light;
-    --paper: #fbeff0; --shade: #f2e0e3; --ink: #3a2328; --muted: #664a50; --rule: #e7cdd2;
-    --accent: #862b46; --mark: #f6e3a0; --reply: #ebe6df; --field: #fff8f9; --quote: #523840;
-    --c-kw: #8a2a3a; --c-str: #3a5e45; --c-com: #6a5257; --c-num: #7c4a1a; --c-fn: #3a4f78; --c-type: #62407a;
-    --ok: #2f6b40; --warn: #d9a21c; --wait: #7a4512; --bad: #a3263a; --field-edge: #9a7f86;
+    --paper: #fbf0f2; --rail: #efeaf2; --margin: #f9f2ea; --chrome: #e9e3ee; --toc-bg: #e2dbe9; --elevated: #fff9fa; --shade: #f2e0e3;
+    --ink: #382227; --muted: #644950; --rule: #e4cbd0;
+    --accent: #862b46; --accent2: #2a6656; --cat-tag: #2a6656; --cat-coll: #8a5218; --cat-note: #663c7a;
+    --code-bg: #f2e8ee; --quote-bg: #f6e9ec; --mark: #f6e3a0; --reply: #ebe6df; --field: #fff8f9; --quote: #523840;
+    --c-kw: #8a2a3a; --c-str: #345c42; --c-com: #664f55; --c-num: #7c4a1a; --c-fn: #364d78; --c-type: #62407a;
+    --ok: #2f6b40; --warn: #d9a21c; --wait: #7a4512; --bad: #a3263a; --field-edge: #967c83;
   }
-  [data-theme="dim"] { /* Dim: a dark grey, not black, with an off-white ink, about 11:1: for night; pure white on black blurs for many with astigmatism */
+  [data-theme="dim"] { /* Dim — Midnight Atelier (warm charcoal paper, cool indigo-slate rail, deep sage-charcoal margin) */
     color-scheme: dark;
-    --paper: #1f2124; --shade: #272a2f; --ink: #d9d5cc; --muted: #a8a399; --rule: #3a3f45;
-    --accent: #e2bd82; --mark: #e8d48a; --reply: #25332b; --field: #18191c; --quote: #c6c1b6;
-    --press: #d9d5cc; --press-ink: #1f2124;
-    --c-kw: #dba9c6; --c-str: #a0d2ab; --c-com: #a09b90; --c-num: #e6b483; --c-fn: #a3c4e8; --c-type: #c6b6ee;
-    --ok: #79c48b; --warn: #e6c04f; --wait: #e8b06a; --bad: #f29484; --field-edge: #7d838b;
+    --paper: #1e2126; --rail: #161a22; --margin: #1b201d; --chrome: #141820; --toc-bg: #12161e; --elevated: #262a31; --shade: #272b32;
+    --ink: #dcd8cf; --muted: #a6a39b; --rule: #383e47; --hairline: color-mix(in srgb, #dcd8cf 11%, transparent);
+    --accent: #84b6f0; --accent2: #e2b46c; --cat-tag: #78cca8; --cat-coll: #e2b46c; --cat-note: #caa2e8;
+    --code-bg: #171a20; --quote-bg: #23262c; --mark: #e8d48a; --reply: #24332a; --field: #16181c; --quote: #c8c3b8;
+    --hover-bg: color-mix(in srgb, var(--accent) 16%, transparent); --hover-ink: var(--accent);
+    --press: #dcd8cf; --press-ink: #1e2126;
+    --shadow-sm: 0 1px 3px rgba(0, 0, 0, .32); --shadow-md: 0 10px 28px rgba(0, 0, 0, .44); --shadow-lg: 0 22px 52px rgba(0, 0, 0, .58);
+    --c-kw: #dba9c6; --c-str: #a0d2ab; --c-com: #9d998f; --c-num: #e6b483; --c-fn: #9cc2ec; --c-type: #c6b6ee;
+    --ok: #79c48b; --warn: #e6c04f; --wait: #e8b06a; --bad: #f29484; --field-edge: #7c838d;
   }
-  /* Plain pages (1 December 2026, asked): a document drawn as text, with "pages in theme" off, on plain paper whatever
-     the theme (paintPlain in app.js puts one of these on the pane's body). Light: white and a near-black ink, a plain
-     blue for links. Night: Dim's own values, a dark grey rather than black (pure white on black blurs for many). Not in
-     the theme menu. */
+  /* Plain pages (paintPlain): documents on crisp white paper in light mode, and a calm darker on-theme surface in dark mode. */
   [data-theme="page-light"] {
     color-scheme: light;
-    --paper: #ffffff; --shade: #f3f3f3; --ink: #1a1a1a; --muted: #555555; --rule: #dddddd;
-    --accent: #1d4fb8; --mark: #fbeeb0; --reply: #eef3ea; --field: #ffffff; --quote: #333333;
+    --paper: #ffffff; --canvas: color-mix(in srgb, var(--page-light-canvas, #eef0f4) 55%, #eceff3);
+    --rail: #f4f6f9; --margin: #f7f6f2; --chrome: #eef0f4; --toc-bg: #eaedf2; --elevated: #ffffff; --shade: #f3f3f3;
+    --band: #f6f7f9; --sheet-edge: rgba(15, 23, 42, .09);
+    --ink: #1a1a1a; --muted: #555555; --rule: #dddddd;
+    --accent: #1d4fb8; --accent2: #b8522a; --cat-tag: #1f6a3a; --cat-coll: #8a5200; --cat-note: #6a35a8;
+    --code-bg: #f3f5f8; --quote-bg: #f7f6f2; --mark: #fbeeb0; --reply: #eef3ea; --field: #ffffff; --quote: #333333;
     --press: #1a1a1a; --press-ink: #ffffff;
     --c-kw: #a3214a; --c-str: #1f6a3a; --c-com: #5e5e5e; --c-num: #8a4b00; --c-fn: #1d4fb8; --c-type: #6a35a8;
     --ok: #23733c; --warn: #d9a300; --wait: #8a5200; --bad: #b3261e; --field-edge: #7a7a7a;
   }
   [data-theme="page-night"] {
     color-scheme: dark;
-    --paper: #1f2124; --shade: #272a2f; --ink: #d9d5cc; --muted: #a8a399; --rule: #3a3f45;
-    --accent: #e2bd82; --mark: #e8d48a; --reply: #25332b; --field: #18191c; --quote: #c6c1b6;
-    --press: #d9d5cc; --press-ink: #1f2124;
-    --c-kw: #dba9c6; --c-str: #a0d2ab; --c-com: #a09b90; --c-num: #e6b483; --c-fn: #a3c4e8; --c-type: #c6b6ee;
+    --paper: color-mix(in oklch, var(--page-tint, #1e2126) var(--page-tint-mix, 12%), #14161b);
+    --canvas: color-mix(in oklch, var(--page-tint, #16181c) var(--page-canvas-mix, 9%), #0d0f13);
+    --rail: color-mix(in oklch, var(--paper) 82%, #0a0c10);
+    --margin: color-mix(in oklch, var(--paper) 90%, #0e1015);
+    --chrome: color-mix(in oklch, var(--paper) 78%, #090b0f);
+    --toc-bg: color-mix(in oklch, var(--paper) 75%, #080a0e);
+    --elevated: color-mix(in oklch, var(--paper) 88%, #ffffff);
+    --shade: color-mix(in oklch, var(--paper) 91%, #ffffff);
+    --band: color-mix(in oklch, var(--paper) 93%, #ffffff);
+    --sheet-edge: color-mix(in srgb, #e2dfd8 12%, transparent);
+    --ink: #e2dfd8; --muted: #aba79e; --rule: color-mix(in oklch, var(--paper) 74%, #c6cbd3);
+    --hairline: color-mix(in srgb, #e2dfd8 11%, transparent);
+    --accent: color-mix(in oklch, var(--page-accent, #84b6f0) 56%, #ffffff);
+    --accent2: #e2b46c; --cat-tag: #78cca8; --cat-coll: #e2b46c; --cat-note: #caa2e8;
+    --code-bg: color-mix(in oklch, var(--paper) 78%, #07080b);
+    --quote-bg: color-mix(in oklch, var(--paper) 92%, #ffffff);
+    --mark: #e8d48a; --reply: #25332b;
+    --field: color-mix(in oklch, var(--paper) 84%, #080a0e); --quote: #cac5ba;
+    --hover-bg: color-mix(in srgb, var(--accent) 16%, transparent); --hover-ink: var(--accent);
+    --press: #e2dfd8; --press-ink: #16181d;
+    --c-kw: #dba9c6; --c-str: #a0d2ab; --c-com: #9d998f; --c-num: #e6b483; --c-fn: #9cc2ec; --c-type: #c6b6ee;
     --ok: #79c48b; --warn: #e6c04f; --wait: #e8b06a; --bad: #f29484; --field-edge: #7d838b;
   }
   .body[data-theme^="page-"] { background: var(--paper); color: var(--ink); }
-  [data-theme="greyscale"] { /* Greyscale: no colour but the highlights (theirs are the reader's own), for when colour itself distracts; a state is told by shape: connected filled, offline hollow */
+  [data-theme="greyscale"] { /* Greyscale: zero colour — differentiated purely by clean tonal luminance steps */
     color-scheme: light;
-    --paper: #fafafa; --shade: #eeeeee; --ink: #1a1a1a; --muted: #545454; --rule: #d4d4d4;
-    --accent: #1a1a1a; --mark: #fbeeb0; --reply: #ebebeb; --field: #ffffff; --quote: #333333;
+    --paper: #fafafa; --rail: #efefef; --margin: #f3f3f3; --chrome: #eaeaea; --toc-bg: #e6e6e6; --elevated: #ffffff; --shade: #eeeeee;
+    --ink: #1a1a1a; --muted: #545454; --rule: #d4d4d4;
+    --accent: #1a1a1a; --accent2: #404040; --cat-tag: #333333; --cat-coll: #333333; --cat-note: #333333;
+    --code-bg: #efefef; --quote-bg: #f2f2f2; --mark: #fbeeb0; --reply: #ebebeb; --field: #ffffff; --quote: #333333;
+    --hover-bg: color-mix(in srgb, var(--ink) 10%, transparent); --hover-ink: var(--ink);
     --press: #000000; --press-ink: #ffffff;
     --c-kw: #1a1a1a; --c-str: #404040; --c-com: #575757; --c-num: #333333; --c-fn: #1a1a1a; --c-type: #404040;
     --ok: #1a1a1a; --warn: #fafafa; --wait: #404040; --bad: #1a1a1a; --field-edge: #7a7a7a; --warn-edge: #545454;
   }
-  [data-theme="greyscale-dark"] { /* Greyscale dark (21 November 2026, asked): Greyscale at night, a dark grey and a light grey ink, about 13:1; the whole reader without colour (below) */
+  [data-theme="greyscale-dark"] { /* Greyscale dark: zero colour at night, pure tonal value planes */
     color-scheme: dark;
-    --paper: #1c1c1c; --shade: #262626; --ink: #e0e0e0; --muted: #a8a8a8; --rule: #3a3a3a;
-    --accent: #e0e0e0; --mark: #e8d48a; --reply: #2a2a2a; --field: #141414; --quote: #cccccc;
+    --paper: #1c1c1c; --rail: #151515; --margin: #181818; --chrome: #131313; --toc-bg: #111111; --elevated: #242424; --shade: #262626;
+    --ink: #e0e0e0; --muted: #a8a8a8; --rule: #3a3a3a; --hairline: color-mix(in srgb, #e0e0e0 11%, transparent);
+    --accent: #e0e0e0; --accent2: #bdbdbd; --cat-tag: #cccccc; --cat-coll: #cccccc; --cat-note: #cccccc;
+    --code-bg: #161616; --quote-bg: #222222; --mark: #e8d48a; --reply: #2a2a2a; --field: #141414; --quote: #cccccc;
+    --hover-bg: color-mix(in srgb, var(--ink) 14%, transparent); --hover-ink: var(--ink);
     --press: #e0e0e0; --press-ink: #1c1c1c;
     --c-kw: #e0e0e0; --c-str: #c4c4c4; --c-com: #a8a8a8; --c-num: #d0d0d0; --c-fn: #e0e0e0; --c-type: #c4c4c4;
     --ok: #e0e0e0; --warn: #1c1c1c; --wait: #c4c4c4; --bad: #e0e0e0; --field-edge: #8a8a8a; --warn-edge: #a8a8a8;
   }
-  /* Greyscale, light or dark (21 November 2026, asked: "make everything inside the app greyscale? Full filter over
-     everything"): the whole reader drawn without colour, pictures, PDFs, pages in frames and highlights too, by a filter
-     on the root (which, being the root, moves nothing fixed), when every part of it is in Greyscale; otherwise only the
-     parts that are, each by itself ("if greyscale theme is only set to one panel, then the filter only applies to one
-     panel as well"). `applyGrey` in app.js says which. */
   :root[data-grey="all"], [data-grey="part"] { filter: grayscale(1); }
-  /* More themes (21 November 2026, asked: "more themes from theme panel"). Each meets the bars the themes for reading
-     comfort meet (EVALUATION.md: text 7:1, secondary text, links, code comments and wrong 4.5:1, field edges and marks
-     3:1), measured by the browser suite ("reading comfort"). */
-  [data-theme="sepia"] { /* Sepia: old paper, brown ink */
+  /* More themes: each satisfies reading comfort contrast bars AND multi-hue Gestalt surface differentiation. */
+  [data-theme="sepia"] { /* Sepia — Antiquarian Bindery (old paper, moss-parchment rail, calfskin margin) */
     color-scheme: light;
-    --paper: #f3e9d2; --shade: #e9dcc0; --ink: #3b2f1e; --muted: #5a4830; --rule: #d6c49f;
-    --accent: #7a3e12; --mark: #f0d98a; --reply: #e3e3c8; --field: #faf3e2; --quote: #4a3b26;
-    --c-kw: #7c2e1a; --c-str: #3f5a28; --c-com: #5a4c3c; --c-num: #744610; --c-fn: #2f4a6a; --c-type: #5a3f6e;
-    --ok: #2e6a33; --warn: #d39b1a; --wait: #7a4a0c; --bad: #9e2f1a; --field-edge: #8f7a55;
+    --paper: #f4ead5; --rail: #e7e4d3; --margin: #efe2cc; --chrome: #e1ddc9; --toc-bg: #dad6c0; --elevated: #faf3e3; --shade: #e9dcc0;
+    --ink: #382c1c; --muted: #5a4830; --rule: #d4c39e;
+    --accent: #7a3b14; --accent2: #2c6452; --cat-tag: #2c6452; --cat-coll: #8a5210; --cat-note: #6a3d64;
+    --code-bg: #ebe3cd; --quote-bg: #eee3ca; --mark: #f0d98a; --reply: #e3e5ca; --field: #faf3e2; --quote: #4a3b26;
+    --c-kw: #7c2e1a; --c-str: #3b5826; --c-com: #5a4c3c; --c-num: #744610; --c-fn: #2d496a; --c-type: #5a3f6e;
+    --ok: #2e6a33; --warn: #d39b1a; --wait: #7a4a0c; --bad: #9e2f1a; --field-edge: #8d7854;
   }
-  [data-theme="sage"] { /* Sage: a soft grey-green, dark green ink */
+  [data-theme="sage"] { /* Sage — Botanical Herbarium (soft green paper, eucalyptus-blue rail, warm linen margin) */
     color-scheme: light;
-    --paper: #eef2ea; --shade: #e1e8dc; --ink: #1f2a20; --muted: #475748; --rule: #c9d4c3;
-    --accent: #2f5d3a; --mark: #f1e3a0; --reply: #e2ebe6; --field: #f8faf6; --quote: #2f3d30;
-    --c-kw: #6b2f3a; --c-str: #2f5d3a; --c-com: #4b5a4c; --c-num: #6e4a14; --c-fn: #2c4c6e; --c-type: #573f74;
-    --ok: #2c6b37; --warn: #c99a1c; --wait: #74500f; --bad: #9a2f25; --field-edge: #7d8c7c;
+    --paper: #eff3ec; --rail: #e4ecec; --margin: #f3f0e6; --chrome: #dee9e8; --toc-bg: #d6e3e2; --elevated: #f8faf6; --shade: #e1e8dc;
+    --ink: #1f2a20; --muted: #465748; --rule: #c7d4c2;
+    --accent: #275e3b; --accent2: #9c4d26; --cat-tag: #245c74; --cat-coll: #805718; --cat-note: #664272;
+    --code-bg: #e5ece5; --quote-bg: #eceee3; --mark: #f1e3a0; --reply: #e2ebe6; --field: #f8faf6; --quote: #2f3d30;
+    --c-kw: #6b2f3a; --c-str: #2a5b38; --c-com: #4b5a4c; --c-num: #6e4a14; --c-fn: #2a4c6e; --c-type: #573f74;
+    --ok: #2c6b37; --warn: #c99a1c; --wait: #74500f; --bad: #9a2f25; --field-edge: #7a8a7a;
   }
-  [data-theme="snow"] { /* Snow: white and crisp, a blue accent */
+  [data-theme="snow"] { /* Snow — Contemporary Gallery (crisp white paper, ice-slate rail, warm limestone margin) */
     color-scheme: light;
-    --paper: #ffffff; --shade: #f2f4f7; --ink: #15181d; --muted: #4b5361; --rule: #dde1e7;
-    --accent: #1d4fb8; --mark: #fff0a8; --reply: #eef4ee; --field: #ffffff; --quote: #2a2f37;
+    --paper: #ffffff; --rail: #f1f5fa; --margin: #f7f5f0; --chrome: #eaeff5; --toc-bg: #e5ebf3; --elevated: #ffffff; --shade: #f2f4f7;
+    --ink: #15181d; --muted: #4b5361; --rule: #dce1e8;
+    --accent: #1d4fb8; --accent2: #b84a24; --cat-tag: #1b6b56; --cat-coll: #8f5a12; --cat-note: #6a3ba0;
+    --code-bg: #f1f4f8; --quote-bg: #f7f5f0; --mark: #fff0a8; --reply: #eef4ee; --field: #ffffff; --quote: #2a2f37;
     --c-kw: #a3214a; --c-str: #1f6a3a; --c-com: #565e6b; --c-num: #8a4b00; --c-fn: #1d4fb8; --c-type: #6a35a8;
     --ok: #23733c; --warn: #d9a300; --wait: #8a5200; --bad: #b3261e; --field-edge: #7c8594;
   }
-  [data-theme="slate"] { /* Slate: a dark blue-grey, for night */
+  [data-theme="slate"] { /* Slate — Deep Fjord Night (slate-blue paper, midnight-navy rail, sea-pine margin) */
     color-scheme: dark;
-    --paper: #1e2530; --shade: #263040; --ink: #dde3ea; --muted: #a7b2bf; --rule: #36435a;
-    --accent: #8fb8ff; --mark: #e8d48a; --reply: #233529; --field: #18202a; --quote: #c7cfd8;
-    --press: #dde3ea; --press-ink: #1e2530;
-    --c-kw: #f0a6c6; --c-str: #a6d9a8; --c-com: #a3aebb; --c-num: #f1bd85; --c-fn: #8fb8ff; --c-type: #c8b5f2;
-    --ok: #7fcf93; --warn: #e8c24f; --wait: #eab26c; --bad: #ff9a8c; --field-edge: #7a879a;
+    --paper: #1d2531; --rail: #151c27; --margin: #1a2527; --chrome: #131a24; --toc-bg: #111821; --elevated: #242e3d; --shade: #263040;
+    --ink: #dfe5ec; --muted: #a6b2c0; --rule: #354358; --hairline: color-mix(in srgb, #dfe5ec 11%, transparent);
+    --accent: #8ab8ff; --accent2: #e8ae72; --cat-tag: #7cd4b2; --cat-coll: #e8c072; --cat-note: #cda6f5;
+    --code-bg: #161e29; --quote-bg: #222b38; --mark: #e8d48a; --reply: #22352b; --field: #161e28; --quote: #c8d0da;
+    --hover-bg: color-mix(in srgb, var(--accent) 16%, transparent); --hover-ink: var(--accent);
+    --press: #dfe5ec; --press-ink: #1d2531;
+    --shadow-sm: 0 1px 3px rgba(0, 0, 0, .32); --shadow-md: 0 10px 28px rgba(0, 0, 0, .44); --shadow-lg: 0 22px 52px rgba(0, 0, 0, .58);
+    --c-kw: #f0a6c6; --c-str: #a6d9a8; --c-com: #a0acba; --c-num: #f1bd85; --c-fn: #8ab8ff; --c-type: #c8b5f2;
+    --ok: #7fcf93; --warn: #e8c24f; --wait: #eab26c; --bad: #ff9a8c; --field-edge: #78869a;
   }
-  [data-theme="dusk"] { /* Dusk: a dark plum, a pink accent */
+  [data-theme="dusk"] { /* Dusk — Twilight Plum (plum paper, deep indigo rail, warm espresso-plum margin) */
     color-scheme: dark;
-    --paper: #251e2b; --shade: #2f2636; --ink: #e8dfe9; --muted: #b6a9b9; --rule: #43384b;
-    --accent: #f0b6d8; --mark: #e8d48a; --reply: #2a3229; --field: #1e1823; --quote: #d3c8d5;
-    --press: #e8dfe9; --press-ink: #251e2b;
+    --paper: #241e2b; --rail: #1b1725; --margin: #252025; --chrome: #181421; --toc-bg: #15121d; --elevated: #2e2738; --shade: #2f2636;
+    --ink: #eae1eb; --muted: #b8abbc; --rule: #43384c; --hairline: color-mix(in srgb, #eae1eb 11%, transparent);
+    --accent: #f0b2d8; --accent2: #8ec9e8; --cat-tag: #8cd6b4; --cat-coll: #ebc082; --cat-note: #d2a8f5;
+    --code-bg: #1c1723; --quote-bg: #2a2332; --mark: #e8d48a; --reply: #2a3329; --field: #1d1722; --quote: #d4c9d6;
+    --hover-bg: color-mix(in srgb, var(--accent) 16%, transparent); --hover-ink: var(--accent);
+    --press: #eae1eb; --press-ink: #241e2b;
+    --shadow-sm: 0 1px 3px rgba(0, 0, 0, .34); --shadow-md: 0 10px 28px rgba(0, 0, 0, .46); --shadow-lg: 0 22px 52px rgba(0, 0, 0, .6);
     --c-kw: #f3a4c4; --c-str: #a9d6a5; --c-com: #b0a3b4; --c-num: #f0bf87; --c-fn: #a9c2f0; --c-type: #cdb7f3;
     --ok: #84cf95; --warn: #e9c452; --wait: #ecb46f; --bad: #ff9c90; --field-edge: #84768a;
   }
-  [data-theme="black"] { /* Black: true black, for a phone's screen at night (its pixels off), a grey ink, not white */
+  [data-theme="black"] { /* Black — OLED Night with Subtle Deep-Blue Rail & Deep-Warm Margin */
     color-scheme: dark;
-    --paper: #000000; --shade: #121212; --ink: #d8d8d8; --muted: #a0a0a0; --rule: #2c2c2c;
-    --accent: #ffb86b; --mark: #e8d48a; --reply: #142218; --field: #0a0a0a; --quote: #c4c4c4;
+    --paper: #000000; --canvas: #07090d; --band: #0d1016; --rail: #090c12; --margin: #0d0c09; --chrome: #080a0f; --toc-bg: #07090e; --elevated: #14161a; --shade: #121212;
+    --ink: #d8d8d8; --muted: #a0a0a0; --rule: #2a2c32; --hairline: color-mix(in srgb, #d8d8d8 12%, transparent);
+    --accent: #ffb86b; --accent2: #7fb8f5; --cat-tag: #7ccf9e; --cat-coll: #ffb86b; --cat-note: #cfa4f5;
+    --code-bg: #0d0f13; --quote-bg: #111111; --mark: #e8d48a; --reply: #142218; --field: #0a0a0a; --quote: #c4c4c4;
+    --hover-bg: color-mix(in srgb, var(--accent) 18%, transparent); --hover-ink: var(--accent);
     --press: #d8d8d8; --press-ink: #000000;
+    --shadow-sm: 0 1px 3px rgba(0, 0, 0, .5); --shadow-md: 0 10px 28px rgba(0, 0, 0, .65); --shadow-lg: 0 22px 52px rgba(0, 0, 0, .8);
     --c-kw: #f2a1c3; --c-str: #9fd8a6; --c-com: #9a9a9a; --c-num: #f2bb82; --c-fn: #9cc3f5; --c-type: #c9b4f4;
     --ok: #7ccf8e; --warn: #e6c04f; --wait: #e8b06a; --bad: #ff8f82; --field-edge: #6e6e6e;
   }
-  [data-theme="yellow"] { /* Pale Yellow (24 November 2026, asked: "paleish yellow like #ffffb6", "maybe orange accent"): a butter-yellow paper, dark olive-brown ink, a burnt orange for links and a bright orange for the small marks; a highlight is a pale apricot, as a yellow one would not show */
+  [data-theme="yellow"] { /* Pale Yellow — Butter Paper, Soft Sage Rail & Warm Peach Margin */
     color-scheme: light;
-    --paper: #ffffb6; --shade: #f6f19c; --ink: #2b2410; --muted: #5c4a14; --rule: #e6dc8a;
-    --accent: #b04a00; --accent2: #ff8a1f; --mark: #ffd08a; --reply: #f1f3c8; --field: #fffff0; --quote: #40361a;
+    --paper: #ffffc0; --rail: #f0f3cc; --margin: #faf0c8; --chrome: #eaedc2; --toc-bg: #e3e7b8; --elevated: #ffffeb; --shade: #f5f0a2;
+    --ink: #2b2410; --muted: #5c4a14; --rule: #dfd484;
+    --accent: #b04a00; --accent2: #246a4f; --cat-tag: #246a4f; --cat-coll: #9e4e00; --cat-note: #6e387a;
+    --code-bg: #f3f1b2; --quote-bg: #f9f2b4; --mark: #ffd08a; --reply: #edf2c4; --field: #fffff0; --quote: #40361a;
     --press: #b04a00; --press-ink: #fffff0;
-    --c-kw: #8a2f1c; --c-str: #2f5e22; --c-com: #5e5532; --c-num: #8a4a00; --c-fn: #2a4c78; --c-type: #5e3c7a;
-    --ok: #2c6a2a; --warn: #c98300; --wait: #7f4a00; --bad: #a52a14; --field-edge: #8f8048;
+    --c-kw: #8a2f1c; --c-str: #2a5c22; --c-com: #5e5532; --c-num: #8a4a00; --c-fn: #264a78; --c-type: #5e3c7a;
+    --ok: #2c6a2a; --warn: #c98300; --wait: #7f4a00; --bad: #a52a14; --field-edge: #8d7e46;
   }
   /* their fields' edges at 3:1 (the other themes draw them in the rule colour, as before) */
   :is([data-theme="quiet"], [data-theme="cream"], [data-theme="rosetint"], [data-theme="dim"], [data-theme="greyscale"], [data-theme="greyscale-dark"], [data-theme="sepia"], [data-theme="sage"], [data-theme="snow"], [data-theme="slate"], [data-theme="dusk"], [data-theme="black"], [data-theme="yellow"], [data-theme="custom"], [data-contrast="high"]) :is(input:not([type="range"], [type="checkbox"], [type="radio"], [type="color"]), select, textarea) { border-color: var(--field-edge); }
@@ -422,11 +558,14 @@
   /* Keyboard focus is always obvious. */
   :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: var(--r-xs); }
   [role="button"] { cursor: pointer; }
-  /* Buttons and links show they are being pressed; with a mouse, also when pointed at.
-     Colour swatches, the drag handles and TAATAP (the script word over the page) keep their own look. */
+  /* Buttons and links show clear, calm hover and tactile press feedback.
+     Standard themes use soft tinted hover (--hover-bg / --hover-ink); Panel themes set --hover-bg: var(--press) for their signature vivid hover. */
   button:not(:disabled):not(.sw):not(.mg-fl-sw):not(#grip):not(#sideEdge):not(#taatap):active, a:active { background: var(--press) !important; color: var(--press-ink) !important; border-color: var(--press) !important; text-decoration: none; }
   @media (hover: hover) and (pointer: fine) {
-    button:not(:disabled):not(.sw):not(.mg-fl-sw):not(#grip):not(#sideEdge):not(#taatap):hover, a:hover { background: var(--press) !important; color: var(--press-ink) !important; border-color: var(--press) !important; text-decoration: none; }
+    button:not(:disabled):not(.sw):not(.mg-fl-sw):not(#grip):not(#sideEdge):not(#taatap):not(.main):not(.thumb):not(.kindTile):not(.tagTile):not(.fp):hover { background: var(--hover-bg) !important; color: var(--hover-ink) !important; border-color: color-mix(in srgb, var(--hover-ink) 35%, var(--rule)) !important; text-decoration: none; }
+    button.main:not(:disabled):hover { opacity: .9; }
+    a:not(.tab):hover { background: var(--hover-bg); color: var(--hover-ink); border-radius: var(--r-xs); }
+    .md a:hover { text-decoration: underline; text-underline-offset: 3px; }
   }
 
   /* Roomier text: more space between lines, words and paragraphs. */
@@ -699,6 +838,18 @@
   .hit .hitMeta span { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; overflow: hidden; white-space: nowrap; padding: 0 4px; border-radius: var(--r-xs); font: 12px/1.5 var(--head); color: var(--muted); }
   .hit .hitMeta .hitKind { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); font-weight: 600; }
   .hit .hitMeta .hitKind svg { flex: none; width: 12px; height: 12px; }
+  .hit .hitMeta .hitExt, .hit .hitExt {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 5px;
+    border-radius: var(--r-xs);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+    color: var(--accent);
+    font: 700 10.5px/1.45 var(--head);
+    letter-spacing: .04em;
+    vertical-align: middle;
+  }
   .hit .hitMeta :is(.hitTag, .hitColl) { border: 1px solid var(--rule); }
   .hit .hitMeta .hitColl { font-style: italic; }   /* a collection's name, beside the tags' "#" */
   .hit .hitMeta .on { color: var(--ink); font-weight: 600; border-color: var(--muted); }
@@ -809,8 +960,6 @@
   /* an open folder's line stays in sight while what is in it scrolls by; one inside another is held under its parent's (stickFolders in app.js sets how far down) */
   #tree details[open] > summary { position: sticky; top: 0; z-index: 1; background: var(--paper); }
   #tree .sect.up > details[open] > summary { background: var(--shade); }
-  #tree .nextPin { position: sticky; bottom: 0; z-index: 2; display: block; width: 100%; margin-top: 6px; padding: 4px 6px; border: 0; border-top: 2px solid var(--accent2); background: var(--shade); color: var(--ink); font: 600 13px var(--head); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #tree .nextPin[hidden] { display: none; }
   /* quick open: on a closed folder's line, what was last opened inside it */
   #tree summary .quick { float: right; max-width: 55%; margin-left: 8px; padding: 0 6px; border: 1px solid var(--rule); background: var(--paper); color: var(--accent); font: 400 12px var(--head); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #tree details[open] > summary .quick { display: none; }
@@ -825,7 +974,7 @@
   #tree .leaf > summary.lockedLine small { color: var(--muted); font-weight: 400; }
   #tree .leaf > summary.playing::before { content: '♪ '; color: var(--accent2); }
   #tree .kids { padding-left: 14px; }
-  .file { display: flex; align-items: baseline; gap: 6px; padding: 2px 4px; cursor: pointer; color: var(--muted); }
+  .file { display: flex; align-items: center; gap: 6px; min-height: 28px; box-sizing: border-box; padding: 2px 4px; cursor: pointer; color: var(--muted); }
   .file span.name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .file.open { color: var(--ink); }
   .file.active { color: var(--accent); background: var(--shade); }
@@ -1874,7 +2023,21 @@
   .thumb .playB:hover, .thumb .playB:focus-visible { background: var(--accent); color: var(--paper); }
   .thumb .playB svg { display: block; width: 100%; height: 100%; }
   /* on a book's card: which form of the book it is */
-  .thumb.book em { position: absolute; top: 4px; left: 4px; padding: 1px 4px; background: color-mix(in srgb, var(--paper) 88%, transparent); color: var(--muted); font: 600 var(--fs-xs) var(--head); letter-spacing: .06em; font-style: normal; }
+  .thumb > em {
+    position: absolute;
+    top: 5px;
+    left: 5px;
+    z-index: 1;
+    padding: 1px 5px;
+    border-radius: var(--r-xs);
+    background: color-mix(in srgb, var(--paper) 90%, transparent);
+    border: 1px solid color-mix(in srgb, var(--hairline) 85%, transparent);
+    color: var(--ink);
+    font: 700 10px/1.4 var(--head);
+    letter-spacing: .05em;
+    font-style: normal;
+    pointer-events: none;
+  }
   /* a folder as a card, on the page of the set it is in (an album, an author, a season): its picture, its name, how much is in it */
   .thumbs.sets { margin: 14px 0 6px; clear: both; }
   .thumb.unit { cursor: pointer; }
@@ -2997,7 +3160,7 @@
     body.m-right #right { transform: none; visibility: visible; }
     #right.no-notes #notes { display: block; flex: 1 1 0; }
     body.m-side #backdrop, body.m-right #backdrop { display: block; position: fixed; inset: 0; z-index: 7; background: rgba(0, 0, 0, .4); }
-    #sideEdge, #sideToggle, #notesToggle, #rightGrip, #sideGrip, .tabs > button:not(.keep), .file .sideBtn, .sideB { display: none !important; }
+    #sideEdge, #notesEdge, #sideToggle, #notesToggle, #rightGrip, #sideGrip, .tabs > button:not(.keep), .file .sideBtn, .sideB { display: none !important; }
     /* each drawer's own close, at its top (see drawer); the bar's button for a drawer that is out shows pressed */
     .dClose { display: block; flex: none; width: 38px; height: 38px; padding: 0; border: 0; background: none; color: var(--ink); font-size: 24px; line-height: 1; }
     #sideHead .dClose { margin-left: auto; }
@@ -3097,7 +3260,6 @@
     .file { padding: 8px 6px; }
     #tree summary { padding: 8px 0; }
     #tree summary .quick { padding: 4px 8px; font-size: 13px; }
-    #tree .nextPin { padding: 10px 8px; font-size: 14px; }
     #toc a { padding: 8px 0 8px 8px; }
     /* A phone's gutter is its own, measured for it, not the computer's margins (2 December 2026, asked: "appropriately
        measure them for a mobile, they may not be the same for the phone PWA"; REVIEW.md 253, 255): a document has
@@ -3355,9 +3517,8 @@
   :root[data-edges="soft"] :is(#side, #right) { box-shadow: none; }
   /* the "+" of picking and of referring: a round mark, its line fainter */
   :root[data-edges="soft"] body:not(.selecting) :is(button.pickBtn, button.refBtn) { border-color: color-mix(in srgb, var(--accent) 50%, transparent); border-radius: var(--r-ctl); }
-  /* a folder pinned to the top of the list, and "next pinned": a round fill in place of the line across */
+  /* a folder pinned to the top of the list: a round fill in place of the line across */
   :root[data-edges="soft"] #tree .sect.up > details > summary { border-top-color: transparent; border-radius: var(--r-ctl); }
-  :root[data-edges="soft"] #tree .nextPin { border-top-color: transparent; border-radius: var(--r-ctl); }
   :root[data-edges="soft"] #pickBar :is(.selActs button, button.main) { border-radius: var(--r-ctl); }
   @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
     /* the top bar's seam has no stitches: buttons sit on it */
@@ -3440,7 +3601,7 @@
      (see-through in Sun Sound and Your colour): the pinned folder's line and "next pinned" in the file list, Organize's
      heading, and the small counts at a button's corner, a phone's count of tabs among them, which lies over the tabs'
      names as they pass and so has a ring of paper round it. */
-  :is(#tree .sect.up > details[open] > summary, #tree .nextPin, #organize .orgHead, #mobileBar #mTabN, body.dquick #quickRow .n:not(:empty), #quickRow .n:not(:empty), #quickRow #mNotes[data-n]:not([data-n=""])::after) { background: linear-gradient(var(--shade), var(--shade)), var(--paper); }
+  :is(#tree .sect.up > details[open] > summary, #organize .orgHead, #mobileBar #mTabN, body.dquick #quickRow .n:not(:empty), #quickRow .n:not(:empty), #quickRow #mNotes[data-n]:not([data-n=""])::after) { background: linear-gradient(var(--shade), var(--shade)), var(--paper); }
   #mobileBar #mTabN { box-shadow: 0 0 0 2px var(--paper); }
   :root[data-edges="soft"] .tabs > :is(button.back, button.split, button.newTab, .rightActs), :root[data-edges="soft"] .tabs > .rightActs button { border-radius: 0; }
   :root[data-edges="soft"] .tabs > :is(button.back, button.split, button.newTab, .rightActs) { background: linear-gradient(to top, var(--groove), var(--rule) 1px, var(--lip) 3px, transparent 13px), linear-gradient(var(--shade), var(--shade)), var(--paper); }
@@ -3507,6 +3668,2083 @@
   #gate .keySwitch { display: flex; align-items: center; gap: 8px; margin: 6px 0; color: var(--ink); }
   #gate .keySwitch input { flex: none; width: auto; margin: 0; padding: 0; }
   #tagAsk .tagColl { margin-top: 8px; }
+
+  /* ==========================================================================
+     Gestalt Visual Architecture & Multi-Plane Surface System
+     Figure-Ground (paper vs rail vs margin), Common Region (outline, cards,
+     chrome), Continuity (active tab merges into reading sheet), and Similarity
+     (semantic category hues for tags, collections, marginalia, code).
+     ========================================================================== */
+
+  /* 1. Three Atmospheric Panel Planes (replace boxed-in monochrome walls) */
+  #side { background: var(--rail); border-right: 1px solid var(--hairline); padding: 14px 0 0 12px; }
+  body.side-closed #side { background: var(--rail); box-shadow: var(--shadow-lg); }
+  body.flipWide #side { border-left: 1px solid var(--hairline); }
+  #sideEdge { background: var(--chrome); border-right: 1px solid var(--hairline); }
+  body.flipWide #sideEdge { border-left: 1px solid var(--hairline); }
+
+  #work { background: var(--canvas); }
+  #right, #left { background: var(--margin); border-color: var(--hairline); }
+  #rightDoc { background: var(--canvas); }
+  #notes { background: var(--margin); padding: 14px 14px 20px; }
+  #hGrip { border-color: var(--hairline); }
+  #rightGrip:hover, #leftGrip:hover, #hGrip:hover { background: var(--accent-soft); }
+
+  /* 2. Sidebar Header, Search Input & Tree — De-cluttered + Implicit Category Hues */
+  #sideHead { gap: 1px; margin: 0 10px 10px 0; padding-bottom: 8px; border-bottom: 1px solid var(--hairline); }
+  #hubHome { gap: 6px; font-size: 15px; font-weight: 700; letter-spacing: -.01em; margin: 0 2px 0 -4px; padding: 3px 6px; border-radius: var(--r-ctl); color: var(--ink); }
+  #hubHome svg { width: 15px; height: 15px; color: var(--accent); opacity: .85; }
+  #sideHead .ic { width: 26px; height: 26px; padding: 5px; border-radius: var(--r-ctl); }
+
+  #findWrap { margin: 0 10px 10px 0; }
+  #find { padding: 6px 28px 6px 10px; border: 1px solid var(--hairline); border-radius: var(--r-box); background: var(--elevated); box-shadow: var(--shadow-sm); font-size: 13px; transition: border-color .15s, box-shadow .15s; }
+  #find:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  #found { margin: 0 10px 10px 0; padding: 6px 10px; border: 1px solid var(--hairline); border-radius: var(--r-box); background: var(--elevated); box-shadow: var(--shadow-sm); }
+
+  #tree { padding: 0 10px 14px 0; }
+  #tree .sect { border-top: 1px solid var(--hairline); margin-top: 12px; padding-top: 8px; }
+  #tree .sect-h { font-size: 11px; font-weight: 600; letter-spacing: .09em; color: var(--muted); opacity: .88; padding: 0 4px 4px; }
+  #tree summary { padding: 4px 6px; border-radius: var(--r-ctl); font-weight: 600; color: var(--ink); }
+  #tree details[open] > summary { background: var(--rail); }
+  /* Pinned folders & Collections: keyed with warm --cat-coll instead of harsh 2px top stripe */
+  #tree .sect.up > details > summary {
+    background: color-mix(in srgb, var(--cat-coll) 10%, var(--rail));
+    border-top: 0;
+    border-left: 2.5px solid var(--cat-coll);
+    border-radius: var(--r-xs) var(--r-ctl) var(--r-ctl) var(--r-xs);
+    padding: 5px 8px;
+    color: var(--ink);
+  }
+  #tree .sect.up > details[open] > summary { background: color-mix(in srgb, var(--cat-coll) 14%, var(--rail)); }
+  #tree .sect.colls > details > summary, #tree .sect.pins > details > summary { color: var(--cat-coll); }
+  /* Tags section & tag pills: keyed with botanical --cat-tag */
+  #tree .sect.group > .nav-tags > summary { color: var(--cat-tag); }
+  .tag { border-color: color-mix(in srgb, var(--cat-tag) 28%, var(--hairline)); background: color-mix(in srgb, var(--cat-tag) 8%, transparent); color: var(--cat-tag); border-radius: var(--r-ctl); padding: 2px 8px; font-weight: 500; }
+  .tag[aria-expanded="true"], .tag[aria-pressed="true"] { background: var(--cat-tag); border-color: var(--cat-tag); color: var(--elevated); }
+  .latest.tagbox .chips button[data-tag] { border-color: color-mix(in srgb, var(--cat-tag) 28%, var(--hairline)); background: color-mix(in srgb, var(--cat-tag) 7%, var(--elevated)); color: var(--cat-tag); border-radius: var(--r-ctl); }
+  .latest.tagbox .chips button[data-tag][aria-pressed="true"] { background: var(--cat-tag); border-color: var(--cat-tag); color: var(--elevated); }
+  .thumb.unit.coll i { color: var(--cat-coll); }
+  .hit .hitMeta .hitTag { border-color: color-mix(in srgb, var(--cat-tag) 30%, transparent); background: color-mix(in srgb, var(--cat-tag) 8%, transparent); color: var(--cat-tag); }
+  .hit .hitMeta .hitColl { border-color: color-mix(in srgb, var(--cat-coll) 30%, transparent); background: color-mix(in srgb, var(--cat-coll) 8%, transparent); color: var(--cat-coll); }
+
+  /* File rows: clean proximity & subtle color-washed active state */
+  .file { padding: 4px 8px; border-radius: var(--r-ctl); color: color-mix(in srgb, var(--ink) 78%, var(--muted)); transition: background-color .12s, color .12s; }
+  .file:hover { background: var(--hover-bg); color: var(--ink); }
+  .file.open { color: var(--ink); }
+  .file.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .file.active .kind { color: var(--accent); }
+  #tree summary .quick { border-color: var(--hairline); background: var(--elevated); color: var(--accent); border-radius: var(--r-xs); }
+
+  /* Outline region (#toc): distinct recessed Common Region pocket at foot of left rail */
+  #tocLabel {
+    margin-left: -12px;
+    padding: 9px 10px 6px 14px;
+    background: var(--toc-bg);
+    border-top: 1px solid var(--hairline);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .09em;
+    color: var(--muted);
+  }
+  #toc { margin-left: -12px; padding: 2px 10px 14px 14px; background: var(--toc-bg); font-size: 13px; }
+  #toc a { padding: 4px 8px 4px 10px; border-left: 2px solid var(--hairline); border-radius: 0 var(--r-ctl) var(--r-ctl) 0; color: var(--muted); transition: background-color .12s, color .12s; }
+  #toc a:hover { background: var(--hover-bg); color: var(--ink); }
+  #toc a.l1 { color: color-mix(in srgb, var(--ink) 82%, var(--toc-bg)); font-weight: 500; }
+  #toc a.active { background: color-mix(in srgb, var(--accent2) 12%, transparent); color: var(--ink); font-weight: 600; border-left-color: var(--accent2); box-shadow: none; }
+  #tocGrip:hover, #side.tocDrag > #tocGrip { background: var(--accent-soft); }
+  #mini { margin-left: -12px; padding: 8px 12px 8px 14px; border-top: 1px solid var(--hairline); background: var(--chrome); }
+
+  /* 3. Top Chrome & Tabs (Continuity — active tab merges seamlessly into --paper) */
+  .progress { height: 2px; background: var(--chrome); }
+  .progress i { background: var(--accent2); }
+  .tabs { background: var(--chrome); border-bottom: 1px solid var(--hairline); gap: 0; }
+  .pane.active .tabs { box-shadow: none; }
+  .tab {
+    padding: 9px 10px 8px 14px;
+    border-right: 1px solid var(--hairline);
+    border-top: 2px solid transparent;
+    color: var(--muted);
+    transition: background-color .12s, color .12s;
+  }
+  .tab:hover { background: color-mix(in srgb, var(--paper) 55%, var(--chrome)); color: var(--ink); }
+  .tab.active {
+    background: var(--paper);
+    color: var(--ink);
+    font-weight: 600;
+    position: relative;
+  }
+  .pane.active .tab.active { border-top-color: var(--accent); }
+  .tabs > button { background: var(--chrome); color: var(--muted); }
+  .tabs > button.back, .tabs > button:is(.recentB, .upB) { border-right: 1px solid var(--hairline); color: var(--ink); opacity: .78; }
+  .tabs > button.back:disabled, .tabs > button.upB:disabled { opacity: .28; color: var(--muted); }
+  .tabs > :is(button.back, button.split, button.newTab, .rightActs) {
+    background: linear-gradient(var(--chrome), var(--chrome)), var(--paper);
+    box-shadow: none;
+  }
+  .tabs > button:is(.split, .newTab), .tabs > .rightActs { border-left: 1px solid var(--hairline); }
+  .tabs > .rightActs button + button { border-left: 1px solid var(--hairline); }
+  .viewbar { background: var(--chrome); border-bottom: 1px solid var(--hairline); }
+
+  /* 4. Reading Canvas Typography & Editorial Cadence (.md) */
+  .md { max-width: 41em; padding: 24px 0 88px; }
+  .md h1, .md h2, .md h3, .md h4 { text-wrap: balance; letter-spacing: -.015em; }
+  .md h1 { border-bottom: 1px solid var(--hairline); padding-bottom: calc(.32em / var(--title-scale)); margin-bottom: calc(.85em / var(--title-scale)); }
+  .md h2 { font-size: 1.3em; margin-top: 2.1em; margin-bottom: .55em; border-bottom: 0; color: var(--ink); }
+  .md h3 { font-size: 1.08em; margin-top: 1.6em; margin-bottom: .45em; color: color-mix(in srgb, var(--ink) 88%, var(--accent)); }
+  .md p { margin-bottom: 1.05em; }
+  .md blockquote {
+    margin: 1.35em 0;
+    padding: 12px 18px;
+    border-left: 2.5px solid var(--accent2);
+    border-radius: 0 var(--r-ctl) var(--r-ctl) 0;
+    background: var(--quote-bg);
+    color: var(--quote);
+  }
+  .md blockquote > :first-child { margin-top: 0; }
+  .md blockquote > :last-child { margin-bottom: 0; }
+  .md pre {
+    background: var(--code-bg);
+    border: 1px solid var(--code-border);
+    border-radius: var(--r-box);
+    padding: 14px 16px;
+    margin: 1.2em 0;
+    line-height: 1.5;
+  }
+  .md :not(pre) > code {
+    background: var(--code-bg);
+    border: 1px solid var(--code-border);
+    border-radius: 4px;
+    padding: .1em .36em;
+    font-size: .84em;
+  }
+  .md hr { border-top: 1px solid var(--hairline); margin: 2.4em 0; }
+  .md td, .md th { border-color: var(--hairline); padding: 7px 12px; }
+  .md th { background: var(--code-bg); font-family: var(--head); font-size: .9em; font-weight: 600; }
+  .md table.files td { border-top-color: var(--hairline); }
+  .md .crumbs { margin: 0 0 -.6em; font-size: 12px; letter-spacing: .01em; }
+  /* Margin note counts: keyed with --cat-note to visually tie inline anchors to the Notes rail */
+  .md [data-notes]::after {
+    background: color-mix(in srgb, var(--cat-note) 14%, var(--paper));
+    color: var(--cat-note);
+    border: 1px solid color-mix(in srgb, var(--cat-note) 26%, transparent);
+    border-radius: var(--r-ctl);
+  }
+  /* Calm TAATAP watermark */
+  #taatap { top: 44px; right: 20px; font-size: 28px; color: color-mix(in srgb, var(--accent2) 22%, transparent); }
+  #taatap:hover, #taatap[aria-expanded="true"], #taatap:focus-visible { color: var(--accent2); }
+
+  /* 5. Undocked Desktop Note Composer (Never covers bottom reading lines!) */
+  @media (min-width: 761px) {
+    #composer {
+      position: relative;
+      left: auto;
+      bottom: auto;
+      width: 100%;
+      transform: none;
+      border: 0;
+      border-top: 1px solid var(--hairline);
+      border-radius: 0;
+      background: var(--chrome);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+      box-shadow: none;
+      padding: 8px 24px 10px;
+      z-index: 4;
+      transition: background-color .16s, box-shadow .16s;
+    }
+    #composer .inner { max-width: 44em; margin: 0 auto; }
+    #composer.idle { padding: 7px 24px; }
+    #composer.idle #input {
+      background: var(--elevated);
+      border: 1px solid var(--hairline);
+      border-radius: var(--r-box);
+      box-shadow: var(--shadow-sm);
+      height: 36px !important;
+      font-size: 14px;
+      padding: 7px 14px;
+      transition: border-color .15s, box-shadow .15s;
+    }
+    #composer.idle #input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    #composer:not(.idle) {
+      background: var(--elevated);
+      border-top: 1px solid color-mix(in srgb, var(--cat-note) 28%, var(--hairline));
+      box-shadow: 0 -10px 28px -12px rgba(18, 26, 38, .16);
+      padding: 6px 24px 12px;
+    }
+    #composer:not(.idle) #input {
+      border-radius: var(--r-box);
+      border-color: var(--field-edge);
+      background: var(--field);
+    }
+    #composer:not(.idle) #input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    #work .body { padding-bottom: 0; }
+    #work .scroller { padding-bottom: 28px; }
+    #work .pdfpages { padding-bottom: 16px; }
+    /* Keep soft edges harmonious with the docked desktop bar */
+    :root[data-edges="soft"] #composer {
+      border: 0;
+      border-top: 1px solid var(--hairline);
+      background: var(--chrome);
+    }
+    :root[data-edges="soft"] #composer:not(.idle) { background: var(--elevated); }
+  }
+
+  /* 6. Notes Rail (#notes) — Elevated Marginalia Cards + Progressive Action Disclosure */
+  #notes h4 {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .09em;
+    color: var(--cat-note);
+    margin: 0 0 12px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .note {
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-box);
+    background: var(--elevated);
+    box-shadow: var(--shadow-sm);
+    padding: 11px 13px;
+    margin-bottom: 10px;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .note:hover { border-color: color-mix(in srgb, var(--cat-note) 32%, var(--hairline)); }
+  .note.on { background: color-mix(in srgb, var(--accent-soft) 70%, var(--elevated)); border-color: color-mix(in srgb, var(--accent) 36%, var(--hairline)); }
+  .note.samePassage { margin-top: -6px; border-top-style: dashed; }
+  .note.replyNote {
+    margin-left: 16px;
+    margin-top: -4px;
+    padding: 9px 12px;
+    border: 1px solid var(--hairline);
+    border-left: 2.5px solid var(--cat-note);
+    background: color-mix(in srgb, var(--reply) 70%, var(--elevated));
+    box-shadow: none;
+  }
+  .note .quote {
+    font-size: 14.5px;
+    line-height: 1.5;
+    color: var(--quote);
+    border-left: 2.5px solid var(--mark);
+    background: color-mix(in srgb, var(--mark) 18%, transparent);
+    border-radius: 0 var(--r-xs) var(--r-xs) 0;
+    padding: 4px 8px;
+    margin-bottom: 8px;
+  }
+  .note .meta { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--hairline); font-size: 11.5px; }
+  .note .meta .more { background: var(--elevated); border-color: var(--hairline); box-shadow: var(--shadow-md); }
+  /* Progressive disclosure: quiet per-card actions until hovered or focused (touch keeps full visibility) */
+  @media (hover: hover) and (pointer: fine) {
+    .note .meta .acts { opacity: .28; transition: opacity .15s ease; }
+    .note:hover .meta .acts, .note:focus-within .meta .acts, .note.on .meta .acts { opacity: 1; }
+  }
+
+  /* 7. Front Page Cards, Search Modal, Settings & Floating Popovers */
+  .latestRow { column-gap: 14px; row-gap: 12px; }
+  .latest {
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-box);
+    background: var(--elevated);
+    box-shadow: var(--shadow-sm);
+    padding: 12px 14px;
+  }
+  .latest summary { font-size: 13px; letter-spacing: .01em; }
+  .tick { border-left: 2px solid color-mix(in srgb, var(--accent2) 45%, var(--hairline)); padding: 4px 0 4px 10px; border-radius: 0 var(--r-xs) var(--r-xs) 0; }
+  .tick:hover { background: var(--hover-bg); }
+
+  #seek {
+    background: var(--elevated);
+    border: 1px solid var(--hairline);
+    box-shadow: var(--shadow-lg);
+  }
+  #seek #find { background: var(--paper); border-color: var(--hairline); }
+  #seek #find:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .seekFoot { border-top-color: var(--hairline); }
+
+  #settings :is(#net, #privacy, #hubsBox, #libBox) {
+    background: var(--elevated);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-box);
+    box-shadow: var(--shadow-sm);
+    padding: 8px 10px;
+  }
+  :is(#sideTools, .lookMenu) .setSwitches { background: color-mix(in srgb, var(--ink) 4.5%, var(--rail)); border-radius: var(--r-box); padding: 6px 10px; }
+  :is(#sideTools, .lookMenu) .setGroup > select { background: var(--elevated); border-color: var(--hairline); border-radius: var(--r-ctl); }
+  .label { border-top-color: var(--hairline); font-size: 11px; font-weight: 600; letter-spacing: .09em; }
+
+  #gate .card, .ask > div, #itemMenu, #affirmFly, #statusFly, #tagAsk, #fadeFly, #speedFly, #queueFly, #trackFly, #stampFly, #dial, .recent, .whereCard {
+    background: var(--elevated);
+    border-color: var(--hairline);
+    box-shadow: var(--shadow-md);
+  }
+  #gate .card.lookMenu > :is(h2, button.x) { background: var(--elevated); }
+
+  /* 8. Multi-Plane Theme Swatch Preview inside Look & Themes modal */
+  .lookSw {
+    position: relative;
+    display: inline-flex;
+    align-items: stretch;
+    width: 54px;
+    height: 24px;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--hairline);
+    border-radius: 5px;
+    box-shadow: var(--shadow-sm);
+  }
+  .lookSw .swRail { width: 12px; flex: none; }
+  .lookSw .swMid {
+    flex: 1;
+    display: grid;
+    place-items: center;
+    font: 700 11px/1 var(--head);
+    letter-spacing: -.02em;
+  }
+  .lookSw .swMargin {
+    width: 12px;
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+  }
+  .lookSw .swDot { width: 5px; height: 5px; border-radius: 50%; display: block; }
+  .lookList .pickLine[aria-checked="true"] { background: var(--accent-soft); color: var(--accent); }
+
+  /* 9. Middle Panel Dimmed Margins (--canvas) & Framed Focal Page Sheet (--paper)
+        Figure-Ground orientation: slightly dimmed outer margins naturally guide the eye
+        into the luminous center page column on documents and hub pages alike. */
+  @media (min-width: 761px) {
+    .scroller {
+      background: var(--canvas);
+      padding: 16px var(--page-side, 32px) 28px;
+    }
+    .scroller > .md {
+      max-width: calc(41em + 88px);
+      min-height: calc(100% - 4px);
+      margin: 0 auto;
+      padding: 32px clamp(26px, 4.5%, 48px) 64px;
+      background: var(--paper);
+      border: 1px solid var(--sheet-edge);
+      border-radius: var(--r-panel);
+      box-shadow: var(--shadow-sm);
+    }
+    .scroller.docPage > .md {
+      max-width: max(calc(16em + 64px), calc(40em + 88px - 2 * var(--doc-margin, 0px)));
+    }
+    .scroller:has(> .md :is(.library, .browse, .thumbs, .accList, .tagList, .collWrap, .folderTiles)) {
+      --page-side: clamp(20px, 6.5%, 104px);
+    }
+    .scroller > .md:has(:is(.library, .browse, .thumbs, .accList, .tagList, .collWrap, .folderTiles)) {
+      max-width: calc(52em + 88px);
+      padding: 28px clamp(24px, 4%, 44px) 56px;
+    }
+    /* Align front-page top quick-glance cards & photos flush with the focal sheet below */
+    .scroller > .latestRow,
+    .scroller > .frontPics {
+      max-width: calc(41em + 88px);
+      margin: 0 auto 14px;
+    }
+    .scroller:has(> .md .library) > :is(.latestRow, .frontPics) {
+      max-width: calc(52em + 88px);
+    }
+    .scroller.has-latest > .md {
+      min-height: auto;
+    }
+    .scroller > .frontEditor {
+      max-width: calc(720px + 64px);
+      padding: 24px 32px;
+      background: var(--paper);
+      border: 1px solid var(--sheet-edge);
+      border-radius: var(--r-panel);
+      box-shadow: var(--shadow-sm);
+    }
+  }
+
+  /* 10. Hub Pages Visual Hierarchy & Eye-Guidance (Home, Inbox, Tags, Collections, Kinds, Folders)
+         Uses Gestalt Common Region, Similarity (semantic section markers), and Figure-Ground
+         elevation so the eye immediately knows where to start and how zones relate. */
+
+  /* Focal page header & action strip tucked cleanly beneath the page title */
+  .md > h1:first-child,
+  .md > .crumbs + h1 {
+    margin-top: .15em;
+  }
+  .md .crumbs {
+    margin: 0 0 8px;
+    font-size: 12.5px;
+    letter-spacing: .01em;
+    color: var(--muted);
+  }
+  .md .editFront.top {
+    margin: 10px 0 18px;
+    padding: 7px 10px;
+    background: var(--band);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-box);
+    align-items: center;
+    gap: 6px;
+  }
+  .md .editFront.top button {
+    background: var(--elevated);
+    border-color: var(--hairline);
+    border-radius: var(--r-ctl);
+    padding: 3px 10px;
+    font-size: 12.5px;
+  }
+  .md .keepTop {
+    margin: 0 0 14px;
+    padding: 6px 10px;
+    background: color-mix(in srgb, var(--ok) 6%, var(--band));
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-ctl);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  /* Home Top Quick-Glance Cards (.latestRow) — semantic top borders distinguish each card at a glance */
+  .latest {
+    border-top: 3px solid var(--accent);
+    padding: 13px 15px;
+  }
+  .latest.where { border-top-color: var(--accent); }
+  .latest:not(.where, .tagbox, .favs) { border-top-color: var(--cat-note); }
+  .latest.tagbox { border-top-color: var(--cat-tag); }
+  .latest summary { font-size: 13px; font-weight: 700; letter-spacing: .01em; }
+  .latest.where summary::before { color: var(--accent); }
+  .latest:not(.where, .tagbox, .favs) summary::before { color: var(--cat-note); }
+  .latest.tagbox summary::before { color: var(--cat-tag); }
+  .whereRow {
+    padding: 6px 8px;
+    margin: 6px -6px 0;
+    border-radius: var(--r-ctl);
+    transition: background-color .12s;
+  }
+  .whereRow:hover { background: var(--hover-bg); }
+  .whereRow .what { font-weight: 600; color: var(--ink); }
+  .whereRow button {
+    border-radius: var(--r-ctl);
+    border-color: color-mix(in srgb, var(--accent) 34%, var(--hairline));
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 600;
+    padding: 3px 10px;
+  }
+
+  /* Home Quick Launchers (Inbox, Voice Memo, Sync) — elevated horizontal focal cards */
+  .library.home > .panels { margin: 0 0 8px; }
+  .library.home details.homeInbox {
+    margin: 0 0 8px;
+    background: var(--elevated);
+    border: 1px solid var(--hairline);
+    border-left: 3px solid var(--accent2);
+    border-radius: var(--r-box);
+    box-shadow: var(--shadow-sm);
+    transition: transform .14s ease, box-shadow .14s ease, border-color .14s ease;
+  }
+  .library.home details.homeInbox:hover {
+    box-shadow: var(--shadow-md);
+    border-color: color-mix(in srgb, var(--accent2) 38%, var(--hairline));
+  }
+  .library.home details.homeInbox > summary {
+    padding: 8px 12px 8px 10px;
+    border-radius: var(--r-box);
+  }
+  .library.home details.homeInbox > summary:hover { background: transparent; }
+  .library.home details.homeInbox .fpic {
+    background: color-mix(in srgb, var(--accent2) 13%, var(--paper));
+    color: var(--accent2);
+    border: 1px solid color-mix(in srgb, var(--accent2) 18%, transparent);
+  }
+  .library.home details.homeInbox.homeMemo { border-left-color: var(--cat-note); }
+  .library.home details.homeInbox.homeMemo:hover { border-color: color-mix(in srgb, var(--cat-note) 38%, var(--hairline)); }
+  .library.home details.homeInbox.homeMemo .fpic {
+    background: color-mix(in srgb, var(--cat-note) 13%, var(--paper));
+    color: var(--cat-note);
+    border-color: color-mix(in srgb, var(--cat-note) 18%, transparent);
+  }
+  .library.home details.homeInbox.homeSync { border-left-color: var(--wait); }
+  .library.home details.homeInbox.homeSync .fpic {
+    background: color-mix(in srgb, var(--wait) 14%, var(--paper));
+    color: var(--wait);
+    border-color: color-mix(in srgb, var(--wait) 20%, transparent);
+  }
+
+  /* Distinct Hub Section Dividers & Semantic Category Dots (Guides eye top-to-bottom) */
+  details.homeSect {
+    margin-top: 22px;
+    padding-top: 12px;
+    border-top: 1px solid var(--hairline);
+  }
+  details.homeSect > summary {
+    min-height: 38px;
+    padding: 4px 8px 4px 4px;
+    margin: 0 -4px 8px;
+    border-radius: var(--r-ctl);
+    transition: background-color .12s;
+  }
+  details.homeSect > summary:hover { background: var(--band); }
+  .library h5 {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin: 24px 0 10px;
+    padding-top: 14px;
+    border-top: 1px solid var(--hairline);
+    font: 700 12px/1.3 var(--head);
+    letter-spacing: .09em;
+    text-transform: uppercase;
+    color: var(--ink);
+  }
+  details.homeSect > summary h5 {
+    margin: 0;
+    padding-top: 0;
+    border-top: 0;
+  }
+  .library h5::before {
+    content: '';
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+    flex: none;
+  }
+  details.homeSect[data-sect="tags"] > summary h5::before { background: var(--cat-tag); }
+  details.homeSect[data-sect="colls"] > summary h5::before { background: var(--cat-coll); }
+  .homeApps > h5::before { background: var(--accent2); }
+  .library:has(> .thumbs.shelf) > h5::before { background: var(--cat-note); }
+  .library h5 small {
+    color: var(--muted);
+    font-weight: 400;
+    font-size: 12px;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+
+  /* Kinds & Tags Tiles — crisp elevated cards with tinted semantic icon wells */
+  .kindTiles { gap: 10px; margin: 0 0 8px; }
+  :is(.kindTile, .tagTile) {
+    background: var(--elevated);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-box);
+    box-shadow: var(--shadow-sm);
+    padding: 9px 12px;
+    gap: 10px;
+    min-height: 52px;
+    transition: transform .14s ease, box-shadow .14s ease, border-color .14s ease, background-color .14s ease;
+  }
+  :is(.kindTile, .tagTile) svg {
+    width: 30px;
+    height: 30px;
+    padding: 5px;
+    border-radius: var(--r-ctl);
+    background: var(--accent-soft);
+    color: var(--accent);
+    box-sizing: border-box;
+  }
+  .tagTile svg {
+    background: color-mix(in srgb, var(--cat-tag) 13%, transparent);
+    color: var(--cat-tag);
+  }
+  .kindTile.studioTile svg {
+    background: color-mix(in srgb, var(--accent2) 13%, transparent);
+    color: var(--accent2);
+  }
+  :is(.kindTile, .tagTile) small {
+    font-variant-numeric: tabular-nums;
+    font-weight: 500;
+  }
+  .kindTile:hover {
+    background: color-mix(in srgb, var(--hover-bg) 55%, var(--elevated));
+    border-color: color-mix(in srgb, var(--accent) 42%, var(--hairline));
+    box-shadow: var(--shadow-md);
+    transform: translateY(-1px);
+  }
+  .tagTile:hover {
+    background: color-mix(in srgb, var(--cat-tag) 9%, var(--elevated));
+    border-color: color-mix(in srgb, var(--cat-tag) 44%, var(--hairline));
+    box-shadow: var(--shadow-md);
+    transform: translateY(-1px);
+  }
+  .tagTile[aria-expanded="true"] {
+    border-color: var(--cat-tag);
+    box-shadow: 0 0 0 1.5px var(--cat-tag), var(--shadow-sm);
+    background: color-mix(in srgb, var(--cat-tag) 10%, var(--elevated));
+  }
+  .homeTagFind {
+    background: var(--elevated);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-box);
+    box-shadow: var(--shadow-sm);
+    padding: 6px 12px;
+    margin: 0 0 12px;
+  }
+  .homeTagFind:focus {
+    outline: none;
+    border-color: var(--cat-tag);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--cat-tag) 16%, transparent);
+  }
+  .tagUnder {
+    padding: 10px 12px;
+    border: 1px solid color-mix(in srgb, var(--cat-tag) 28%, var(--hairline));
+    border-left: 3px solid var(--cat-tag);
+    border-radius: var(--r-box);
+    background: color-mix(in srgb, var(--cat-tag) 6%, var(--paper));
+  }
+  .homeApps .tags .tag {
+    border-color: color-mix(in srgb, var(--accent2) 28%, var(--hairline));
+    background: color-mix(in srgb, var(--accent2) 8%, var(--elevated));
+    color: var(--accent2);
+    padding: 4px 11px;
+    font-size: 13px;
+  }
+  .homeApps .tags .tag.appAdd {
+    border-style: dashed;
+    background: transparent;
+    color: var(--muted);
+  }
+
+  /* Panel themes preserve vivid neon hover on tiles too */
+  [data-theme^="panel-"] :is(.kindTile, .tagTile):hover {
+    background: var(--press);
+    color: var(--press-ink);
+    border-color: var(--press);
+  }
+  [data-theme^="panel-"] :is(.kindTile, .tagTile):hover :is(svg, small) {
+    color: var(--press-ink);
+    background: color-mix(in srgb, var(--press-ink) 14%, transparent);
+  }
+
+  /* Inbox Page — clear time anchor headers & elevated expandable upload folders */
+  article h2.inboxHead {
+    margin: 28px 0 8px;
+    padding: 0 0 6px 11px;
+    border-left: 3px solid var(--accent2);
+    border-bottom: 1px solid var(--hairline);
+    font-size: 1.08em;
+    letter-spacing: -.01em;
+    color: var(--ink);
+  }
+  article h2.inboxHead + p.inboxHeadSub {
+    margin: -2px 0 12px 14px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  details.inboxFolder {
+    margin: 0 0 10px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-box);
+    background: var(--elevated);
+    box-shadow: var(--shadow-sm);
+    transition: border-color .14s, box-shadow .14s;
+  }
+  details.inboxFolder:hover { border-color: color-mix(in srgb, var(--accent2) 34%, var(--hairline)); }
+  details.inboxFolder[open] {
+    border-left: 3px solid var(--accent2);
+    box-shadow: var(--shadow-md);
+  }
+  details.inboxFolder > summary { padding: 8px 12px 8px 8px; }
+  details.inboxFolder > summary:hover, details.inboxFolder > summary:focus-visible { background: var(--hover-bg); border-radius: var(--r-box); }
+  details.inboxFolder .fpic {
+    background: color-mix(in srgb, var(--accent2) 11%, var(--band));
+    color: var(--accent2);
+  }
+  details.inboxFolder > .thumbs {
+    padding: 10px 10px 2px;
+    border-top: 1px solid var(--hairline);
+    background: color-mix(in srgb, var(--band) 55%, var(--paper));
+    border-radius: 0 0 var(--r-box) var(--r-box);
+  }
+  .thumbs .thumb:is(.lockCard, .musicCard) {
+    border: 1px solid var(--hairline);
+    border-left: 3px solid var(--accent2);
+    background: var(--elevated);
+    box-shadow: var(--shadow-sm);
+    padding: 8px 12px;
+  }
+  .thumbs .thumb:is(.lockCard, .musicCard) > i {
+    background: color-mix(in srgb, var(--accent2) 12%, var(--band));
+    color: var(--accent2);
+  }
+
+  /* Tags, Collections, Kinds, Inbox & Folder Pages — compact flat sticky control bars (no nested borders) */
+  .listBar {
+    padding: 4px 0 6px;
+    margin: 0 0 10px;
+    gap: 6px 10px;
+    border: 0;
+    border-bottom: 1px solid var(--hairline);
+    border-radius: 0;
+    background: var(--paper);
+  }
+  .cardSize.auto {
+    padding: 3px 0 6px;
+    margin: 0 0 8px;
+    border: 0;
+    border-bottom: 1px solid var(--hairline);
+    border-radius: 0;
+    background: var(--paper);
+  }
+  .listBar .cardSize,
+  .listBar .cardSize.auto {
+    position: static;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    gap: 6px;
+  }
+  .cardSize input { width: 108px; }
+  .viewAs {
+    margin: 0;
+    padding: 2px;
+    gap: 2px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-ctl);
+    background: color-mix(in srgb, var(--ink) 4%, transparent);
+  }
+  .viewAs button {
+    border-radius: calc(var(--r-ctl) - 2px);
+    padding: 2px 10px;
+    font-size: 12px;
+    line-height: 1.35;
+    font-weight: 500;
+  }
+  .viewAs button + button { border-left: 0; }
+  .viewAs button[aria-pressed="true"] {
+    background: var(--elevated);
+    color: var(--ink);
+    font-weight: 600;
+    box-shadow: var(--shadow-sm);
+  }
+  .listBar select.sortSel, .listBar button.sortDir {
+    height: 26px;
+    background: var(--elevated);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-ctl);
+    padding: 0 8px;
+    font-size: 12px;
+    line-height: 1;
+  }
+  .listBar button.sortDir { font-size: 14px; padding: 0 7px; }
+  .listBar small.count { margin-left: auto; }
+  .library.homeBooks > h5 {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+  }
+  .library.homeBooks > h5 .viewAs { margin-left: auto; text-transform: none; letter-spacing: 0; }
+  .thumbs.inboxSpecial { margin-bottom: 10px; }
+  .listBar input.inboxFilter {
+    height: 26px;
+    width: 175px;
+    max-width: 46vw;
+    padding: 0 8px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-ctl);
+    background: var(--field);
+    color: var(--ink);
+    font: 12px var(--head);
+    box-sizing: border-box;
+  }
+  .listBar input.inboxFilter:focus { outline: none; border-color: var(--accent); }
+  .inboxKinds {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    margin: 0 0 12px;
+  }
+  .inboxKinds button {
+    height: 24px;
+    padding: 0 9px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-ctl);
+    background: var(--elevated);
+    color: var(--muted);
+    font: 500 12px/1 var(--head);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .inboxKinds button small { opacity: .75; font-weight: 400; }
+  .inboxKinds button[aria-pressed="true"] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--elevated);
+  }
+  .inboxSec {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 16px 0 8px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .inboxSec h2 { margin: 0; font: 600 13px/1.3 var(--head); letter-spacing: .02em; color: var(--ink); }
+  .inboxSec small { font: 12px var(--head); color: var(--muted); }
+  @media (pointer: coarse) {
+    .listBar input.inboxFilter { height: 36px; font-size: 14px; }
+    .inboxKinds button { height: 34px; padding: 0 12px; font-size: 13px; }
+  }
+
+  .folderTiles { gap: 10px; margin: 0 0 16px; }
+  .folderTiles .thumb.lying {
+    background: var(--elevated);
+    border: 1px solid var(--hairline);
+    border-left: 3px solid var(--cat-coll);
+    box-shadow: var(--shadow-sm);
+    padding: 8px 10px;
+    transition: transform .14s ease, box-shadow .14s ease, border-color .14s ease;
+  }
+  .folderTiles .thumb.lying:hover {
+    border-color: color-mix(in srgb, var(--cat-coll) 50%, var(--hairline));
+    box-shadow: var(--shadow-md);
+    transform: translateY(-1px);
+  }
+  .folderTiles .thumb.lying > i {
+    background: color-mix(in srgb, var(--cat-coll) 12%, var(--band));
+    color: var(--cat-coll);
+  }
+
+  /* Gallery & Book Cards — crisp frames with clean elevation and hover lift */
+  .thumbs { column-gap: 10px; }
+  .thumbs.shelf { gap: 12px; }
+  .thumb {
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-box);
+    background: var(--elevated);
+    box-shadow: var(--shadow-sm);
+    margin-bottom: 10px;
+    transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease;
+  }
+  .thumb:hover, .thumb:focus-visible {
+    border-color: color-mix(in srgb, var(--accent) 44%, var(--hairline));
+    box-shadow: var(--shadow-md);
+    transform: translateY(-2px);
+  }
+  .homeCollGrid .thumb.coll:hover, .homeCollGrid .thumb.coll:focus-visible {
+    border-color: color-mix(in srgb, var(--cat-coll) 55%, var(--hairline));
+  }
+  .homeCollGrid .thumb.coll[aria-expanded="true"] {
+    border-color: var(--cat-coll);
+    box-shadow: 0 0 0 1.5px var(--cat-coll), var(--shadow-md);
+  }
+  .homeCollGrid .thumb.coll::after {
+    border-color: var(--hairline);
+    background: var(--elevated);
+    box-shadow: var(--shadow-sm);
+  }
+  .thumb b {
+    padding: 6px 8px;
+    background: var(--elevated);
+    border-top: 1px solid var(--hairline);
+    font-weight: 500;
+  }
+  .thumb.book { background: var(--elevated); }
+  .thumb.shelfGroup {
+    box-shadow: 4px 4px 0 -1px var(--paper), 4px 4px 0 0 color-mix(in srgb, var(--cat-coll) 36%, var(--hairline)), var(--shadow-sm);
+  }
+  .tile {
+    background: var(--elevated);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-box);
+    box-shadow: var(--shadow-sm);
+    transition: transform .14s ease, box-shadow .14s ease, border-color .14s ease;
+  }
+  .tile:hover {
+    border-color: color-mix(in srgb, var(--accent) 40%, var(--hairline));
+    box-shadow: var(--shadow-md);
+    transform: translateY(-1px);
+  }
+
+  /* File Tables, Tag Lists & Accordion Lists — calm row dividers and generous hover cues */
+  .md table.files thead th {
+    background: var(--paper);
+    box-shadow: inset 0 -1px 0 var(--hairline);
+    padding: 8px 8px;
+    font-size: 11.5px;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+  }
+  .md table.files td { padding: 7px 8px; border-top-color: var(--hairline); }
+  table.files tbody tr:hover, table.files tbody tr:focus-visible { background: var(--hover-bg); }
+  .tagList .item {
+    padding: 8px 8px;
+    border-bottom-color: var(--hairline);
+    border-radius: var(--r-ctl);
+    transition: background-color .12s;
+  }
+  .tagList .item:hover, .tagList .item:focus-visible { background: var(--hover-bg); }
+  .accList { border-top-color: var(--hairline); }
+  .accList details.acc > summary, .accList .accFile {
+    border-bottom-color: var(--hairline);
+    padding: 4px 8px;
+    border-radius: var(--r-ctl);
+  }
+  .accList details.acc > summary:hover, .accList .accFile:hover { background: var(--hover-bg); }
+  .listing .item { padding: 6px 6px; border-top-color: var(--hairline); border-radius: var(--r-xs); }
+  .listing .item:hover { background: var(--hover-bg); }
+
+  @media (prefers-reduced-motion: reduce) {
+    :is(.kindTile, .tagTile, .thumb, .tile, .folderTiles .thumb.lying, .library.home details.homeInbox):hover { transform: none; }
+  }
+
+  /* 11. Control Clarity & Zero-Overlap Discipline
+         Eliminates competing +, →, pin, ×, and ⋯ controls on desktop rows & cards so
+         every button has clear breathing room and zero accidental overlap. */
+  #itemDots {
+    width: 24px;
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-ctl);
+    background: var(--elevated);
+    color: var(--ink);
+    box-shadow: var(--shadow-sm);
+    opacity: .96;
+    font: 700 14px/1 var(--head);
+  }
+  #itemDots.inRow {
+    position: absolute !important;
+    right: 4px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 22px;
+    height: 20px;
+    line-height: 1;
+    padding: 0 !important;
+    margin: 0 !important;
+    border: 0 !important;
+    background: transparent;
+    box-shadow: none;
+    color: var(--muted);
+    visibility: visible !important;
+    z-index: 2;
+  }
+  #itemDots.inRow:hover { background: var(--hover-bg); color: var(--hover-ink); }
+
+  /* Desktop pointer: replace redundant per-row +, →, unpinned pin & unkept ○ clutter
+     with the single clean in-row ⋯ menu (double-click = new tab, Cmd/Ctrl-click = beside).
+     Preserves real "+" creators on Collections/Sheets headers and all touch/picking controls. */
+  @media (any-hover: hover) {
+    #tree .file :is(.plus, .sideBtn, .sideB) { display: none; }
+    #tree .file .st:not(.kept):not(.wait):not(.part) { display: none; }
+    #tree summary:is([data-folder], [data-coll]) :is(.plus, .pin:not([aria-pressed="true"]), .st:not(.kept):not(.wait):not(.part)) { display: none; }
+    /* Keep "+" on Collections & Sheets section headers crisp and gently separated */
+    #tree summary:not([data-folder]):not([data-coll]) .plus {
+      opacity: .72;
+      width: 22px;
+      height: 22px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: var(--r-ctl);
+      margin-left: 6px;
+    }
+    #tree summary:not([data-folder]):not([data-coll]):hover .plus { opacity: 1; }
+    /* Keep active status dots (kept / waiting) quiet and neatly spaced away from ⋯ */
+    #tree .file .st:is(.kept, .wait, .part) { opacity: .82; margin-right: 2px; }
+  }
+
+  /* Ensure card corner buttons (.playB & .keepB) never stack on the same top-right pixel */
+  .thumb:has(.playB) .keepB:not(.keepF) { right: 36px; }
+  .thumb .keepB:not(.kept):not(.part) { opacity: .72; }
+  .thumb:hover .keepB, .thumb:focus-within .keepB { opacity: 1; }
+
+  /* Clean target spacing for inline action clusters (notes, tag rows, home apps, tables) */
+  .note .meta .acts { gap: 4px 10px; }
+  .latest.tagbox .tick.tagged .acts { gap: 6px; }
+  .tagList .item { gap: 10px; }
+  table.collList td.dl { padding-left: 10px; }
+  .homeApps .tag .appOut {
+    margin-left: 8px;
+    padding: 0 5px;
+    border-radius: 50%;
+    opacity: .55;
+    transition: opacity .12s, background-color .12s;
+  }
+  .homeApps .tag:hover .appOut, .homeApps .tag .appOut:focus-visible { opacity: 1; }
+
+  /* 12. Reclaimed Empty Right Panel & Subtle Notes Edge Handle (Desktop) */
+  #notesEdge {
+    position: fixed;
+    z-index: 5;
+    right: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    min-width: 20px;
+    min-height: 44px;
+    padding: 8px 4px;
+    border: 1px solid var(--hairline);
+    border-right: 0;
+    border-radius: 8px 0 0 8px;
+    background: var(--elevated);
+    color: var(--accent);
+    box-shadow: var(--shadow-sm);
+    font: 700 11px/1 var(--head);
+    font-variant-numeric: tabular-nums;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    opacity: .88;
+    transition: opacity .14s, background-color .14s, transform .14s;
+  }
+  #notesEdge[hidden] { display: none; }
+  #notesEdge[data-empty="1"] {
+    color: var(--muted);
+    background: var(--chrome);
+    box-shadow: none;
+    opacity: .42;
+  }
+  #notesEdge:hover, #notesEdge:focus-visible { opacity: 1; }
+  body.flipWide #notesEdge {
+    right: auto;
+    left: 0;
+    border-right: 1px solid var(--hairline);
+    border-left: 0;
+    border-radius: 0 8px 8px 0;
+  }
+  #notes .empty {
+    margin: 12px 0 14px;
+    padding: 12px 14px;
+    border: 1px dashed var(--hairline);
+    border-radius: var(--r-box);
+    background: var(--band);
+    color: var(--muted);
+    font: 13px/1.5 var(--head);
+  }
+
+  /* 13. Phone Ergonomics & Thumb-Zone Polish (2-Row Dock, 44px Targets, Safe-Area, Scroll-Collapse) */
+  @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+    #work, #rightDoc { background: var(--paper); }
+    #mobileBar { background: var(--chrome); border-color: var(--hairline); }
+    #side { background: var(--rail); }
+    #right { background: var(--margin); }
+    #sheetGrip { background: var(--margin); }
+
+    /* Safe-area bottom clearance when idle, tight above keyboard when typing */
+    #composer {
+      padding: 6px max(10px, env(safe-area-inset-right, 0px)) max(10px, env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 0px));
+      border-top: 1px solid var(--hairline);
+      background: var(--chrome);
+    }
+    #composer:not(.idle) {
+      padding-bottom: 8px;
+      background: var(--paper);
+    }
+    #composer.idle { padding-top: 6px; padding-bottom: max(10px, env(safe-area-inset-bottom, 0px)); }
+
+    /* Clean rounded note field (no bezel-clipping 40px lower corners) & 44px composer controls */
+    #composer.idle #input {
+      height: 44px !important;
+      min-height: 44px;
+      padding: 10px 16px;
+      border-radius: 22px;
+      background: var(--field);
+      border-color: var(--hairline);
+    }
+    #composer:not(.idle) #input {
+      border-radius: var(--r-panel);
+      padding: 10px 14px;
+    }
+    #composer.idle :is(#bare, #tagBtn, #favBtn, #musicBtn) {
+      min-width: 44px;
+      min-height: 44px;
+      width: 44px;
+      height: 44px;
+      margin-left: 0;
+      padding: 10px;
+      border-radius: var(--r-box);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Fixed 44px primary navigation row (never teleports controls across bars) */
+    #mobileBar {
+      gap: 4px;
+      padding: 6px max(8px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
+    }
+    body.barLow #composer #mobileBar {
+      order: 0;
+      flex: 0 0 100%;
+      min-width: 0;
+      gap: 4px;
+      padding: 2px 0 6px;
+      border: 0;
+      background: none;
+      max-height: 56px;
+      overflow: hidden;
+      transition: max-height .2s ease, opacity .18s ease, padding .2s ease;
+    }
+    body.barLow #composer:not(.idle) #mobileBar { padding: 2px 0 6px; }
+    body.barLow.m-scroll-hide #composer.idle #mobileBar {
+      max-height: 0;
+      padding-top: 0;
+      padding-bottom: 0;
+      opacity: 0;
+      pointer-events: none;
+    }
+    #mobileBar #mFind { display: none !important; }   /* in ⋯ and Quick tools so the primary nav stays spacious */
+    #mobileBar button,
+    body.qbar #mobileBar button,
+    body.barLow #mobileBar button {
+      min-width: 44px;
+      min-height: 44px;
+      border-radius: var(--r-box);
+      border-color: var(--hairline);
+      background: var(--elevated);
+    }
+    #mobileBar #mBack, #mobileBar #mFiles, #mobileBar #mMore {
+      width: 44px;
+      height: 44px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #mobileBar #mFiles svg { width: 20px; height: 20px; }
+    /* Compact 44x44 icon + count badge for Notes inside #mobileBar so title & tabs get full breathing room */
+    #mobileBar #mNotes {
+      position: relative;
+      width: 44px;
+      height: 44px;
+      padding: 10px;
+      font-size: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      --notes-ic: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 5h16v11H9l-5 4z'/%3E%3C/svg%3E");
+    }
+    #mobileBar #mNotes::before {
+      content: '';
+      display: block;
+      width: 20px;
+      height: 20px;
+      background: currentColor;
+      -webkit-mask: var(--notes-ic) center / contain no-repeat;
+      mask: var(--notes-ic) center / contain no-repeat;
+    }
+    #mobileBar #mNotes[data-n]:not([data-n=""])::after {
+      content: attr(data-n);
+      position: absolute;
+      top: 2px;
+      right: 2px;
+      min-width: 17px;
+      height: 17px;
+      padding: 0 4px;
+      border-radius: 99px;
+      background: var(--accent);
+      color: #ffffff;
+      font: 700 10px/17px var(--head);
+      font-variant-numeric: tabular-nums;
+      text-align: center;
+    }
+    #mobileBar #mHead,
+    body.barLow #mobileBar #mHead {
+      min-height: 44px;
+      background: none;
+      border: 0;
+      font-size: 14px;
+      padding: 0 8px;
+    }
+    #mobileBar #mTabs .mTab {
+      min-height: 40px;
+      padding: 0 12px;
+      border-radius: var(--r-box);
+      font-size: 13.5px;
+      background: var(--elevated);
+      border-color: var(--hairline);
+    }
+    #mobileBar #mTabs .mTab.cur {
+      background: var(--accent-soft);
+      border-color: color-mix(in srgb, var(--accent) 45%, var(--hairline));
+      color: var(--accent);
+      font-weight: 600;
+    }
+    #mobileBar #mTabN {
+      top: 50%;
+      right: 0;
+      transform: translateY(-50%);
+      min-width: 24px;
+      min-height: 24px;
+      padding: 0 6px;
+      border-radius: var(--r-box);
+      background: var(--elevated);
+      border: 1px solid var(--hairline);
+      font: 700 11px/22px var(--head);
+      font-variant-numeric: tabular-nums;
+    }
+    #mTabs .mTabsRail { padding-right: 30px; gap: 6px; }
+
+    /* Optional on-demand Quick tools tray: comfortable 44px targets, no accidental close-tab button */
+    #composer.idle #quickRow,
+    body.qbar #composer.idle #quickRow {
+      gap: 8px;
+      padding: 2px 0 8px;
+      max-height: 56px;
+    }
+    #quickRow button,
+    body.qbar #quickRow button {
+      width: 44px;
+      height: 44px;
+      padding: 10px;
+      border-radius: var(--r-box);
+      border-color: var(--hairline);
+      background: var(--elevated);
+    }
+    #quickRow button[data-key="find"] { width: auto; min-width: 48px; padding: 0 12px; font-size: 13px; }
+    #quickRow button[data-key="closeTab"] { display: none !important; }
+
+    /* Remove redundant floating top-left clutter when NOT in fullscreen; keep fullscreen controls thumb-friendly */
+    body.fullable:not(.bare) #bareBar { display: none !important; }
+    body.fullable:not(.bare) #work .md { padding-top: 10px; }
+    body.bare #bareBar {
+      top: max(6px, env(safe-area-inset-top, 0px)) !important;
+      gap: 6px;
+    }
+    body.bare #bareBar button { min-width: 40px; min-height: 40px; border-radius: var(--r-box); }
+    #taatap {
+      top: max(6px, env(safe-area-inset-top, 0px));
+      right: max(10px, env(safe-area-inset-right, 0px));
+      font-size: 24px;
+      opacity: .52;
+    }
+    /* Crisp 44px floating Contents button clear of composer controls, gently dimmed while scrolling */
+    body.barLow #tocBtn,
+    body.barLow #coverBtn {
+      bottom: calc(var(--note-room, 0px) + 10px);
+      right: 12px;
+      width: 44px;
+      height: 44px;
+      padding: 10px;
+      border: 1px solid var(--hairline);
+      background: color-mix(in srgb, var(--elevated) 90%, transparent);
+      box-shadow: var(--shadow-sm);
+      color: var(--ink);
+      transition: opacity .2s ease;
+    }
+    body.barLow.m-scroll-hide #tocBtn { opacity: .42; }
+
+    /* 44px touch targets in Notes sheet & Tag lists */
+    .note .meta button { min-height: 44px; padding: 0 10px; font-size: 14px; }
+    .note .meta button.moreBtn { min-width: 44px; min-height: 44px; }
+    .tagList .item :is(.st, .dlB, .untag) { min-width: 44px; min-height: 44px; }
+  }
+
+  /* Keep phone landscape compact vertically while retaining clean targets */
+  @media (pointer: coarse) and (max-height: 500px) and (orientation: landscape) {
+    #composer, #composer.idle { padding-top: 4px; padding-bottom: 4px; }
+    #composer.idle #input { height: 38px !important; min-height: 38px; padding: 7px 14px; }
+    #composer.idle :is(#bare, #tagBtn, #favBtn, #musicBtn),
+    #mobileBar button,
+    body.barLow #mobileBar button { min-width: 38px; min-height: 38px; width: 38px; height: 38px; }
+    #mobileBar #mTabs .mTab { min-height: 36px; }
+  }
+
+  /* ---- Hover layout-shift stability & streamlined top-nav (.tabNav) ---- */
+  .tabs { min-height: 36px; }
+  .tab { min-height: 35px; box-sizing: border-box; }
+  .file { align-items: center; min-height: 28px; box-sizing: border-box; }
+  .tabs > .tabNav {
+    display: inline-flex;
+    align-items: center;
+    align-self: center;
+    flex: none;
+    position: sticky;
+    left: 6px;
+    z-index: 3;
+    height: 26px;
+    margin: 0 8px 0 6px;
+    padding: 2px;
+    gap: 1px;
+    border-radius: var(--r-ctl);
+    border: 1px solid var(--hairline);
+    background: linear-gradient(color-mix(in srgb, var(--ink) 4%, var(--chrome)), color-mix(in srgb, var(--ink) 4%, var(--chrome))), var(--paper);
+  }
+  .tabs > .tabNav button {
+    position: static !important;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 22px;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: calc(var(--r-ctl) - 2px);
+    background: transparent !important;
+    color: var(--ink);
+    opacity: .76;
+    cursor: pointer;
+    transition: background-color .12s, color .12s, opacity .12s;
+  }
+  .tabs > .tabNav button svg { display: block; width: 15px; height: 15px; }
+  .tabs > .tabNav button:not(:disabled):hover,
+  .tabs > .tabNav button:not(:disabled):focus-visible { background: var(--hover-bg) !important; color: var(--ink); opacity: 1; }
+  .tabs > .tabNav button:disabled { opacity: .25; cursor: default; }
+  .tabs > .tabNav button + button { position: relative; }
+  @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+    .tabs > .tabNav { display: none !important; }
+  }
+
+  /* ---- Structured document frontmatter metadata & nested upload checkboxes ---- */
+  .docMeta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 12px;
+    margin: -6px 0 18px;
+    padding: 0 0 10px;
+    border-bottom: 1px solid var(--hairline);
+    font: 13px/1.45 var(--head);
+    color: var(--muted);
+  }
+  .docMeta a { color: var(--accent); text-decoration: none; }
+  .docMeta a:hover { text-decoration: underline; }
+  .innerTags .check[data-depth="1"] { padding-left: 16px; }
+  .innerTags .check[data-depth="2"] { padding-left: 32px; }
+  .innerTags .check[data-depth="3"] { padding-left: 48px; }
+  .innerTags .check[data-depth="4"] { padding-left: 64px; }
+
+  /* ---- Concept-based definitions & living knowledge layer ---- */
+  ::highlight(hub-term) {
+    background-color: var(--term-tint, rgba(159, 197, 248, 0.16));
+    text-decoration: underline dotted var(--term-ink, rgb(129, 152, 184));
+    text-underline-offset: 2px;
+  }
+  #types .type span.fixed { font-weight: 600; color: var(--ink); }
+  #types .type select.termScope {
+    margin-left: auto;
+    font: 12px var(--head);
+    padding: 2px 6px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-xs);
+    background: var(--elevated);
+    color: var(--ink);
+  }
+  .note .defines {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin: 6px 0 2px;
+    font: 12px/1.4 var(--head);
+  }
+  .note .defines button {
+    border: 0;
+    padding: 2px 6px;
+    border-radius: var(--r-xs);
+    background: color-mix(in srgb, var(--term-ink, var(--accent)) 11%, transparent);
+    color: var(--ink);
+    font: 500 12px/1.3 var(--head);
+    cursor: pointer;
+  }
+  .note .defines button.defConcept { background: transparent; color: var(--accent); padding: 2px 4px; }
+  .note .defines button:hover { background: var(--hover-bg); color: var(--accent); }
+
+  /* Term picker modal (.termAsk) */
+  #gate .card.termAsk { width: min(100%, 480px); }
+  .termAsk .termWords {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    max-height: 150px;
+    overflow-y: auto;
+    padding: 8px;
+    margin: 4px 0 12px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-ctl);
+    background: var(--rail);
+  }
+  .termAsk .termTok {
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-xs);
+    padding: 3px 7px;
+    background: var(--elevated);
+    color: var(--ink);
+    font: 13px/1.3 var(--head);
+    cursor: pointer;
+  }
+  .termAsk .termTok.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .termAsk .termField { display: flex; flex-direction: column; gap: 4px; margin: 0 0 10px; font: 13px var(--head); color: var(--muted); }
+  .termAsk .termField input,
+  .termAsk .termField select {
+    padding: 7px 10px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-ctl);
+    background: var(--elevated);
+    color: var(--ink);
+    font: 14px var(--head);
+  }
+  .termAsk .termRelRow { display: grid; grid-template-columns: 1fr 1.3fr; gap: 8px; }
+  .termAsk .termActs { display: flex; gap: 8px; margin-top: 14px; }
+
+  /* Interactive Term Card (#termFly) */
+  #termFly {
+    position: fixed;
+    z-index: 44;
+    display: flex;
+    flex-direction: column;
+    max-height: min(72vh, 520px);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-box);
+    background: var(--elevated);
+    color: var(--ink);
+    box-shadow: var(--shadow-lg, 0 12px 32px rgba(0,0,0,.18));
+    font: 13.5px/1.45 var(--head);
+    overflow: hidden;
+  }
+  #termFly[hidden] { display: none; }
+  #termFly .tfSwitch {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--hairline);
+    background: var(--rail);
+  }
+  #termFly .tfRole { font-size: 11px; color: var(--muted); margin-right: 4px; }
+  #termFly .tfSwitch button {
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-xs);
+    padding: 2px 8px;
+    background: var(--elevated);
+    color: var(--muted);
+    font: 12px var(--head);
+    cursor: pointer;
+  }
+  #termFly .tfSwitch button.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  #termFly .tfHead {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 10px 12px 8px;
+    border-bottom: 1px solid var(--hairline);
+  }
+  #termFly .tfTitleWrap { flex: 1; min-width: 0; }
+  #termFly .tfTitle { margin: 0; font: 600 15px/1.25 var(--head); color: var(--ink); }
+  #termFly .tfAliases { margin-top: 2px; font-size: 12px; color: var(--muted); }
+  #termFly .tfClose {
+    flex: none;
+    width: 26px;
+    height: 26px;
+    border: 0;
+    border-radius: var(--r-ctl);
+    background: transparent;
+    color: var(--muted);
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  #termFly .tfClose:hover { background: var(--hover-bg); color: var(--ink); }
+  #termFly .tfBody { flex: 1; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
+  #termFly .tfSectLabel { font: 600 11px/1.2 var(--head); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+  #termFly .tfDef { padding: 6px 0; border-top: 1px solid var(--hairline); }
+  #termFly .tfDef:first-of-type { border-top: 0; padding-top: 0; }
+  #termFly .tfDef blockquote { margin: 0 0 4px; padding: 4px 10px; border-left: 2.5px solid var(--term-ink, var(--accent)); background: var(--rail); font-size: 13px; color: var(--ink); }
+  #termFly .tfNote { margin: 4px 0; font-size: 13px; }
+  #termFly .tfSrc { border: 0; padding: 0; background: none; color: var(--accent); font: 12px var(--head); cursor: pointer; text-align: left; }
+  #termFly .tfSrc:hover { text-decoration: underline; }
+  #termFly .tfThread { padding: 4px 0; font-size: 12.5px; color: var(--ink); border-top: 1px solid var(--hairline); }
+  #termFly .tfThread:first-of-type { border-top: 0; }
+  #termFly .tfRelList { display: flex; flex-wrap: wrap; gap: 6px; }
+  #termFly .tfRelBtn { border: 1px solid var(--hairline); border-radius: var(--r-xs); padding: 3px 8px; background: var(--rail); color: var(--ink); font: 12px var(--head); cursor: pointer; }
+  #termFly .tfRelBtn:hover { border-color: var(--accent); color: var(--accent); }
+  #termFly .tfQuick { display: flex; gap: 6px; padding-top: 4px; border-top: 1px solid var(--hairline); }
+  #termFly .tfQuick input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: var(--paper); color: var(--ink); font: 13px var(--head); }
+  #termFly .tfQuick button { padding: 6px 10px; border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: var(--rail); color: var(--ink); font: 12.5px var(--head); cursor: pointer; }
+  #termFly .tfFoot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 12px;
+    border-top: 1px solid var(--hairline);
+    background: var(--rail);
+  }
+  #termFly .tfFoot button { border: 0; padding: 4px 8px; border-radius: var(--r-xs); background: transparent; color: var(--muted); font: 12.5px var(--head); cursor: pointer; }
+  #termFly .tfFoot button.tfOpen { color: var(--accent); font-weight: 600; margin-right: auto; padding-left: 0; }
+  #termFly .tfFoot button:hover { background: var(--hover-bg); color: var(--ink); }
+
+  /* Concepts index & native Concept page */
+  .conceptsIdx .ciBar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 16px; }
+  .conceptsIdx .ciFilter { flex: 1 1 200px; padding: 8px 10px; border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: var(--elevated); color: var(--ink); font: 14px var(--head); }
+  .conceptsIdx .ciScope { padding: 8px 10px; border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: var(--elevated); color: var(--ink); font: 13px var(--head); }
+  .conceptsIdx .ciList { display: flex; flex-direction: column; border-top: 1px solid var(--hairline); }
+  .conceptsIdx .ciRow { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--hairline); padding: 4px 0; }
+  .conceptsIdx .ciRow.muted { opacity: .62; }
+  .conceptsIdx .ciMain { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; border: 0; padding: 8px 6px; background: transparent; color: var(--ink); text-align: left; cursor: pointer; border-radius: var(--r-ctl); }
+  .conceptsIdx .ciMain:hover { background: var(--hover-bg); }
+  .conceptsIdx .ciTitle { font: 600 15px/1.3 var(--head); color: var(--ink); }
+  .conceptsIdx .ciMeta { font: 12.5px/1.35 var(--head); color: var(--muted); }
+  .conceptsIdx .ciMute { flex: none; padding: 5px 10px; border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: transparent; color: var(--muted); font: 12px var(--head); cursor: pointer; }
+  .conceptsIdx .ciMute:hover { color: var(--ink); border-color: var(--muted); }
+
+  .conceptPage .cpStats { margin: 4px 0 18px; font: 13px var(--head); color: var(--muted); }
+  .conceptPage .cpSection { margin: 22px 0; padding-top: 14px; border-top: 1px solid var(--hairline); }
+  .conceptPage .cpSection h2 { margin: 0 0 10px; font: 600 15px/1.3 var(--head); color: var(--ink); }
+  .conceptPage .cpSecHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+  .conceptPage .cpSecHead h2 { margin: 0; }
+  .conceptPage .cpAliases { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+  .conceptPage .cpAliasRow { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: var(--rail); font: 13px var(--head); }
+  .conceptPage .cpAliasMeta { color: var(--muted); font-size: 12px; margin-right: auto; }
+  .conceptPage .cpAliasRm { border: 0; background: transparent; color: var(--muted); font-size: 16px; cursor: pointer; padding: 2px 6px; }
+  .conceptPage .cpAliasRm:hover { color: var(--ink); }
+  .conceptPage .cpAddAlias,
+  .conceptPage .cpAddNote,
+  .conceptPage .cpAddRel { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .conceptPage .cpAddAlias input,
+  .conceptPage .cpAddNote input { flex: 1 1 180px; padding: 7px 10px; border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: var(--elevated); color: var(--ink); font: 13.5px var(--head); }
+  .conceptPage .cpAddAlias select,
+  .conceptPage .cpAddRel select,
+  .conceptPage .cpAttach select { padding: 7px 10px; border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: var(--elevated); color: var(--ink); font: 13px var(--head); }
+  .conceptPage .cpSumEdit { width: 100%; box-sizing: border-box; padding: 10px; border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: var(--elevated); color: var(--ink); font: 14px/1.5 var(--body); }
+  .conceptPage .cpSumActs { display: flex; gap: 8px; margin-top: 8px; }
+  .conceptPage .cpDefCard { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: var(--rail); }
+  .conceptPage .cpDefCard blockquote { margin: 0 0 6px; padding: 4px 12px; border-left: 2.5px solid var(--term-ink, var(--accent)); background: var(--paper); }
+  .conceptPage .cpDefFoot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; }
+  .conceptPage .cpSrcLink { border: 0; padding: 0; background: none; color: var(--accent); font: 12.5px var(--head); cursor: pointer; text-align: left; }
+  .conceptPage .cpSrcLink:hover { text-decoration: underline; }
+  .conceptPage .cpUnlink { border: 0; background: none; color: var(--muted); font: 12px var(--head); cursor: pointer; }
+  .conceptPage .cpUnlink:hover { color: var(--ink); }
+  .conceptPage .cpThread { padding: 8px 0; border-bottom: 1px solid var(--hairline); }
+  .conceptPage .cpThreadMeta { margin-top: 3px; font: 12px var(--head); color: var(--muted); }
+  .conceptPage .cpRelList { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+  .conceptPage .cpRelRow { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: var(--rail); }
+  .conceptPage .cpRelKind { font: 12px var(--head); color: var(--muted); min-width: 82px; }
+  .conceptPage .cpRelLink { border: 0; background: none; color: var(--accent); font: 600 13.5px var(--head); cursor: pointer; margin-right: auto; }
+  .conceptPage .cpRelLink:hover { text-decoration: underline; }
+
+  @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+    #termFly {
+      left: 0 !important;
+      right: 0 !important;
+      top: auto !important;
+      bottom: 0;
+      width: 100% !important;
+      max-height: 76dvh;
+      border-width: 1px 0 0;
+      border-radius: var(--r-panel) var(--r-panel) 0 0;
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    #termFly .tfFoot button,
+    #termFly .tfClose,
+    .termAsk .termTok,
+    .conceptsIdx .ciMute,
+    .conceptPage .cpSrcLink { min-height: 40px; }
+  }
+
+  /* ---- Cleaned-up Look modal, Your colour (#ownBox), and Settings panel (#settings) ---- */
+  #gate .card.lookMenu {
+    width: min(1040px, calc(100vw - 32px));
+    padding: 0 20px 18px;
+  }
+  #gate .card.lookMenu > :is(h2, button.x) {
+    padding-top: 16px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .lookCols {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 16px 20px;
+    align-items: start;
+    columns: auto;
+    margin: 14px 0 10px;
+  }
+  .lookSec {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 12px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-box);
+    background: color-mix(in srgb, var(--rail) 55%, var(--elevated));
+  }
+  .lookSec h3 {
+    margin: 0 0 2px;
+    font: 600 11px/1.2 var(--head);
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  @media (min-width: 720px) {
+    .lookSec.lookOwn { grid-column: span 2; }
+  }
+
+  /* Structured Your colour panel (#ownBox) */
+  .ownBox {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    margin-top: 6px;
+    padding: 12px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-box);
+    background: var(--elevated);
+  }
+  .ownBox[hidden] { display: none; }
+  .ownBox .ownSub {
+    display: block;
+    font: 600 10.5px/1.2 var(--head);
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 2px;
+  }
+  .ownBox .ownBase {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  #ownBox #ownPick {
+    width: 40px;
+    height: 32px;
+    padding: 0;
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-ctl);
+    background: none;
+    cursor: pointer;
+  }
+  #ownBox #ownHex {
+    width: 92px;
+    height: 32px;
+    box-sizing: border-box;
+    padding: 4px 8px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-ctl);
+    background: var(--paper);
+    color: var(--ink);
+    font: 13px ui-monospace, Menlo, monospace;
+  }
+  #ownBox #ownSave {
+    margin-left: auto;
+    min-height: 32px;
+    padding: 4px 10px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-ctl);
+    background: var(--rail);
+    color: var(--ink);
+    font: 12.5px var(--head);
+  }
+  #ownBox #ownSave:hover { border-color: var(--accent); color: var(--accent); }
+  #ownBox #ownSave[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+  .ownBox .ownFavs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-top: 2px;
+  }
+  .ownBox .ownFavs:empty { display: none; padding-top: 0; }
+  .ownBox .ownFav { border-color: var(--hairline); border-radius: var(--r-ctl); }
+
+  .ownBox .ownAccentBlock {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding-top: 10px;
+    border-top: 1px solid var(--hairline);
+  }
+  .ownBox .ownHue {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+  }
+  .ownBox .ownRing { --ringW: 58px; --band: 11px; }
+  #ownBox #ownHueAuto {
+    min-height: 24px;
+    padding: 2px 10px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-ctl);
+    background: var(--rail);
+    color: var(--muted);
+    font: 11.5px var(--head);
+  }
+  #ownBox #ownHueAuto[aria-pressed="true"] { color: var(--ink); border-color: var(--muted); }
+  .ownBox .ownAccentSide {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .ownBox .ownFx {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  .ownBox .ownClothBlock {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 10px;
+    border-top: 1px solid var(--hairline);
+  }
+  .ownBox .ownSliders {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .ownBox .ownRipple {
+    display: grid;
+    grid-template-columns: 56px minmax(0, 1fr) 42px;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    font: 12.5px var(--head);
+    color: var(--muted);
+  }
+  #ownBox :is(#ownRipple, #ownSpeed) {
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+  }
+  #ownBox :is(#ownRippleSays, #ownSpeedSays) {
+    min-width: 0;
+    text-align: right;
+    font-size: 12px;
+    color: var(--ink);
+  }
+  /* Make #ownInner ("ripple over pages") visually match pop/glow checkbox toggles */
+  #ownBox #ownInner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    align-self: flex-start;
+    min-height: 28px;
+    padding: 2px 4px 2px 2px;
+    border: 0;
+    background: none;
+    color: var(--ink);
+    font: 13px var(--head);
+    cursor: pointer;
+  }
+  #ownBox #ownInner:hover { color: var(--accent); }
+  #ownBox #ownInner::before {
+    content: '';
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 14px;
+    height: 14px;
+    border: 1.5px solid var(--muted);
+    border-radius: var(--r-xs);
+    box-sizing: border-box;
+    font: 700 12px/1 system-ui, sans-serif;
+  }
+  #ownBox #ownInner[aria-pressed="true"]::before {
+    content: '✓';
+    border-color: var(--ink);
+    background: var(--ink);
+    color: var(--paper);
+  }
+  .ownBox .ownCloth {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    width: 100%;
+  }
+  #ownBox :is(#ownNewCloth, #ownKeepCloth) {
+    min-height: 30px;
+    padding: 4px 8px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-ctl);
+    background: var(--rail);
+    color: var(--ink);
+    font: 12.5px var(--head);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #ownBox :is(#ownNewCloth, #ownKeepCloth):hover { border-color: var(--accent); color: var(--accent); }
+  #ownBox #ownKeepCloth[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+  #ownBox #ownRipples {
+    grid-column: 1 / -1;
+    width: 100%;
+    min-height: 30px;
+    padding: 4px 8px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-ctl);
+    background: var(--paper);
+    color: var(--ink);
+    font: 12.5px var(--head);
+  }
+  .ownBox .ownSays {
+    margin: 0;
+    padding-top: 4px;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--muted);
+  }
+
+  /* ---- Unified, calm Settings panel (#settings) ---- */
+  #settings {
+    padding: 2px 12px 24px 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  #settings[hidden] { display: none; }
+  #sideTools { margin: 0; display: flex; flex-direction: column; gap: 4px; }
+  #settings .label {
+    margin: 10px 0 4px 2px;
+    padding: 0;
+    border-top: 0;
+    font: 600 11px/1.2 var(--head);
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  #settings > .label:first-child,
+  #sideTools > .label:first-child { margin-top: 2px; }
+
+  #settings :is(#net, #privacy, #hubsBox, #libBox) {
+    margin: 0 0 4px 0;
+    padding: 10px 12px;
+    background: var(--elevated);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-box);
+    box-shadow: var(--shadow-sm);
+    font-size: 13px;
+  }
+  #settings #hubsBox:empty,
+  #settings #privacy:empty,
+  #settings #libBox:empty { display: none; }
+  #settings .setRow {
+    padding: 7px 0;
+    gap: 4px 8px;
+    border-top: 1px solid var(--hairline);
+  }
+  #settings .setK { min-width: 78px; font-size: 12.5px; color: var(--muted); font-weight: 500; }
+  #settings .setV { font-size: 13px; color: var(--ink); }
+  #settings :is(#net, #privacy, #hubsBox, #libBox) button {
+    min-height: 28px;
+    padding: 3px 10px;
+    border-radius: var(--r-ctl);
+    border-color: var(--hairline);
+    background: var(--rail);
+    font-size: 12.5px;
+  }
+  #settings :is(#net, #privacy, #hubsBox, #libBox) button:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  #settings :is(#net, #privacy, #hubsBox, #libBox) button.main {
+    background: var(--ink);
+    color: var(--paper);
+    border-color: var(--ink);
+  }
+
+  /* Uniform cards for Text, Navigation, and Look inside #sideTools */
+  #sideTools .setGroup {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    margin: 0 0 4px 0;
+    background: var(--elevated);
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-box);
+    box-shadow: var(--shadow-sm);
+  }
+  #sideTools .setGroup.lookCardGroup { padding: 0; background: transparent; border: 0; box-shadow: none; }
+  #sideTools #lookBtn {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 12px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-box);
+    background: var(--elevated);
+    box-shadow: var(--shadow-sm);
+    color: var(--ink);
+    font: 600 13.5px/1.3 var(--head);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color .12s, background-color .12s, color .12s;
+  }
+  #sideTools #lookBtn::after { content: '›'; font-size: 18px; line-height: 1; color: var(--muted); }
+  #sideTools #lookBtn:hover { border-color: var(--accent); color: var(--accent); }
+  #sideTools #lookBtn:hover::after { color: var(--accent); }
+
+  :is(#sideTools, .lookMenu) .setGroup > select {
+    min-height: 32px;
+    padding: 5px 8px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-ctl);
+    background: var(--paper);
+    color: var(--ink);
+    font-size: 13px;
+  }
+  :is(#sideTools, .lookMenu) .setSize {
+    display: grid;
+    grid-template-columns: 44px 1fr 44px;
+    align-items: stretch;
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-ctl);
+    background: var(--paper);
+    overflow: hidden;
+  }
+  :is(#sideTools, .lookMenu) .setSize button {
+    min-width: 0;
+    min-height: 30px;
+    border: 0;
+    border-radius: 0;
+    background: var(--rail);
+    color: var(--ink);
+    font-weight: 600;
+  }
+  :is(#sideTools, .lookMenu) .setSize button:first-child { border-right: 1px solid var(--hairline); }
+  :is(#sideTools, .lookMenu) .setSize button:last-child { border-left: 1px solid var(--hairline); }
+  :is(#sideTools, .lookMenu) .setSize button:hover { background: var(--hover-bg); color: var(--accent); }
+  :is(#sideTools, .lookMenu) .setSize span { font-size: 12.5px; color: var(--muted); }
+
+  :is(#sideTools, .lookMenu) .setSwitches {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    padding: 2px 0 0;
+    border-radius: 0;
+    background: transparent;
+  }
+  #sideTools .setGroup > .setSwitches:first-child { padding-top: 0; }
+  :is(#sideTools, .lookMenu) .setSwitches > button {
+    width: 100%;
+    min-height: 30px;
+    padding: 4px 6px;
+    border-radius: var(--r-ctl);
+    font-size: 13px;
+  }
+  :is(#sideTools, .lookMenu) .setSwitches > button:hover { background: var(--hover-bg); color: var(--ink); }
+  #sideTools #keysBtn {
+    margin-top: 4px !important;
+    padding-top: 8px;
+    border-top: 1px solid var(--hairline);
+    border-radius: 0;
+    justify-content: space-between;
+    color: var(--muted);
+  }
+  #sideTools #keysBtn::after { content: '›'; font-size: 16px; line-height: 1; color: var(--muted); }
+  #sideTools #keysBtn:hover { color: var(--accent); background: transparent; }
+
+  @media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+    .lookCols { grid-template-columns: 1fr; gap: 12px; }
+    .lookSec.lookOwn { grid-column: auto; }
+    .ownBox .ownAccentBlock { gap: 12px; }
+    #ownBox #ownInner { min-height: 44px; font-size: 14px; }
+    #ownBox #ownPick { width: 48px; height: 44px; }
+    #ownBox #ownHex { height: 44px; width: 104px; font-size: 16px; }
+    #ownBox #ownSave,
+    #ownBox :is(#ownNewCloth, #ownKeepCloth, #ownRipples),
+    #sideTools #lookBtn { min-height: 44px; font-size: 14px; }
+    :is(#sideTools, .lookMenu) .setSize button { min-height: 44px; }
+    :is(#sideTools, .lookMenu) .setSwitches > button { min-height: 44px; font-size: 14px; }
+  }
+
+  /* ---- Context menu groups, dividers, submenus & danger items ---- */
+  #itemMenu {
+    min-width: 210px;
+    max-width: min(296px, calc(100vw - 16px));
+    padding: 5px;
+    gap: 1px;
+  }
+  #itemMenu .menuSep {
+    border: 0;
+    border-top: 1px solid var(--hairline);
+    margin: 4px 6px;
+  }
+  #itemMenu button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    padding: 7px 10px;
+    font: 13.5px/1.3 var(--head);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #itemMenu button.off {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    white-space: normal;
+  }
+  #itemMenu button.main {
+    font-weight: 600;
+    border-bottom: 0;
+    margin-bottom: 0;
+    border-radius: var(--r-ctl);
+  }
+  #itemMenu button.danger { color: var(--bad); }
+  #itemMenu button.danger:hover,
+  #itemMenu button.danger:focus-visible,
+  #itemMenu button.danger.cur {
+    background: color-mix(in srgb, var(--bad) 12%, transparent) !important;
+    color: var(--bad) !important;
+  }
+  #itemMenu .menuSubWrap { position: relative; }
+  #itemMenu .menuSubBtn .subLabel { overflow: hidden; text-overflow: ellipsis; }
+  #itemMenu .menuSubBtn .subArrow {
+    flex: none;
+    font-size: 12px;
+    color: var(--muted);
+    transition: transform .12s;
+  }
+  #itemMenu .subMenu {
+    position: fixed;
+    z-index: 41;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 210px;
+    max-width: min(290px, calc(100vw - 16px));
+    overflow-y: auto;
+    padding: 5px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--r-card);
+    background: var(--elevated);
+    box-shadow: var(--shadow-md);
+  }
+  #itemMenu .subMenu[hidden] { display: none; }
+  @media (pointer: coarse), (max-width: 760px) {
+    #itemMenu button { padding: 11px 12px; font-size: 15px; }
+    #itemMenu .menuSubWrap.open > .menuSubBtn .subArrow { transform: rotate(90deg); }
+    #itemMenu .subMenu {
+      position: static;
+      min-width: 0;
+      max-width: none;
+      margin: 2px 0 4px 10px;
+      padding: 2px 0 2px 8px;
+      border: 0;
+      border-left: 2px solid var(--hairline);
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+    }
+  }
 </style>
 </head>
 <body>
@@ -3523,6 +5761,16 @@
       <button id="settingsBtn" class="ic" aria-expanded="false" aria-controls="settings" aria-label="Settings" title="Settings: this device, syncing, the library, text"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
     </div>
     <div id="settings" hidden>
+      <div id="sideTools">
+        <div class="label">Appearance</div>
+        <div class="setGroup lookCardGroup"><button id="lookBtn" type="button" title="The themes, your own colour, the panes' themes, high contrast and soft edges, in a panel of their own">Look &amp; themes</button></div>
+        <div class="label">Text</div>
+        <div class="setGroup"><select id="fontToggle" title="Typeface of the text"><option value="serif">Aa serif</option><option value="sans">Aa sans</option><option value="legible">Aa Atkinson Hyperlegible</option><option value="dyslexic">Aa OpenDyslexic</option></select><select id="uiFont" title="Typeface of the controls, labels and headings (this device)"><option value="">UI: as the text's</option><option value="dotgothic16">UI: DotGothic16</option><option value="jersey-10">UI: Jersey 10</option><option value="handjet">UI: Handjet</option><option value="space-grotesk">UI: Space Grotesk</option><option value="dm-mono">UI: DM Mono</option><option value="space-mono">UI: Space Mono</option><option value="syne-mono">UI: Syne Mono</option></select><div class="setSize" role="group" aria-label="Text size"><button id="smaller" aria-label="Smaller text" title="Smaller text">A−</button><span id="fsNow" aria-live="polite">size</span><button id="bigger" aria-label="Larger text" title="Larger text">A+</button></div><div class="setSize" role="group" aria-label="Margins of a document"><button id="mgLess" aria-label="Narrower margins" title="Narrower margins at the sides of a document or a book's page (this device)">⇤ ⇥</button><span id="mgNow" aria-live="polite">margins</span><button id="mgMore" aria-label="Wider margins" title="Wider margins at the sides of a document or a book's page (this device)">⇥ ⇤</button></div><div class="setSwitches" role="group"><button id="roomyToggle" title="More space between lines and words">roomy text</button><button id="focusToggle" title="Fade everything except the paragraph you are reading">reading focus</button></div></div>
+        <div class="label">Getting around</div>
+        <div class="setGroup"><div class="setSwitches" role="group"><button id="turnToggle" title="In a book, scrolling on at the end of a page turns to the next, and scrolling back at the top to the one before">scroll through books</button><button id="fullToggle" title="On a phone, a document or a book opens full screen: the navigation bar away. Off (the default), it opens with the navigation bar at the foot. The corners over the page's top left put it away or bring it back for that document. This device only">documents full screen</button><button id="dquickToggle" title="On a computer, the quick buttons (find, music, look, apps, notes, the tabs, settings) in a row over the note box, each with its key written small over it. This device only">quick buttons on a computer</button><button id="qbarToggle" title="On a phone, the buttons are in one row over the note box (the list, find, notes, the tabs, ⋯), always out, and the top bar holds only back and the page's name. This device only">quick buttons below</button><button id="navToggle" title="No file list: the search (/ or Cmd/Ctrl+K, the magnifier on the tab bar) is the way to everything. This device only">search to get around</button><button id="keysBtn" title="Every keyboard shortcut, and the flyout's keys (?)">Keyboard shortcuts</button></div></div>
+        <!-- The themes' own controls: shown in Look (showLook lends them to its panel and puts them back here), not in the settings (5 December 2026, asked). -->
+        <div id="lookHeld" class="setGroup" hidden><select id="theme" title="Theme"><option value="plain">Plain</option><option value="selenized">Selenized Light</option><option value="lime">Pale Lime</option><option value="sky">Pale Sky</option><option value="lime-dark">Lime Night</option><option value="sky-dark">Sky Night</option><option value="eva">Eva Night</option><option value="triple-m">Triple-M</option><option value="sun-sound">Sun Sound</option><option value="periwinkle">Periwinkle</option><option value="mahogany">Mahogany</option><optgroup label="Panel themes"><option value="panel-light">Light</option><option value="panel-periwinkle">Periwinkle (panel)</option><option value="panel-gold">Gold</option><option value="panel-mint">Mint</option><option value="panel-rose">Rose</option><option value="panel-dark">Dark</option><option value="panel-midnight">Midnight</option><option value="panel-forest">Forest</option><option value="panel-mocha">Mocha</option></optgroup><optgroup label="For reading comfort"><option value="quiet">Quiet paper</option><option value="cream">Cream</option><option value="rosetint">Rose tint</option><option value="dim">Dim</option><option value="greyscale">Greyscale</option><option value="greyscale-dark">Greyscale dark</option></optgroup><optgroup label="More"><option value="sepia">Sepia</option><option value="sage">Sage</option><option value="snow">Snow</option><option value="slate">Slate</option><option value="dusk">Dusk</option><option value="black">Black</option><option value="yellow">Pale Yellow</option></optgroup><optgroup label="Your own"><option value="custom">Your colour</option></optgroup></select><div id="ownBox" class="ownBox" role="group" aria-label="Your colour" hidden><div class="ownBase"><label class="ownPick" title="Choose the colour the theme moves around"><input type="color" id="ownPick" value="#ffd6a5"><span class="vh">Your colour</span></label><input id="ownHex" inputmode="text" autocomplete="off" spellcheck="false" maxlength="7" placeholder="#ffd6a5" aria-label="Your colour, as a hex code"><button type="button" id="ownSave" title="Keep this colour among the favourites, on this device">☆ favourite</button></div><div id="ownFavs" class="ownFavs" role="list" aria-label="Favourite colours"></div><div class="ownAccentBlock"><span class="ownHue" role="group" aria-label="The accent's colour"><span id="ownRing" class="ownRing" role="slider" tabindex="0" aria-label="The accent's hue" aria-valuemin="0" aria-valuemax="359" aria-valuenow="0" title="The accent's hue (the links and the pop): press or drag round the ring; with pop off, a press turns it on. The arrows move it 5 degrees, Page Up and Down 30, Delete puts it back. Only the hue is yours: how light it is is still fitted so it reads on the paper. The small mark is the hue worked out from your colour"><i id="ownRingAuto" class="ownRingAuto"></i><i id="ownRingDot" class="ownRingDot"></i><b id="ownRingMid" class="ownRingMid"></b></span><button type="button" id="ownHueAuto" class="quiet" aria-pressed="true" title="The accent's hue worked out from your colour again">auto</button></span><div class="ownAccentSide"><span class="ownSub">Accent &amp; finish</span><span class="ownFx" role="group" aria-label="On top of the colour"><button type="button" id="ownPop" aria-pressed="false" title="Pop: the accent in colour. On, links in a colour and titles, what is pressed and the small marks in a vivid one, as the Panel themes have (a dark blue or violet paper takes a chartreuse); off, links and marks a slate on light paper or a cream on dark, links underlined">pop</button><button type="button" id="ownGlow" aria-pressed="false" title="Glow: the cloth's light takes a sheen, pearly on light paper and vivid on dark, and a soft bloom drifts over the page. Still with reduced motion; not under high contrast">glow</button></span></div></div><div class="ownClothBlock"><span class="ownSub">Cloth texture</span><div class="ownSliders"><label class="ownRipple" title="How strong the cloth's ripples are, on this device: from none to twice the usual. A phone starts a little stronger. Text is measured under them at any strength"><span>Ripples</span><input type="range" id="ownRipple" min="0" max="2" step="0.1" value="1"><output id="ownRippleSays" for="ownRipple"></output></label><label class="ownRipple" title="How fast the cloth's ripples move, on this device: still, or from half to eight times their own slow pace"><span>Speed</span><input type="range" id="ownSpeed" min="0" max="7" step="1" value="2"><output id="ownSpeedSays" for="ownSpeed"></output></label></div><button type="button" id="ownInner" aria-pressed="true" title="Ripple over inner documents: the cloth lies over the pages shown in frames (HTML files, the apps) too. Off, they are left clear of it. On this device">ripple over pages</button><span class="ownCloth" role="group" aria-label="The cloth's ripple"><button type="button" id="ownNewCloth" title="Another ripple now: the cloth's folds laid another way, travelling another way">⟳ new ripple</button><button type="button" id="ownKeepCloth" aria-pressed="false" title="Keep this ripple: the same folds each time Your colour is turned on, on every device">☆ keep this ripple</button><select id="ownRipples" hidden title="The ripples kept on this device, by when: one chosen is kept now, on every device" aria-label="Kept ripples"></select></span></div><small id="ownSays" class="ownSays"></small></div><select id="themeMode" title="Whether the panes share the reader's theme. Sides and middle: the left and right panes take one theme, the middle (the document being read) the one above. Each its own: the left, the middle and the right a theme each"><option value="one">Panes: one theme</option><option value="sides">Panes: sides and middle</option><option value="each">Panes: each its own</option></select><select id="themeSide" title="Theme of the left pane (files and outline)"></select><select id="themeMiddle" title="Theme of the middle: the document being read, its tabs, the note box and the search"></select><select id="themeRight" title="Theme of the right pane (the side document and notes)"></select><select id="themeFrame" title="Theme of the frame around what is read: the bars at the top (the tabs, a phone's title bar), the list on the left and the search. Same: as the pane it is in"></select><div class="setSwitches" role="group"><button id="contrastToggle" title="High contrast, over whichever theme is chosen: its colours pushed apart until text is at least 18:1 and links, code and secondary text 7:1; links underlined, the focus ring doubled, field edges in ink. For low vision">high contrast</button><button id="softToggle" title="Softer edges: rounded corners, controls without outlines, and seams drawn like stitched leather where parts meet, instead of hard lines. Works with every theme">soft edges</button><button id="flipToggle" title="The sides changed over: the notes open on the left, and the file list is on the right. On a phone the file list comes in from the right edge (the notes are still the sheet at the foot). The same on every device that has not chosen for itself">notes on the left</button><button id="pagesToggle" title="On: every page takes the reader's theme: documents (markdown, Word, text, books) its colours, and web pages (HTML files) its colours and typeface, their layout as their author made it. Off: documents are on plain paper, white or night (the switch beside this), and web pages keep their own look">pages in theme</button><button id="plainToggle" title="With pages in theme off, documents are on plain paper: white, or a dark grey at night. Press for the other. Until pressed it follows the theme, light or dark. On this device">night pages</button></div></div>
+      </div>
       <div class="label" id="setDevice">On this device</div>
       <div id="net" role="status" aria-live="polite"><span id="saved"></span></div>
       <div class="label" id="setSync">Syncing and devices</div>
@@ -3530,16 +5778,6 @@
       <div id="hubsBox"></div>
       <div class="label" id="setLibrary">Library</div>
       <div id="libBox"></div>
-      <div id="sideTools">
-        <div class="label">Text</div>
-        <div class="setGroup"><select id="fontToggle" title="Typeface of the text"><option value="serif">Aa serif</option><option value="sans">Aa sans</option><option value="legible">Aa Atkinson Hyperlegible</option><option value="dyslexic">Aa OpenDyslexic</option></select><select id="uiFont" title="Typeface of the controls, labels and headings (this device)"><option value="">UI: as the text's</option><option value="dotgothic16">UI: DotGothic16</option><option value="jersey-10">UI: Jersey 10</option><option value="handjet">UI: Handjet</option><option value="space-grotesk">UI: Space Grotesk</option><option value="dm-mono">UI: DM Mono</option><option value="space-mono">UI: Space Mono</option><option value="syne-mono">UI: Syne Mono</option></select><div class="setSize" role="group" aria-label="Text size"><button id="smaller" aria-label="Smaller text" title="Smaller text">A−</button><span id="fsNow" aria-live="polite">size</span><button id="bigger" aria-label="Larger text" title="Larger text">A+</button></div><div class="setSize" role="group" aria-label="Margins of a document"><button id="mgLess" aria-label="Narrower margins" title="Narrower margins at the sides of a document or a book's page (this device)">⇤ ⇥</button><span id="mgNow" aria-live="polite">margins</span><button id="mgMore" aria-label="Wider margins" title="Wider margins at the sides of a document or a book's page (this device)">⇥ ⇤</button></div><div class="setSwitches" role="group"><button id="roomyToggle" title="More space between lines and words">roomy text</button><button id="focusToggle" title="Fade everything except the paragraph you are reading">reading focus</button></div></div>
-        <div class="label">Getting around</div>
-        <div class="setGroup"><div class="setSwitches" role="group"><button id="turnToggle" title="In a book, scrolling on at the end of a page turns to the next, and scrolling back at the top to the one before">scroll through books</button><button id="fullToggle" title="On a phone, a document or a book opens full screen: the navigation bar away. Off (the default), it opens with the navigation bar at the foot. The corners over the page's top left put it away or bring it back for that document. This device only">documents full screen</button><button id="dquickToggle" title="On a computer, the quick buttons (find, music, look, apps, notes, the tabs, settings) in a row over the note box, each with its key written small over it. This device only">quick buttons on a computer</button><button id="qbarToggle" title="On a phone, the buttons are in one row over the note box (the list, find, notes, the tabs, ⋯), always out, and the top bar holds only back and the page's name. This device only">quick buttons below</button><button id="navToggle" title="No file list: the search (/ or Cmd/Ctrl+K, the magnifier on the tab bar) is the way to everything. This device only">search to get around</button><button id="keysBtn" title="Every keyboard shortcut, and the flyout's keys (?)">keyboard shortcuts…</button></div></div>
-        <div class="label">Look</div>
-        <div class="setGroup"><div class="setSwitches" role="group"><button id="lookBtn" type="button" title="The themes, your own colour, the panes' themes, high contrast and soft edges, in a panel of their own">look and themes…</button></div></div>
-        <!-- The themes' own controls: shown in Look (showLook lends them to its panel and puts them back here), not in the settings (5 December 2026, asked). -->
-        <div id="lookHeld" class="setGroup" hidden><select id="theme" title="Theme"><option value="plain">Plain</option><option value="selenized">Selenized Light</option><option value="lime">Pale Lime</option><option value="sky">Pale Sky</option><option value="lime-dark">Lime Night</option><option value="sky-dark">Sky Night</option><option value="eva">Eva Night</option><option value="triple-m">Triple-M</option><option value="sun-sound">Sun Sound</option><option value="periwinkle">Periwinkle</option><option value="mahogany">Mahogany</option><optgroup label="Panel themes"><option value="panel-light">Light</option><option value="panel-periwinkle">Periwinkle (panel)</option><option value="panel-gold">Gold</option><option value="panel-mint">Mint</option><option value="panel-rose">Rose</option><option value="panel-dark">Dark</option><option value="panel-midnight">Midnight</option><option value="panel-forest">Forest</option><option value="panel-mocha">Mocha</option></optgroup><optgroup label="For reading comfort"><option value="quiet">Quiet paper</option><option value="cream">Cream</option><option value="rosetint">Rose tint</option><option value="dim">Dim</option><option value="greyscale">Greyscale</option><option value="greyscale-dark">Greyscale dark</option></optgroup><optgroup label="More"><option value="sepia">Sepia</option><option value="sage">Sage</option><option value="snow">Snow</option><option value="slate">Slate</option><option value="dusk">Dusk</option><option value="black">Black</option><option value="yellow">Pale Yellow</option></optgroup><optgroup label="Your own"><option value="custom">Your colour</option></optgroup></select><div id="ownBox" class="ownBox" role="group" aria-label="Your colour" hidden><label class="ownPick" title="Choose the colour the theme moves around"><input type="color" id="ownPick" value="#ffd6a5"><span class="vh">Your colour</span></label><input id="ownHex" inputmode="text" autocomplete="off" spellcheck="false" maxlength="7" placeholder="#ffd6a5" aria-label="Your colour, as a hex code"><button type="button" id="ownSave" title="Keep this colour among the favourites, on this device">☆ favourite</button><span class="ownFx" role="group" aria-label="On top of the colour"><button type="button" id="ownPop" aria-pressed="false" title="Pop: the accent in colour. On, links in a colour and titles, what is pressed and the small marks in a vivid one, as the Panel themes have (a dark blue or violet paper takes a chartreuse); off, links and marks a slate on light paper or a cream on dark, links underlined">pop</button><button type="button" id="ownGlow" aria-pressed="false" title="Glow: the cloth's light takes a sheen, pearly on light paper and vivid on dark, and a soft bloom drifts over the page. Still with reduced motion; not under high contrast">glow</button></span><span class="ownHue" role="group" aria-label="The accent's colour"><span id="ownRing" class="ownRing" role="slider" tabindex="0" aria-label="The accent's hue" aria-valuemin="0" aria-valuemax="359" aria-valuenow="0" title="The accent's hue (the links and the pop): press or drag round the ring; with pop off, a press turns it on. The arrows move it 5 degrees, Page Up and Down 30, Delete puts it back. Only the hue is yours: how light it is is still fitted so it reads on the paper. The small mark is the hue worked out from your colour"><i id="ownRingAuto" class="ownRingAuto"></i><i id="ownRingDot" class="ownRingDot"></i><b id="ownRingMid" class="ownRingMid"></b></span><button type="button" id="ownHueAuto" class="quiet" aria-pressed="true" title="The accent's hue worked out from your colour again">auto</button></span><label class="ownRipple" title="How strong the cloth's ripples are, on this device: from none to twice the usual. A phone starts a little stronger. Text is measured under them at any strength">ripples <input type="range" id="ownRipple" min="0" max="2" step="0.1" value="1"><output id="ownRippleSays" for="ownRipple"></output></label><label class="ownRipple" title="How fast the cloth's ripples move, on this device: still, or from half to eight times their own slow pace">speed <input type="range" id="ownSpeed" min="0" max="7" step="1" value="2"><output id="ownSpeedSays" for="ownSpeed"></output></label><button type="button" id="ownInner" aria-pressed="true" title="Ripple over inner documents: the cloth lies over the pages shown in frames (HTML files, the apps) too. Off, they are left clear of it. On this device">ripple over pages</button><span class="ownCloth" role="group" aria-label="The cloth's ripple"><button type="button" id="ownNewCloth" title="Another ripple now: the cloth's folds laid another way, travelling another way">⟳ new ripple</button><button type="button" id="ownKeepCloth" aria-pressed="false" title="Keep this ripple: the same folds each time Your colour is turned on, on every device">☆ keep this ripple</button><select id="ownRipples" hidden title="The ripples kept on this device, by when: one chosen is kept now, on every device" aria-label="Kept ripples"></select></span><div id="ownFavs" class="ownFavs" role="list" aria-label="Favourite colours"></div><small id="ownSays" class="ownSays"></small></div><select id="themeMode" title="Whether the panes share the reader's theme. Sides and middle: the left and right panes take one theme, the middle (the document being read) the one above. Each its own: the left, the middle and the right a theme each"><option value="one">Panes: one theme</option><option value="sides">Panes: sides and middle</option><option value="each">Panes: each its own</option></select><select id="themeSide" title="Theme of the left pane (files and outline)"></select><select id="themeMiddle" title="Theme of the middle: the document being read, its tabs, the note box and the search"></select><select id="themeRight" title="Theme of the right pane (the side document and notes)"></select><select id="themeFrame" title="Theme of the frame around what is read: the bars at the top (the tabs, a phone's title bar), the list on the left and the search. Same: as the pane it is in"></select><div class="setSwitches" role="group"><button id="contrastToggle" title="High contrast, over whichever theme is chosen: its colours pushed apart until text is at least 18:1 and links, code and secondary text 7:1; links underlined, the focus ring doubled, field edges in ink. For low vision">high contrast</button><button id="softToggle" title="Softer edges: rounded corners, controls without outlines, and seams drawn like stitched leather where parts meet, instead of hard lines. Works with every theme">soft edges</button><button id="flipToggle" title="The sides changed over: the notes open on the left, and the file list is on the right. On a phone the file list comes in from the right edge (the notes are still the sheet at the foot). The same on every device that has not chosen for itself">notes on the left</button><button id="pagesToggle" title="On: every page takes the reader's theme: documents (markdown, Word, text, books) its colours, and web pages (HTML files) its colours and typeface, their layout as their author made it. Off: documents are on plain paper, white or night (the switch beside this), and web pages keep their own look">pages in theme</button><button id="plainToggle" title="With pages in theme off, documents are on plain paper: white, or a dark grey at night. Press for the other. Until pressed it follows the theme, light or dark. On this device">night pages</button></div></div>
-      </div>
     </div>
     <button id="netBrief" hidden title="Open the settings for the details"></button>
     <select id="hubSel" title="Which hub to look at" hidden></select>
@@ -3572,6 +5810,7 @@
       </div>
     </form>
   </div>
+  <button id="notesEdge" type="button" hidden aria-label="Show notes panel" title="Show notes panel">‹</button>
   <div id="right">
     <div id="rightGrip" title="Drag to resize"></div>
     <div id="rightDoc"></div>
