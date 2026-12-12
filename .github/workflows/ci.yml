@@ -129,6 +129,8 @@ jobs:
         run: node hub/test/phonebar.mjs
       - name: What is held at a bar's end covers what scrolls under it (the tab bar's ends, the phone's note box)
         run: node hub/test/held.mjs
+      - name: The hub that keeps itself up to date (hub/autoupdate.mjs), on a stand-in repository: pulled, rebuilt, restarted, put back
+        run: node hub/test/autoupdate.mjs
       - name: Controls where they belong (refresh, crossfade, the phone's bar and its tabs, full screen off by default)
         run: node hub/test/controls.mjs
       - name: Margins on a page of things (the Music page, the inbox, home), a computer's and a phone's own
@@ -145,6 +147,8 @@ jobs:
         run: make -C server-cpp MBEDTLS="$HOME/mbedtls" hubd
       - name: Server tests (unit checks, recorded answers, links, folders served where they are)
         run: make -C server-cpp MBEDTLS="$HOME/mbedtls" test
+      - name: The hub's name on the network, macOS half, against a scripted Bonjour (what is said for each answer)
+        run: make -C server-cpp announce
       # hub/suite.mjs signs with openssl from the issuer in the hub's folder; here that folder is one this server made.
       - name: A certificate for another computer of the suite, from a folder the server made
         run: node hub/test/suite.mjs

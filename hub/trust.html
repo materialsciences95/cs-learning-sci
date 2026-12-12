@@ -36,6 +36,7 @@
   <p><b>Best:</b> copy it from the hub's computer straight to this device: by AirDrop, a cable or a USB stick. It is <code>ca.pem</code> in the hub's state folder (on a Mac, <code>~/.config/hub/ca.pem</code>). Nothing on the network can change it on the way.</p>
   <p><b>Or</b> download it here: <a class="btn" href="/hub-ca.crt" download="hub-ca.crt">Download hub-ca.crt</a></p>
   <p>Either way, before installing, compare its SHA-256 fingerprint (your device shows it under the certificate's details) with the one the hub printed in its terminal when it started. All of it must match. This page shows it too:</p>
+  <p><small><b>No terminal to look at?</b> A hub that starts by itself (<code>npm run autoupdate:install</code>) prints into a file instead, <code>~/.config/hub-update/server.log</code>. Either way, this on the hub's computer prints the fingerprint of the authority it holds now: <code>openssl x509 -in ~/.config/hub/ca.pem -noout -fingerprint -sha256</code></small></p>
   <p><code id="print">…</code></p>
   <p><small>Why the terminal, and not this page: until the authority is installed, this page comes unencrypted, so someone on the same network could swap both the file and the fingerprint shown here. They cannot change what the hub printed on its own screen.</small></p>
 
@@ -67,10 +68,36 @@
   <h2>3. Open the reader</h2>
   <p><a class="btn" id="open" href="/">Open the reader</a></p>
   <p>No warning means it worked: from now on this device goes straight to the reader, at the same address whatever the hub's computer is doing. If the browser warns, stop and don't tap through it; on an iPhone, step 2's last line is the one most often missed.</p>
-  <p><small>Then the reader asks for a pairing code, once: the certificate proves the hub to your device, the code proves your device to the hub. The code is in the hub's terminal, or on a device that is paired already (Settings → devices…).</small></p>
+  <p><small>Then the reader asks for a pairing code, once: the certificate proves the hub to your device, the code proves your device to the hub. A device that is paired already makes one (Settings → devices…); with no device paired yet, the hub prints one when it starts, in its terminal (or in <code>~/.config/hub-update/server.log</code> when it starts by itself). A device that was reset or given away is still in that list until it is removed there.</small></p>
+
+  <h2 id="remove">Removing it from a device</h2>
+  <p>Only the device itself can do this, in the same place it was installed. The name to look for is "Hub authority (this hub only)" (before 3 October 2026: "Hub local authority"). A device that was erased has nothing left to remove.</p>
+  <div id="removal">
+    <details data-os="ios"><summary>iPhone and iPad</summary><ol>
+      <li>Settings → General → VPN &amp; Device Management → "Hub authority (this hub only)" → Remove Profile, then the passcode.</li>
+      <li>It is gone from Settings → General → About → Certificate Trust Settings by itself.</li>
+    </ol></details>
+    <details data-os="android"><summary>Android</summary><ol>
+      <li>Settings → Security (or "Security &amp; privacy") → More security settings → Encryption &amp; credentials → Trusted credentials → the User tab.</li>
+      <li>Tap "Hub authority (this hub only)" → Remove (or Uninstall).</li>
+    </ol></details>
+    <details data-os="mac"><summary>Mac</summary><ol>
+      <li>Open Keychain Access (find it with Spotlight) → the login keychain → Certificates, and search "Hub". If it is not there, look under System.</li>
+      <li>Select "Hub authority (this hub only)" → Delete, then your password.</li>
+      <li>Or in Terminal: <code>security delete-certificate -t -c "Hub authority (this hub only)" ~/Library/Keychains/login.keychain-db</code></li>
+    </ol></details>
+    <details data-os="windows"><summary>Windows</summary><ol>
+      <li>Press Win+R, run <code>certmgr.msc</code> → Trusted Root Certification Authorities → Certificates.</li>
+      <li>Right-click "Hub authority (this hub only)" → Delete → Yes.</li>
+    </ol></details>
+    <details data-os="linux"><summary>Linux</summary><ol>
+      <li>Chrome: Settings → Privacy and security → Security → Manage certificates → Authorities (in newer versions "Installed by you") → the one named Hub → Delete.</li>
+    </ol></details>
+  </div>
+  <p><small>Firefox, on any system, keeps a list of its own when the file was imported into it: Settings → Privacy &amp; Security → Certificates → View Certificates → Authorities → select it → Delete or Distrust. Close and open the browser afterwards. Removing the authority does not unpair the device: remove it from the hub's list too, on a paired device under Settings → devices….</small></p>
 
   <details><summary>Replacing an older one?</summary>
-    <p><small>A hub set up before 3 October 2026 used "Hub local authority", which had no limits at all; one set up before 19 October used "Hub authority (this hub only)" with a wider scope than now. Remove an old one before installing the new: on an iPhone, Settings → General → VPN &amp; Device Management → the profile → Remove Profile; on a Mac, Keychain Access → search "Hub" → delete it.</small></p>
+    <p><small>A hub set up before 3 October 2026 used "Hub local authority", which had no limits at all; one set up before 19 October used "Hub authority (this hub only)" with a wider scope than now. Remove an old one (above) before installing the new. Two with the same name are told apart by their fingerprints.</small></p>
   </details>
 </main>
 <script src="/trust.js"></script>
